@@ -81,7 +81,8 @@ export const Envelope = z
     thread: ThreadId,
     corr: MessageId.nullable(),
     from: Sender,
-    to: NodeRef,
+    /** Nó, ou o humano só quando é a resposta a uma pergunta feita pelo painel. */
+    to: Sender,
     body: Body,
     expects_reply: z.boolean(),
     reply_status: ReplyStatus.optional(),
@@ -111,7 +112,10 @@ export const Envelope = z
       issue('priority', 'interrupt só vale para ask e say');
     }
     if (m.hops > m.max_hops) issue('hops', 'hops maior que max_hops');
-    if (m.from.kind === 'node' && m.from.node === m.to.node) issue('to', 'remetente e destinatário são o mesmo nó');
+    if (m.to.kind === 'human' && m.kind !== 'reply') issue('to', 'só reply pode ir para o humano');
+    if (m.from.kind === 'node' && m.to.kind === 'node' && m.from.node === m.to.node) {
+      issue('to', 'remetente e destinatário são o mesmo nó');
+    }
     const last = m.status_history.at(-1);
     if (last && last.s !== m.status) issue('status', 'status diverge do último item de status_history');
   });
@@ -153,7 +157,7 @@ export interface NewEnvelopeInput {
   kind: MessageKind;
   thread: string;
   from: Sender;
-  to: NodeRef;
+  to: Sender;
   text: string;
   corr?: string;
   replyStatus?: ReplyStatus;

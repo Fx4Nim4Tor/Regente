@@ -48,6 +48,14 @@ describe('createEnvelope', () => {
     const m = createEnvelope({ kind: 'say', thread: THREAD, from: { kind: 'human', name: 'Você' }, to: DEV, text: 'oi' });
     expect(m.from.kind).toBe('human');
   });
+
+  it('o humano só recebe reply (resposta a uma pergunta feita pelo painel)', () => {
+    const human = { kind: 'human' as const, name: 'Você' };
+    const q = createEnvelope({ kind: 'ask', thread: THREAD, from: human, to: DEV, text: 'status?' });
+    const r = createEnvelope({ kind: 'reply', thread: THREAD, from: DEV, to: human, text: 'ok', corr: q.id, replyStatus: 'ok' });
+    expect(r.to.kind).toBe('human');
+    expect(() => createEnvelope({ kind: 'say', thread: THREAD, from: DEV, to: human, text: 'oi' })).toThrow(/só reply/);
+  });
 });
 
 describe('regras do envelope', () => {

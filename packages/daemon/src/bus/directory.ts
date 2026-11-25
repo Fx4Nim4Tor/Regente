@@ -1,0 +1,81 @@
+import type { NodeRef, Sender } from '@regente/protocol';
+
+/** O que o barramento precisa saber de um nó. */
+export interface DirectoryNode {
+  ref: NodeRef;
+  /** O processo do nó está vivo (falso depois de `exited` ou dispensa). */
+  alive: boolean;
+}
+
+export type Resolution =
+  | { ok: true; node: DirectoryNode }
+  | { ok: false; reason: 'not_found' | 'ambiguous' | 'not_connected' };
+
+/** Resolve endereços escritos pelos agentes. O workspace real implementa isto (tarefa 9/10). */
+export interface NodeDirectory {
+  get(nodeId: string): DirectoryNode | undefined;
+  /** `target`: id `n_…`, `Nome` (no workspace do remetente) ou `Nome@w_…`. */
+  resolve(from: Sender, target: string): Resolution;
+}
+
+export interface StaticDirectoryOptions {
+  /** Só deixa nós conversarem se houver conexão entre eles (o humano fala com todos). */
+  requireConnections?: boolean;
+}
+
+/** Diretório em memória: suficiente para testes e para o daemon até o workspace existir. */
+export class StaticDirectory implements NodeDirectory {
+  #nodes = new Map<string, DirectoryNode>();
+  #connections = new Set<string>();
+  #requireConnections: boolean;
+
+  constructor(opts: StaticDirectoryOptions = {}) {
+    this.#requireConnections = opts.requireConnections ?? false;
+  }
+
+  add(ref: NodeRef, alive = true): this {
+    this.#nodes.set(ref.node, { ref, alive });
+    return this;
+  }
+
+  setAlive(nodeId: string, alive: boolean): void {
+    const n = this.#nodes.get(nodeId);
+    if (n) n.alive = alive;
+  }
+
+  connect(a: string, b: string): this {
+    this.#connections.add(pairKey(a, b));
+    return this;
+  }
+
+  get(nodeId: string): DirectoryNode | undefined {
+    return this.#nodes.get(nodeId);
+  }
+
+  resolve(from: Sender, target: string): Resolution {
+    const t = target.trim();
+    let candidates: DirectoryNode[];
+    if (/^n_/.test(t)) {
+      const n = this.#nodes.get(t);
+      candidates = n ? [n] : [];
+    } else {
+      const at = t.lastIndexOf('@');
+      const name = (at > 0 ? t.slice(0, at) : t).toLowerCase();
+      const ws = at > 0 ? t.slice(at + 1) : from.kind === 'node' ? from.ws : null;
+      candidates = [...this.#nodes.values()].filter(
+        (n) => n.ref.name.toLowerCase() === name && (ws === null || n.ref.ws === ws),
+      );
+    }
+    if (candidates.length === 0) return { ok: false, reason: 'not_found' };
+    if (candidates.length > 1) return { ok: false, reason: 'ambiguous' };
+    const node = candidates[0]!;
+    if (this.#requireConnections && from.kind === 'node' && !this.#connections.has(pairKey(from.node, node.ref.node))) {
+      return { ok: false, reason: 'not_connected' };
+    }
+    return { ok: true, node };
+  }
+}
+
+export function pairKey(a: string, b: string): string {
+  return a < b ? `${a}|${b}` : `${b}|${a}`;
+}
