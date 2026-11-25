@@ -28,9 +28,13 @@ export type Capability = z.infer<typeof Capability>;
 export const DEFAULT_CAPABILITIES: readonly Capability[] = ['ask', 'say', 'reply', 'notify'];
 export const MAESTRO_CAPABILITIES: readonly Capability[] = [...DEFAULT_CAPABILITIES, 'check', 'recruit', 'dismiss', 'connect'];
 
-/** Credencial de um nó: id + token de 256 bits (64 hex), válido para uma execução. */
+/**
+ * Credencial: token de 256 bits (64 hex). Com `node`, é o token daquele nó
+ * (válido para uma execução); sem `node`, é o token do humano local, que o
+ * daemon grava em `~/.regente/run/daemon.json` (ACL só do usuário).
+ */
 export const Auth = z.strictObject({
-  node: NodeId,
+  node: NodeId.optional(),
   token: z.string().regex(/^[0-9a-f]{64}$/, 'token inválido'),
 });
 export type Auth = z.infer<typeof Auth>;

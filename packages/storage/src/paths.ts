@@ -9,6 +9,16 @@ export function regenteHome(env: Record<string, string | undefined> = process.en
   return env['REGENTE_HOME'] ?? join(homedir(), '.regente');
 }
 
+/** Arquivos efêmeros do daemon em execução (pipe, pid, token do humano). */
+export function runDir(root: string): string {
+  return join(root, 'run');
+}
+
+/** `run/daemon.json`: como a CLI do humano acha e se autentica no daemon. */
+export function daemonInfoFile(root: string): string {
+  return join(runDir(root), 'daemon.json');
+}
+
 export function workspaceDir(root: string, ws: string): string {
   return join(root, 'workspaces', safeSegment(ws));
 }

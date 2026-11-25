@@ -9,3 +9,4 @@ export * from './envelope.ts';
 export * from './rpc.ts';
 export * from './framing.ts';
 export * from './delivery.ts';
+export * from './daemon-info.ts';

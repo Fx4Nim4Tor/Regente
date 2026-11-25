@@ -6,3 +6,5 @@ packages:
 # pré-compilado no Windows/macOS e compila com node-gyp no Linux.
 allowBuilds:
   node-pty: true
+  # Só confere o binário da plataforma (que vem em @esbuild/<plataforma>).
+  esbuild: true

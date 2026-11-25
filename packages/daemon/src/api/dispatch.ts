@@ -1,0 +1,208 @@
+import {
+  DEFAULT_CAPABILITIES,
+  RpcErrorCode,
+  errorResponse,
+  parseRequest,
+  resultResponse,
+  type Capability,
+  type MethodName,
+  type NodeRef,
+  type NodeState,
+  type ParsedParamsOf,
+  type PeerInfo,
+  type ResultOf,
+  type RpcResponse,
+  type Sender,
+} from '@regente/protocol';
+import type { MessageBus } from '../bus/bus.ts';
+import type { NodeDirectory } from '../bus/directory.ts';
+import { BusError } from '../bus/errors.ts';
+import type { NodeRuntime } from '../state/runtime.ts';
+import type { Principal, TokenRegistry } from './tokens.ts';
+
+/**
+ * Atende uma requisição JSON-RPC já decodificada: valida, autentica (todo pedido
+ * exige token, PLANO 6.1), checa a capacidade e chama o barramento ou o runtime.
+ */
+
+export interface NodeInfo {
+  ref: NodeRef;
+  preset: string;
+  role: string | null;
+  capabilities: readonly Capability[];
+  /** Ausente para nós sem terminal (externos). */
+  runtime?: NodeRuntime;
+}
+
+export interface ApiContext {
+  bus: MessageBus;
+  directory: NodeDirectory;
+  tokens: TokenRegistry;
+  node(nodeId: string): NodeInfo | undefined;
+  /** Nome do humano no cabeçalho do painel (nos terminais aparece como `user`). */
+  humanName: string;
+}
+
+/** Capacidade exigida por método; os ausentes são livres para qualquer identidade autenticada. */
+const REQUIRES: Partial<Record<MethodName, Capability>> = { ask: 'ask', say: 'say', reply: 'reply' };
+
+/** Métodos que só fazem sentido para um nó (o humano não tem terminal nem hooks). */
+const NODE_ONLY = new Set<MethodName>(['reply', 'hook', 'status.set']);
+
+class RpcFailure extends Error {
+  readonly code: RpcErrorCode;
+  readonly data: unknown;
+  constructor(code: RpcErrorCode, message: string, data?: unknown) {
+    super(message);
+    this.code = code;
+    this.data = data;
+  }
+}
+
+type Caller = { principal: Principal; sender: Sender; info: NodeInfo | undefined; capabilities: readonly Capability[] };
+
+type Handler<M extends MethodName> = (ctx: ApiContext, caller: Caller, params: ParsedParamsOf<M>) => Promise<ResultOf<M>> | ResultOf<M>;
+
+const HANDLERS: { [M in MethodName]: Handler<M> } = {
+  whoami: (_ctx, c) => ({ you: c.sender, capabilities: [...c.capabilities] }),
+
+  list: (ctx, c) => ({
+    you: c.sender,
+    peers: ctx.directory.reachable(c.sender).map((d): PeerInfo => {
+      const info = ctx.node(d.ref.node);
+      const sameWs = c.sender.kind === 'node' && c.sender.ws === d.ref.ws;
+      return {
+        node: d.ref.node,
+        name: d.ref.name,
+        ws: d.ref.ws,
+        address: sameWs ? d.ref.name : `${d.ref.name}@${d.ref.ws}`,
+        preset: info?.preset ?? 'unknown',
+        state: stateOf(info, d.alive),
+        role: info?.role ?? null,
+      };
+    }),
+  }),
+
+  ask: (ctx, c, p) => {
+    const m = ctx.bus.send({
+      kind: 'ask',
+      from: c.sender,
+      to: p.to,
+      text: p.text,
+      ...(p.thread !== undefined && { thread: p.thread }),
+      ...(p.attachments !== undefined && { attachments: p.attachments }),
+      ...(p.priority !== undefined && { priority: interruptAllowed(c, p.priority) }),
+      ...(p.ttl_ms !== undefined && { ttlMs: p.ttl_ms }),
+    });
+    return { id: m.id, thread: m.thread, status: m.status };
+  },
+
+  say: (ctx, c, p) => {
+    const m = ctx.bus.send({
+      kind: 'say',
+      from: c.sender,
+      to: p.to,
+      text: p.text,
+      ...(p.thread !== undefined && { thread: p.thread }),
+      ...(p.priority !== undefined && { priority: interruptAllowed(c, p.priority) }),
+    });
+    return { id: m.id, thread: m.thread, status: m.status };
+  },
+
+  reply: (ctx, c, p) => {
+    const r = ctx.bus.reply({ from: c.info!.ref, corr: p.corr, text: p.text, status: p.status });
+    return { id: r.id };
+  },
+
+  wait: async (ctx, c, p) => {
+    const r = await ctx.bus.wait(p.id, p.timeout_ms, c.sender);
+    if (r.timedOut) throw new RpcFailure(RpcErrorCode.TIMEOUT, `sem resposta em ${p.timeout_ms} ms; a mensagem segue viva`, { id: r.id, status: r.status });
+    return { id: r.id, status: r.status, reply: r.reply };
+  },
+
+  'inbox.list': (ctx, c, p) => ({ messages: ctx.bus.inbox(reader(c), { unreadOnly: p.unread_only, limit: p.limit }) }),
+
+  'inbox.read': (ctx, c, p) => ({ message: ctx.bus.read(reader(c), p.id) }),
+
+  'inbox.wait': async (ctx, c, p) => {
+    const m = await ctx.bus.inboxWait(reader(c), p.timeout_ms);
+    if (!m) throw new RpcFailure(RpcErrorCode.TIMEOUT, `nenhuma mensagem em ${p.timeout_ms} ms`);
+    return { message: m };
+  },
+
+  'status.set': (_ctx, c, p) => {
+    const rt = c.info?.runtime;
+    if (!rt) throw new RpcFailure(RpcErrorCode.FORBIDDEN, 'só nós com terminal declaram estado');
+    rt.selfStatus(p.status, p.note);
+    return { state: rt.status.state };
+  },
+
+  hook: (_ctx, c, p) => {
+    c.info?.runtime?.hook(p.event, p.payload);
+    return { ok: true as const };
+  },
+};
+
+function stateOf(info: NodeInfo | undefined, alive: boolean): NodeState {
+  if (!alive) return 'exited';
+  return info?.runtime?.status.state ?? 'unknown';
+}
+
+function reader(c: Caller): string {
+  return c.principal.kind === 'human' ? 'user' : c.principal.node;
+}
+
+function interruptAllowed(c: Caller, priority: 'normal' | 'interrupt'): 'normal' | 'interrupt' {
+  if (priority === 'interrupt' && !c.capabilities.includes('interrupt')) {
+    throw new RpcFailure(RpcErrorCode.FORBIDDEN, 'prioridade interrupt exige a capacidade interrupt');
+  }
+  return priority;
+}
+
+const ALL_CAPABILITIES: readonly Capability[] = [
+  ...DEFAULT_CAPABILITIES,
+  'check',
+  'recruit',
+  'dismiss',
+  'connect',
+  'keys',
+  'interrupt',
+  'note.write',
+];
+
+function callerFor(ctx: ApiContext, principal: Principal): Caller | null {
+  if (principal.kind === 'human') {
+    return { principal, sender: { kind: 'human', name: ctx.humanName }, info: undefined, capabilities: ALL_CAPABILITIES };
+  }
+  const info = ctx.node(principal.node);
+  if (!info) return null;
+  return { principal, sender: info.ref, info, capabilities: info.capabilities };
+}
+
+/** Uma requisição crua → uma resposta. Nunca lança. */
+export async function dispatch(ctx: ApiContext, raw: unknown): Promise<RpcResponse> {
+  const parsed = parseRequest(raw);
+  if (!parsed.ok) return parsed.response;
+  const { id, method, params, auth } = parsed.request;
+
+  const principal = ctx.tokens.verify(auth);
+  const caller = principal && callerFor(ctx, principal);
+  if (!caller) return errorResponse(id, RpcErrorCode.UNAUTHORIZED, 'token ausente ou inválido');
+  if (NODE_ONLY.has(method) && caller.principal.kind !== 'node') {
+    return errorResponse(id, RpcErrorCode.FORBIDDEN, `${method} é só para agentes`);
+  }
+  const need = REQUIRES[method];
+  if (need && !caller.capabilities.includes(need)) {
+    return errorResponse(id, RpcErrorCode.FORBIDDEN, `falta a capacidade ${need}`);
+  }
+
+  try {
+    const handler = HANDLERS[method] as Handler<MethodName>;
+    const result = await handler(ctx, caller, params);
+    return resultResponse(id, method, result);
+  } catch (e) {
+    if (e instanceof RpcFailure) return errorResponse(id, e.code, e.message, e.data);
+    if (e instanceof BusError) return errorResponse(id, e.code as RpcErrorCode, e.message, e.data);
+    return errorResponse(id, RpcErrorCode.INTERNAL, 'erro interno do daemon');
+  }
+}

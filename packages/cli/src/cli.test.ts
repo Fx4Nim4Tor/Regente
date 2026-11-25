@@ -1,0 +1,250 @@
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { AgentProfile } from '@regente/adapters';
+import { Daemon } from '@regente/daemon';
+import { ExitCode, newId } from '@regente/protocol';
+import { FAKEAGENT_MAIN } from '@regente/testkit';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { parseDuration, run, type CliIO } from './commands.ts';
+
+/** CLI de verdade contra um daemon de verdade, num pipe de verdade. */
+
+const CLI_MAIN = fileURLToPath(new URL('./main.ts', import.meta.url));
+const WS = newId('workspace');
+
+let root: string;
+let daemon: Daemon;
+let tokens: Record<string, { node: string; token: string }>;
+
+beforeEach(async () => {
+  root = mkdtempSync(join(tmpdir(), 'regente-cli-'));
+  daemon = new Daemon({ root, cliPath: CLI_MAIN, timings: { inferAfterMs: 500 } });
+  await daemon.start();
+  tokens = {};
+  for (const name of ['Líder', 'Dev', 'QA']) {
+    const { info, token } = daemon.addExternalNode({ name, ws: WS, preset: 'external' });
+    tokens[name] = { node: info.ref.node, token };
+  }
+});
+
+afterEach(async () => {
+  await daemon.stop();
+  rmSync(root, { recursive: true, force: true });
+});
+
+interface Result {
+  code: ExitCode;
+  out: string;
+  err: string;
+}
+
+const humanEnv = () => ({ REGENTE_HOME: root });
+const agentEnv = (name: string) => ({
+  REGENTE_HOME: join(root, 'nao-usado'),
+  REGENTE_NODE_ID: tokens[name]!.node,
+  REGENTE_TOKEN: tokens[name]!.token,
+  REGENTE_SOCK: daemon.socketPath,
+});
+
+async function cli(argv: string[], env: Record<string, string>, stdin = ''): Promise<Result> {
+  let out = '';
+  let err = '';
+  const io: CliIO = {
+    env,
+    stdout: (s) => (out += s),
+    stderr: (s) => (err += s),
+    readStdin: async () => stdin,
+    readFile: (p) => (p === 'spec.md' ? 'conteúdo do arquivo' : (() => { throw new Error('nope'); })()),
+  };
+  const code = await run(argv, io);
+  return { code, out, err };
+}
+
+/** Responde automaticamente as mensagens de um nó externo (como um agente faria). */
+async function answerOnce(name: string, reply: (text: string) => string, status = 'ok'): Promise<void> {
+  const r = await cli(['inbox', 'wait', '--timeout', '10s', '--json'], agentEnv(name));
+  const m = JSON.parse(r.out) as { id: string; body: { text: string } };
+  await cli(['reply', m.id, reply(m.body.text), '--status', status], agentEnv(name));
+}
+
+describe('regente (humano)', () => {
+  it('whoami e list pelo daemon.json', async () => {
+    const who = await cli(['whoami'], humanEnv());
+    expect(who).toMatchObject({ code: ExitCode.OK });
+    expect(who.out).toContain('(human)');
+    const list = await cli(['list'], humanEnv());
+    expect(list.out).toContain('you: user (human)');
+    for (const n of ['Líder', 'Dev', 'QA']) expect(list.out).toContain(n);
+    const json = JSON.parse((await cli(['list', '--json'], humanEnv())).out) as { peers: unknown[] };
+    expect(json.peers).toHaveLength(3);
+  });
+
+  it('humano não pode responder nem declarar estado', async () => {
+    const r = await cli(['reply', newId('message'), 'x'], humanEnv());
+    expect(r.code).toBe(ExitCode.PERMISSION_DENIED);
+    expect((await cli(['status', 'idle'], humanEnv())).code).toBe(ExitCode.PERMISSION_DENIED);
+  });
+});
+
+describe('regente (agentes)', () => {
+  it('ask espera a resposta: corpo no stdout, metadados no stderr', async () => {
+    const asking = cli(['ask', 'Dev', 'rode', 'os', 'testes', '--timeout', '10s'], agentEnv('Líder'));
+    await answerOnce('Dev', (t) => `feito: ${t}`);
+    const r = await asking;
+    expect(r).toMatchObject({ code: ExitCode.OK, out: 'feito: rode os testes\n' });
+    expect(r.err).toMatch(/asked Dev \(m_\w+\)/);
+    expect(r.err).toMatch(/reply from Dev/);
+  });
+
+  it('resposta com --status error sai com 8', async () => {
+    const asking = cli(['ask', 'Dev', 'impossível', '--timeout', '10s'], agentEnv('Líder'));
+    await answerOnce('Dev', () => 'não deu', 'error');
+    expect(await asking).toMatchObject({ code: ExitCode.REMOTE_ERROR, out: 'não deu\n' });
+  });
+
+  it('timeout sai com 3 e ensina a esperar de novo; wait pega a resposta tardia', async () => {
+    const r = await cli(['ask', 'Dev', 'demorado', '--timeout', '300ms'], agentEnv('Líder'));
+    expect(r.code).toBe(ExitCode.TIMEOUT);
+    const id = /regente wait (m_\w+)/.exec(r.err)![1]!;
+    await answerOnce('Dev', () => 'enfim');
+    expect(await cli(['wait', id, '--timeout', '5s'], agentEnv('Líder'))).toMatchObject({ code: ExitCode.OK, out: 'enfim\n' });
+  });
+
+  it('--no-wait e say imprimem só o id; inbox lista e lê', async () => {
+    const a = await cli(['ask', 'Dev', 'depois', '--no-wait'], agentEnv('Líder'));
+    const s = await cli(['say', 'Dev', 'fyi'], agentEnv('Líder'));
+    for (const r of [a, s]) expect(r.out).toMatch(/^m_[0-9A-Z]{26}\n$/);
+    const list = await cli(['inbox', '--unread'], agentEnv('Dev'));
+    expect(list.out).toContain(a.out.trim());
+    expect(list.out).toContain('fyi');
+    const read = await cli(['inbox', 'read', a.out.trim()], agentEnv('Dev'));
+    expect(read.out).toBe('depois\n');
+    expect(read.err).toContain(`regente reply ${a.out.trim()}`);
+  });
+
+  it('texto por --stdin e --file', async () => {
+    const viaStdin = await cli(['say', 'Dev', '--stdin'], agentEnv('Líder'), 'do stdin\n');
+    const viaFile = await cli(['say', 'Dev', '--file', 'spec.md'], agentEnv('Líder'));
+    const inbox = (await cli(['inbox', 'list'], agentEnv('Dev'))).out;
+    expect([viaStdin.code, viaFile.code]).toEqual([0, 0]);
+    expect(inbox).toContain('do stdin');
+    expect(inbox).toContain('conteúdo do arquivo');
+  });
+
+  it('ask --batch pergunta em paralelo e devolve JSON', async () => {
+    const asking = cli(['ask', '--batch', '{"Dev":"a","QA":"b"}', '--timeout', '10s'], agentEnv('Líder'));
+    await Promise.all([answerOnce('Dev', (t) => `dev:${t}`), answerOnce('QA', (t) => `qa:${t}`)]);
+    const r = await asking;
+    expect(r.code).toBe(ExitCode.OK);
+    expect(JSON.parse(r.out)).toMatchObject([
+      { name: 'Dev', status: 'replied', body: 'dev:a' },
+      { name: 'QA', status: 'replied', body: 'qa:b' },
+    ]);
+  });
+});
+
+describe('códigos de saída e erros', () => {
+  it.each<[string, string[], ExitCode]>([
+    ['alvo inexistente', ['ask', 'Ninguém', 'x', '--no-wait'], ExitCode.TARGET_NOT_FOUND],
+    ['sem alvo', ['ask'], ExitCode.USAGE],
+    ['duração inválida', ['ask', 'Dev', 'x', '--timeout', 'logo'], ExitCode.USAGE],
+    ['texto e --stdin juntos', ['say', 'Dev', 'x', '--stdin'], ExitCode.USAGE],
+    ['mensagem vazia', ['say', 'Dev', '  '], ExitCode.USAGE],
+    ['opção desconhecida', ['list', '--nope'], ExitCode.USAGE],
+    ['status inválido', ['status', 'dormindo'], ExitCode.USAGE],
+    ['nó externo não declara estado', ['status', 'idle'], ExitCode.PERMISSION_DENIED],
+    ['reply de quem não recebeu', ['reply', newId('message'), 'x'], ExitCode.TARGET_NOT_FOUND],
+  ])('%s', async (_l, argv, code) => {
+    const r = await cli(argv, agentEnv('Líder'));
+    expect(r.code).toBe(code);
+    expect(r.err).toMatch(/^regente: /);
+  });
+
+  it('token errado: 5; identidade incompleta: 5; daemon fora do ar: 2', async () => {
+    expect((await cli(['list'], { ...agentEnv('Líder'), REGENTE_TOKEN: 'f'.repeat(64) })).code).toBe(ExitCode.PERMISSION_DENIED);
+    expect((await cli(['list'], { REGENTE_NODE_ID: tokens['Dev']!.node })).code).toBe(ExitCode.PERMISSION_DENIED);
+    expect((await cli(['list'], { ...agentEnv('Líder'), REGENTE_SOCK: daemon.socketPath + '-x' })).code).toBe(
+      ExitCode.DAEMON_UNREACHABLE,
+    );
+  });
+
+  it('capacidades: nó só com reply não pode perguntar', async () => {
+    const { info, token } = daemon.addExternalNode({ name: 'Leitor', ws: WS, preset: 'external', capabilities: ['reply'] });
+    const env = { REGENTE_NODE_ID: info.ref.node, REGENTE_TOKEN: token, REGENTE_SOCK: daemon.socketPath };
+    const r = await cli(['ask', 'Dev', 'x', '--no-wait'], env);
+    expect(r).toMatchObject({ code: ExitCode.PERMISSION_DENIED });
+    expect(r.err).toContain('falta a capacidade ask');
+  });
+
+  it('hook nunca falha alto, nem com o daemon fora do ar', async () => {
+    expect((await cli(['hook', 'Stop'], agentEnv('Dev'), '{"last_assistant_message":"x"}')).code).toBe(ExitCode.OK);
+    expect((await cli(['hook', 'Inventado'], agentEnv('Dev'))).code).toBe(ExitCode.OK);
+    const down = await cli(['hook', 'Stop'], { ...agentEnv('Dev'), REGENTE_SOCK: daemon.socketPath + '-x' }, '{}');
+    expect(down.code).toBe(ExitCode.OK);
+    expect(down.err).toContain('regente hook Stop');
+  });
+
+  it('debug mostra o diagnóstico sem vazar o token', async () => {
+    const r = await cli(['debug'], agentEnv('Dev'));
+    expect(r.code).toBe(ExitCode.OK);
+    expect(r.out).toContain('connection: ok, you are Dev');
+    expect(r.out).not.toContain(tokens['Dev']!.token);
+  });
+
+  it('durações', () => {
+    expect([parseDuration('500ms'), parseDuration('30'), parseDuration('10m'), parseDuration('1.5h')]).toEqual([
+      500, 30_000, 600_000, 5_400_000,
+    ]);
+    expect(() => parseDuration('25h')).toThrow(/24h/);
+  });
+});
+
+describe('ponta a ponta', () => {
+  const PROFILE: AgentProfile = { id: 'fakeagent', hooks: true, prompt: /^>(?: |$)/, dialogs: [], multilinePaste: true, enterDelayMs: 150 };
+
+  /** Roda a CLI como processo separado (o daemon está neste processo: nada de spawnSync). */
+  function subprocess(argv: string[], env: Record<string, string>): Promise<Result> {
+    return new Promise((resolve) => {
+      const child = spawn(process.execPath, [CLI_MAIN, ...argv], { env: { ...process.env, ...env }, windowsHide: true });
+      let out = '';
+      let err = '';
+      child.stdout.setEncoding('utf8').on('data', (d: string) => (out += d));
+      child.stderr.setEncoding('utf8').on('data', (d: string) => (err += d));
+      child.on('close', (code) => resolve({ code: (code ?? 9) as ExitCode, out, err }));
+    });
+  }
+
+  it('humano pergunta a um agente num terminal; o agente usa a CLI real para hooks e reply', async () => {
+    const dev = daemon.addNode({
+      name: 'Agente',
+      ws: WS,
+      preset: 'fakeagent',
+      profile: PROFILE,
+      spawn: {
+        file: process.execPath,
+        args: [FAKEAGENT_MAIN, '--scenario', 'echo'],
+        cwd: process.cwd(),
+        env: { FAKEAGENT_CONFIG: JSON.stringify({ thinkMs: 100 }) },
+      },
+    });
+    const r = await subprocess(['ask', 'Agente', 'rode os testes', '--timeout', '30s'], humanEnv());
+    expect(r).toMatchObject({ code: ExitCode.OK, out: 'echo(14): rode os testes\n' });
+    expect(r.err).toContain('reply from Agente');
+    // O estado veio dos hooks que o agente mandou pela CLI.
+    expect(['idle', 'busy']).toContain(dev.runtime!.status.state);
+    const list = await subprocess(['list'], humanEnv());
+    expect(list.out).toMatch(/Agente@w_\w+\t(idle|busy)\tfakeagent/);
+  }, 40_000);
+
+  it('o daemon.json é lido pela CLI e apagado quando o daemon para', async () => {
+    writeFileSync(join(root, 'marca'), '');
+    expect((await subprocess(['whoami'], humanEnv())).code).toBe(ExitCode.OK);
+    await daemon.stop();
+    expect((await subprocess(['whoami'], humanEnv())).code).toBe(ExitCode.DAEMON_UNREACHABLE);
+    daemon = new Daemon({ root, cliPath: CLI_MAIN });
+    await daemon.start();
+  });
+});

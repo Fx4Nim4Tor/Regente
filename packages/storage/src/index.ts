@@ -1,7 +1,7 @@
 /**
  * @regente/storage — dados locais em ~/.regente (JSON/JSONL legível).
  */
-export { regenteHome, threadFile, workspaceDir } from './paths.ts';
+export { daemonInfoFile, regenteHome, runDir, threadFile, workspaceDir } from './paths.ts';
 export {
   MessageLine,
   ReadLine,

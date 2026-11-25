@@ -14,6 +14,8 @@ export type Resolution =
 /** Resolve endereços escritos pelos agentes. O workspace real implementa isto (tarefa 9/10). */
 export interface NodeDirectory {
   get(nodeId: string): DirectoryNode | undefined;
+  /** Nós que `from` pode alcançar (o humano vê todos). */
+  reachable(from: Sender): DirectoryNode[];
   /** `target`: id `n_…`, `Nome` (no workspace do remetente) ou `Nome@w_…`. */
   resolve(from: Sender, target: string): Resolution;
 }
@@ -50,6 +52,14 @@ export class StaticDirectory implements NodeDirectory {
 
   get(nodeId: string): DirectoryNode | undefined {
     return this.#nodes.get(nodeId);
+  }
+
+  reachable(from: Sender): DirectoryNode[] {
+    return [...this.#nodes.values()].filter((n) => {
+      if (from.kind === 'human') return true;
+      if (n.ref.node === from.node) return false;
+      return !this.#requireConnections || this.#connections.has(pairKey(from.node, n.ref.node));
+    });
   }
 
   resolve(from: Sender, target: string): Resolution {

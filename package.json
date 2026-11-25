@@ -13,13 +13,21 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "smoke": "node packages/cli/src/main.ts --version",
-    "check": "eslint . && tsc -p tsconfig.json && vitest run && node packages/cli/src/main.ts --version"
+    "check": "eslint . && tsc -p tsconfig.json && vitest run && node packages/cli/src/main.ts --version",
+    "build:cli": "node scripts/build-cli.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@regente/adapters": "workspace:*",
+    "@regente/daemon": "workspace:*",
+    "@regente/protocol": "workspace:*",
+    "@regente/storage": "workspace:*",
+    "@regente/testkit": "workspace:*",
     "@types/node": "~24.19.2",
+    "esbuild": "~0.28.2",
     "eslint": "^10.15.0",
     "fast-check": "~4.10.3",
+    "postject": "1.0.0-alpha.6",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.74.0",
     "vitest": "~5.1.1"

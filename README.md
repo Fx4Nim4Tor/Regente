@@ -17,13 +17,33 @@ pnpm install
 pnpm check        # lint + typecheck + testes + smoke
 pnpm test:watch
 node packages/cli/src/main.ts --version
+pnpm build:cli    # gera dist/cli/regente.exe (executável único do Node)
 ```
 
 O TypeScript roda direto no Node 24 (remoção de tipos nativa), sem passo de build em desenvolvimento. Por isso:
 - imports relativos usam a extensão `.ts`;
 - só é permitida sintaxe apagável (`erasableSyntaxOnly`: nada de `enum` ou `namespace`).
 
-Os executáveis distribuídos (daemon, `regente.exe`, app) serão empacotados com bundler nas tarefas 8 e 10.
+O `regente.exe` é um executável único do Node (SEA): o esbuild junta a CLI e o postject a injeta numa cópia do `node`. O daemon e o app serão empacotados na tarefa 10.
+
+## Experimentar a CLI
+
+Até a janela existir, um daemon de demonstração sobe com dois agentes simulados:
+
+```powershell
+pnpm build:cli
+node scripts/demo-daemon.ts
+```
+
+Em outro terminal:
+
+```powershell
+dist/cli/regente.exe list
+dist/cli/regente.exe ask Dev "rode os testes"
+dist/cli/regente.exe ask Revisor "revise o PR" --timeout 2s
+```
+
+O Dev responde na hora; o Revisor demora uns 8 s, então o segundo `ask` sai com código 3 e mostra o comando `regente wait` para pegar a resposta depois. Os dados ficam em `~/.regente` (troque com `--root <pasta>`).
 
 ## Estrutura
 

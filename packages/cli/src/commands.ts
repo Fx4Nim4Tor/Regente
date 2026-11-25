@@ -1,0 +1,431 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
+import { parseArgs, type ParseArgsConfig } from 'node:util';
+import {
+  ExitCode,
+  HookEvent,
+  PROTOCOL_VERSION,
+  REGENTE_VERSION,
+  ReplyStatus,
+  SelfStatus,
+  type MessageStatus,
+  type ReplyInfo,
+  type Sender,
+} from '@regente/protocol';
+import { daemonInfoFile, regenteHome } from '@regente/storage';
+import { CliError, RpcClient, resolveIdentity, type Env, type Identity } from './client.ts';
+
+/**
+ * Comandos do MVP (PLANO 5.2). Saídas pensadas para agentes: o stdout traz só o
+ * que interessa (corpo da resposta, id), o stderr traz os metadados, e o código
+ * de saída diz o que aconteceu. `--json` troca o stdout por JSON.
+ */
+
+export interface CliIO {
+  env: Env;
+  stdout: (s: string) => void;
+  stderr: (s: string) => void;
+  readStdin: () => Promise<string>;
+  readFile: (path: string) => string;
+}
+
+const DEFAULT_TIMEOUT_MS = 10 * 60_000;
+const MAX_TIMEOUT_MS = 24 * 60 * 60_000;
+const HOOK_TIMEOUT_MS = 3000;
+
+export const USAGE = `regente ${REGENTE_VERSION} — talk to other agents through the Regente daemon
+
+  regente whoami [--json]
+  regente list [--json]
+  regente ask <target> [text] [--stdin|--file F] [--timeout 10m] [--thread T] [--no-wait] [--json]
+  regente ask --batch <json|-> [--timeout 10m]
+  regente say <target> [text] [--stdin|--file F] [--thread T] [--json]
+  regente reply <msgId> [text] [--stdin|--file F] [--status ok|error|partial]
+  regente wait <msgId> [--timeout 10m] [--json]
+  regente inbox [list] [--unread] [--limit N] [--json]
+  regente inbox read <msgId> [--json]
+  regente inbox wait [--timeout 10m] [--json]
+  regente status <idle|working|blocked|review|done> [note]
+  regente debug [--json]
+  regente hook <Event>          (internal: hooks pass JSON on stdin)
+
+Targets: name, node id (n_…) or Name@w_…. Durations: 30s, 10m, 1h (plain number = seconds).
+Exit codes: 0 ok, 1 usage, 2 daemon unreachable, 3 timeout (message stays alive),
+4 target not found/ambiguous, 5 permission denied, 6 target gone, 7 rejected,
+8 target replied with error, 9 daemon internal error.`;
+
+/** `10m`, `30s`, `1h`, `500ms`; número puro = segundos. */
+export function parseDuration(text: string): number {
+  const m = /^(\d+(?:\.\d+)?)(ms|s|m|h)?$/.exec(text.trim());
+  if (!m) throw new CliError(ExitCode.USAGE, `invalid duration: ${text} (use e.g. 30s, 10m, 1h)`);
+  const unit = { ms: 1, s: 1000, m: 60_000, h: 3_600_000 }[(m[2] ?? 's') as 'ms' | 's' | 'm' | 'h'];
+  const ms = Math.round(Number(m[1]) * unit);
+  if (ms > MAX_TIMEOUT_MS) throw new CliError(ExitCode.USAGE, 'timeout above 24h');
+  return ms;
+}
+
+type Options = NonNullable<ParseArgsConfig['options']>;
+const TEXT_OPTS: Options = { stdin: { type: 'boolean' }, file: { type: 'string' } };
+const JSON_OPT: Options = { json: { type: 'boolean' } };
+
+function parse(args: string[], options: Options) {
+  try {
+    return parseArgs({ args, options, allowPositionals: true, strict: true });
+  } catch (e) {
+    throw new CliError(ExitCode.USAGE, (e as Error).message);
+  }
+}
+
+async function bodyText(io: CliIO, positional: string[], values: Record<string, unknown>): Promise<string> {
+  const sources = [positional.length > 0, values['stdin'] === true, typeof values['file'] === 'string'].filter(Boolean).length;
+  if (sources > 1) throw new CliError(ExitCode.USAGE, 'give the text as arguments, --stdin or --file, not more than one');
+  let text: string;
+  if (values['stdin'] === true) text = await io.readStdin();
+  else if (typeof values['file'] === 'string') {
+    try {
+      text = io.readFile(values['file']);
+    } catch {
+      throw new CliError(ExitCode.USAGE, `cannot read ${values['file']}`);
+    }
+  } else text = positional.join(' ');
+  if (!text.trim()) throw new CliError(ExitCode.USAGE, 'empty message');
+  return text;
+}
+
+function senderName(s: Sender): string {
+  return s.kind === 'node' ? s.name : 'user';
+}
+
+/** Código de saída e linha de stderr para o fim de um ask. */
+function outcome(status: MessageStatus, reply: ReplyInfo | null): { code: ExitCode; note: string } {
+  if (reply) {
+    const flags = [reply.reply_status !== 'ok' ? `status ${reply.reply_status}` : '', reply.inferred ? 'inferred from the end of the turn' : '']
+      .filter(Boolean)
+      .join(', ');
+    return {
+      code: reply.reply_status === 'error' ? ExitCode.REMOTE_ERROR : ExitCode.OK,
+      note: `reply from ${senderName(reply.from)} (${reply.id}${flags ? `, ${flags}` : ''})`,
+    };
+  }
+  switch (status) {
+    case 'expired':
+      return { code: ExitCode.TIMEOUT, note: 'the message expired (ttl) without a reply' };
+    case 'failed':
+      return { code: ExitCode.TARGET_GONE, note: 'delivery failed or the target exited' };
+    case 'cancelled':
+    case 'rejected':
+      return { code: ExitCode.REJECTED, note: `the message was ${status}` };
+    default:
+      return { code: ExitCode.OK, note: `status ${status}` };
+  }
+}
+
+function printJson(io: CliIO, value: unknown): void {
+  io.stdout(JSON.stringify(value, null, 2) + '\n');
+}
+
+/** `wait` com mensagem de timeout útil para quem chamou. */
+async function waitFor(client: RpcClient, id: string, timeoutMs: number) {
+  try {
+    return await client.call('wait', { id, timeout_ms: timeoutMs });
+  } catch (e) {
+    if (e instanceof CliError && e.exitCode === ExitCode.TIMEOUT) {
+      throw new CliError(ExitCode.TIMEOUT, `no reply yet; the message is still alive. Wait again with: regente wait ${id}`, { id });
+    }
+    throw e;
+  }
+}
+
+type Command = (client: RpcClient, args: string[], io: CliIO, id: Identity) => Promise<ExitCode>;
+
+const COMMANDS: Record<string, Command> = {
+  async whoami(client, args, io) {
+    const { values } = parse(args, JSON_OPT);
+    const r = await client.call('whoami', {});
+    if (values['json']) printJson(io, r);
+    else {
+      const you = r.you.kind === 'node' ? `${r.you.name} (${r.you.node}, workspace ${r.you.ws})` : `${r.you.name} (human)`;
+      io.stdout(`${you}\ncapabilities: ${r.capabilities.join(', ')}\n`);
+    }
+    return ExitCode.OK;
+  },
+
+  async list(client, args, io) {
+    const { values } = parse(args, JSON_OPT);
+    const r = await client.call('list', {});
+    if (values['json']) {
+      printJson(io, r);
+      return ExitCode.OK;
+    }
+    io.stdout(`you: ${r.you.kind === 'node' ? r.you.name : 'user (human)'}\n`);
+    if (r.peers.length === 0) io.stdout('no connected agents\n');
+    for (const p of r.peers) io.stdout(`${p.address}\t${p.state}\t${p.preset}${p.role ? `\t${p.role}` : ''}\n`);
+    return ExitCode.OK;
+  },
+
+  async ask(client, args, io) {
+    const { values, positionals } = parse(args, {
+      ...TEXT_OPTS,
+      ...JSON_OPT,
+      timeout: { type: 'string' },
+      thread: { type: 'string' },
+      'no-wait': { type: 'boolean' },
+      batch: { type: 'string' },
+    });
+    const timeoutMs = typeof values['timeout'] === 'string' ? parseDuration(values['timeout']) : DEFAULT_TIMEOUT_MS;
+    if (typeof values['batch'] === 'string') return askBatch(client, values['batch'], timeoutMs, io);
+
+    const [target, ...rest] = positionals;
+    if (!target) throw new CliError(ExitCode.USAGE, 'usage: regente ask <target> [text]');
+    const text = await bodyText(io, rest, values);
+    const sent = await client.call('ask', {
+      to: target,
+      text,
+      ...(typeof values['thread'] === 'string' && { thread: values['thread'] }),
+    });
+    if (values['no-wait']) {
+      if (values['json']) printJson(io, sent);
+      else io.stdout(`${sent.id}\n`);
+      return ExitCode.OK;
+    }
+    io.stderr(`[regente] asked ${target} (${sent.id}); waiting up to ${Math.round(timeoutMs / 1000)}s\n`);
+    const r = await waitFor(client, sent.id, timeoutMs);
+    const { code, note } = outcome(r.status, r.reply);
+    if (values['json']) printJson(io, r);
+    else if (r.reply) io.stdout(r.reply.text.endsWith('\n') ? r.reply.text : `${r.reply.text}\n`);
+    io.stderr(`[regente] ${note}\n`);
+    return code;
+  },
+
+  async say(client, args, io) {
+    const { values, positionals } = parse(args, { ...TEXT_OPTS, ...JSON_OPT, thread: { type: 'string' } });
+    const [target, ...rest] = positionals;
+    if (!target) throw new CliError(ExitCode.USAGE, 'usage: regente say <target> [text]');
+    const sent = await client.call('say', {
+      to: target,
+      text: await bodyText(io, rest, values),
+      ...(typeof values['thread'] === 'string' && { thread: values['thread'] }),
+    });
+    if (values['json']) printJson(io, sent);
+    else io.stdout(`${sent.id}\n`);
+    return ExitCode.OK;
+  },
+
+  async reply(client, args, io) {
+    const { values, positionals } = parse(args, { ...TEXT_OPTS, ...JSON_OPT, status: { type: 'string' } });
+    const [corr, ...rest] = positionals;
+    if (!corr) throw new CliError(ExitCode.USAGE, 'usage: regente reply <msgId> [text]');
+    const status = ReplyStatus.safeParse(values['status'] ?? 'ok');
+    if (!status.success) throw new CliError(ExitCode.USAGE, '--status must be ok, error or partial');
+    const r = await client.call('reply', { corr, text: await bodyText(io, rest, values), status: status.data });
+    if (values['json']) printJson(io, r);
+    else io.stdout(`${r.id}\n`);
+    return ExitCode.OK;
+  },
+
+  async wait(client, args, io) {
+    const { values, positionals } = parse(args, { ...JSON_OPT, timeout: { type: 'string' } });
+    const [id] = positionals;
+    if (!id) throw new CliError(ExitCode.USAGE, 'usage: regente wait <msgId>');
+    const timeoutMs = typeof values['timeout'] === 'string' ? parseDuration(values['timeout']) : DEFAULT_TIMEOUT_MS;
+    const r = await waitFor(client, id, timeoutMs);
+    const { code, note } = outcome(r.status, r.reply);
+    if (values['json']) printJson(io, r);
+    else if (r.reply) io.stdout(r.reply.text.endsWith('\n') ? r.reply.text : `${r.reply.text}\n`);
+    io.stderr(`[regente] ${note}\n`);
+    return code;
+  },
+
+  async inbox(client, args, io) {
+    const sub = args[0] && !args[0].startsWith('-') ? args[0] : 'list';
+    const rest = sub === args[0] ? args.slice(1) : args;
+    if (sub === 'list') {
+      const { values } = parse(rest, { ...JSON_OPT, unread: { type: 'boolean' }, limit: { type: 'string' } });
+      const limit = typeof values['limit'] === 'string' ? Number(values['limit']) : 50;
+      if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new CliError(ExitCode.USAGE, '--limit must be 1..500');
+      const r = await client.call('inbox.list', { unread_only: values['unread'] === true, limit });
+      if (values['json']) printJson(io, r);
+      else {
+        if (r.messages.length === 0) io.stdout('inbox is empty\n');
+        for (const m of r.messages) {
+          io.stdout(`${m.unread ? '*' : ' '} ${m.id}\t${m.kind}\tfrom ${senderName(m.from)}\t${m.status}\t${m.preview}\n`);
+        }
+      }
+      return ExitCode.OK;
+    }
+    if (sub === 'read') {
+      const { values, positionals } = parse(rest, JSON_OPT);
+      if (!positionals[0]) throw new CliError(ExitCode.USAGE, 'usage: regente inbox read <msgId>');
+      const { message } = await client.call('inbox.read', { id: positionals[0] });
+      if (values['json']) printJson(io, message);
+      else {
+        io.stderr(`[regente] ${message.kind} ${message.id} from ${senderName(message.from)}${message.kind === 'ask' ? ` (answer with: regente reply ${message.id} "<result>")` : ''}\n`);
+        io.stdout(message.body.text.endsWith('\n') ? message.body.text : `${message.body.text}\n`);
+      }
+      return ExitCode.OK;
+    }
+    if (sub === 'wait') {
+      const { values } = parse(rest, { ...JSON_OPT, timeout: { type: 'string' } });
+      const timeoutMs = typeof values['timeout'] === 'string' ? parseDuration(values['timeout']) : DEFAULT_TIMEOUT_MS;
+      const { message } = await client.call('inbox.wait', { timeout_ms: timeoutMs });
+      if (values['json']) printJson(io, message);
+      else {
+        io.stderr(`[regente] ${message.kind} ${message.id} from ${senderName(message.from)}\n`);
+        io.stdout(message.body.text.endsWith('\n') ? message.body.text : `${message.body.text}\n`);
+      }
+      return ExitCode.OK;
+    }
+    throw new CliError(ExitCode.USAGE, `unknown inbox command: ${sub}`);
+  },
+
+  async status(client, args, io) {
+    const { positionals } = parse(args, {});
+    const [s, ...note] = positionals;
+    const status = SelfStatus.safeParse(s);
+    if (!status.success) throw new CliError(ExitCode.USAGE, 'usage: regente status <idle|working|blocked|review|done> [note]');
+    const r = await client.call('status.set', { status: status.data, ...(note.length > 0 && { note: note.join(' ') }) });
+    io.stdout(`${r.state}\n`);
+    return ExitCode.OK;
+  },
+};
+
+async function askBatch(client: RpcClient, spec: string, timeoutMs: number, io: CliIO): Promise<ExitCode> {
+  let map: Record<string, unknown>;
+  try {
+    map = JSON.parse(spec === '-' ? await io.readStdin() : spec) as Record<string, unknown>;
+  } catch {
+    throw new CliError(ExitCode.USAGE, '--batch expects a JSON object {"Name": "text", ...}');
+  }
+  const entries = Object.entries(map ?? {});
+  if (entries.length === 0 || entries.some(([, v]) => typeof v !== 'string' || !v.trim())) {
+    throw new CliError(ExitCode.USAGE, '--batch expects a non-empty JSON object of name → text');
+  }
+  const results = await Promise.all(
+    entries.map(async ([name, text]) => {
+      try {
+        const sent = await client.call('ask', { to: name, text: text as string });
+        const r = await waitFor(client, sent.id, timeoutMs);
+        const { code } = outcome(r.status, r.reply);
+        return { code, item: { name, id: sent.id, status: r.status, body: r.reply?.text ?? null, reply_status: r.reply?.reply_status ?? null, inferred: r.reply?.inferred ?? false } };
+      } catch (e) {
+        const err = e instanceof CliError ? e : new CliError(ExitCode.INTERNAL, String(e));
+        const id = (err.data as { id?: string } | undefined)?.id ?? null;
+        return { code: err.exitCode, item: { name, id, status: 'error', body: null, error: err.message } };
+      }
+    }),
+  );
+  printJson(io, results.map((r) => r.item));
+  return results.find((r) => r.code !== ExitCode.OK)?.code ?? ExitCode.OK;
+}
+
+/** `regente hook <Evento>`: nunca falha alto (código 2 bloquearia o agente no Claude Code). */
+async function hook(args: string[], io: CliIO): Promise<ExitCode> {
+  const event = HookEvent.safeParse(args[0]);
+  if (!event.success) {
+    io.stderr(`regente hook: unknown event ${args[0] ?? '(none)'}\n`);
+    return ExitCode.OK;
+  }
+  try {
+    const raw = await io.readStdin();
+    const payload = raw.trim() ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    const id = resolveIdentity(io.env);
+    const client = await RpcClient.open(id);
+    try {
+      await Promise.race([
+        client.call('hook', { event: event.data, payload }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), HOOK_TIMEOUT_MS).unref()),
+      ]);
+    } finally {
+      client.close();
+    }
+  } catch (e) {
+    io.stderr(`regente hook ${event.data}: ${(e as Error).message}\n`);
+  }
+  return ExitCode.OK;
+}
+
+function findOnPath(env: Env): string | null {
+  const dirs = (env['PATH'] ?? env['Path'] ?? '').split(delimiter).filter(Boolean);
+  const names = process.platform === 'win32' ? ['regente.exe', 'regente.cmd', 'regente.ps1'] : ['regente'];
+  for (const d of dirs) for (const n of names) if (existsSync(join(d, n))) return join(d, n);
+  return null;
+}
+
+function isElevated(): boolean | null {
+  if (process.platform === 'win32') {
+    const r = spawnSync('net', ['session'], { stdio: 'ignore', windowsHide: true, timeout: 3000 });
+    return r.status === null ? null : r.status === 0;
+  }
+  return typeof process.getuid === 'function' ? process.getuid() === 0 : null;
+}
+
+/** Diagnóstico (PLANO 5.2). Nunca imprime o token. */
+async function debug(args: string[], io: CliIO): Promise<ExitCode> {
+  const { values } = parse(args, JSON_OPT);
+  const env = io.env;
+  const info = daemonInfoFile(regenteHome(env));
+  const report: Record<string, unknown> = {
+    version: REGENTE_VERSION,
+    protocol: PROTOCOL_VERSION,
+    platform: `${process.platform} ${process.arch}`,
+    node: process.versions.node,
+    executable: process.execPath,
+    identity: env['REGENTE_NODE_ID'] ? `agent ${env['REGENTE_NODE_ID']}` : 'human (no REGENTE_NODE_ID)',
+    token: env['REGENTE_TOKEN'] ? `set (${env['REGENTE_TOKEN'].length} chars, hidden)` : 'not set',
+    daemon_json: existsSync(info) ? info : `missing (${info})`,
+    elevated: isElevated(),
+    on_path: findOnPath(env),
+    regente_cli_env: env['REGENTE_CLI'] ?? null,
+  };
+  let code: ExitCode = ExitCode.OK;
+  try {
+    const id = resolveIdentity(env);
+    report['socket'] = `${id.sock} (from ${id.source})`;
+    const client = await RpcClient.open(id);
+    try {
+      const who = await client.call('whoami', {});
+      report['connection'] = `ok, you are ${who.you.kind === 'node' ? who.you.name : 'the human'}`;
+    } finally {
+      client.close();
+    }
+  } catch (e) {
+    const err = e instanceof CliError ? e : new CliError(ExitCode.INTERNAL, String(e));
+    report['connection'] = `failed: ${err.message}`;
+    code = err.exitCode;
+  }
+  if (report['elevated'] === true) report['warning'] = 'running elevated: an elevated CLI may not reach a non-elevated daemon';
+  if (values['json']) printJson(io, report);
+  else for (const [k, v] of Object.entries(report)) io.stdout(`${k}: ${v === null ? '-' : String(v)}\n`);
+  return code;
+}
+
+/** Ponto de entrada testável: argumentos → código de saída. */
+export async function run(argv: string[], io: CliIO): Promise<ExitCode> {
+  const [cmd, ...args] = argv;
+  try {
+    if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') {
+      io.stdout(USAGE + '\n');
+      return cmd ? ExitCode.OK : ExitCode.USAGE;
+    }
+    if (cmd === '--version' || cmd === '-v' || cmd === 'version') {
+      io.stdout(`regente ${REGENTE_VERSION} (protocolo v${PROTOCOL_VERSION})\n`);
+      return ExitCode.OK;
+    }
+    if (cmd === 'hook') return await hook(args, io);
+    if (cmd === 'debug') return await debug(args, io);
+    const command = COMMANDS[cmd];
+    if (!command) throw new CliError(ExitCode.USAGE, `unknown command: ${cmd} (see regente help)`);
+    const id = resolveIdentity(io.env);
+    const client = await RpcClient.open(id);
+    try {
+      return await command(client, args, io, id);
+    } finally {
+      client.close();
+    }
+  } catch (e) {
+    const err = e instanceof CliError ? e : new CliError(ExitCode.INTERNAL, (e as Error).message ?? String(e));
+    io.stderr(`regente: ${err.message}\n`);
+    return err.exitCode;
+  }
+}
