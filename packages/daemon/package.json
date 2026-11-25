@@ -1,0 +1,11 @@
+{
+  "name": "@regente/daemon",
+  "version": "0.0.0",
+  "private": true,
+  "description": "regented: PTYs, espelho de tela, máquina de estados, barramento, permissões.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": { "@regente/protocol": "workspace:*", "@regente/storage": "workspace:*", "@regente/adapters": "workspace:*", "@regente/skills": "workspace:*" }
+}

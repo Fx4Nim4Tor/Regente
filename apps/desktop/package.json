@@ -1,0 +1,11 @@
+{
+  "name": "@regente/desktop",
+  "version": "0.0.0",
+  "private": true,
+  "description": "App Electron (UI). Implementado na tarefa 10.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": { "@regente/protocol": "workspace:*" }
+}

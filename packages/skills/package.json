@@ -1,0 +1,11 @@
+{
+  "name": "@regente/skills",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Templates da skill regente, regente-maestro e bootstrap para outras CLIs.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "@regente/cli",
+  "version": "0.0.0",
+  "private": true,
+  "description": "CLI regente usada pelos agentes e pelo humano.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": { "@regente/protocol": "workspace:*" }
+}

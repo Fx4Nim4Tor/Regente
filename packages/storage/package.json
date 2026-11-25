@@ -1,0 +1,11 @@
+{
+  "name": "@regente/storage",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Leitura/escrita de ~/.regente em JSON/JSONL/Markdown e migrações de schemaVersion.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": { "@regente/protocol": "workspace:*" }
+}

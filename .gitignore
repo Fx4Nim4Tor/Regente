@@ -1,0 +1,14 @@
+node_modules/
+dist/
+out/
+coverage/
+*.log
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
+
+# Segredos e estado local nunca entram no repositório
+.env
+.env.*
+!.env.example
+.claude/settings.local.json

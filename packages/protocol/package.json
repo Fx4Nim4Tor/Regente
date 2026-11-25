@@ -1,0 +1,11 @@
+{
+  "name": "@regente/protocol",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Tipos e schemas do protocolo (envelope, RPC, estados, códigos de saída). Fonte única para CLI, daemon e UI.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {  }
+}
