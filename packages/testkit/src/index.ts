@@ -1,4 +1,25 @@
 /**
- * @regente/testkit — fakeagent e harness de testes (tarefa 4).
+ * @regente/testkit — agente simulado (fakeagent), CLI de mentira e harness de PTY.
  */
-export {};
+export { FakeAgent, type AgentIO, type AgentOptions, type AgentState, type CliResult } from './fakeagent/agent.ts';
+export { InputParser, type InputEvent } from './fakeagent/input.ts';
+export {
+  DEFAULT_SCENARIO,
+  SCENARIOS,
+  isScenarioName,
+  resolveScenario,
+  type AskAction,
+  type Scenario,
+  type ScenarioName,
+} from './fakeagent/scenarios.ts';
+export {
+  FAKEAGENT_MAIN,
+  PtyHarness,
+  STUB_CLI,
+  spawnFakeAgent,
+  spawnPty,
+  stripAnsi,
+  type PtyExit,
+  type SpawnFakeAgentOptions,
+  type SpawnPtyOptions,
+} from './pty.ts';

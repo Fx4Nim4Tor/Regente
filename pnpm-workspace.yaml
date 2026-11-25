@@ -1,3 +1,8 @@
 packages:
   - apps/*
   - packages/*
+
+# Dependências que podem rodar scripts de instalação. node-pty usa binário
+# pré-compilado no Windows/macOS e compila com node-gyp no Linux.
+allowBuilds:
+  node-pty: true
