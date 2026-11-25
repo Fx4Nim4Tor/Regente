@@ -215,6 +215,28 @@ export class ScreenMirror {
     return null;
   }
 
+  /** Linha absoluta onde começa a linha lógica de `row` (sobe pelas quebras automáticas). */
+  logicalStart(row: number): number {
+    const b = this.term.buffer.active;
+    let r = row;
+    while (r > 0 && b.getLine(r)?.isWrapped) r--;
+    return r;
+  }
+
+  /** Início (linha absoluta) da última linha lógica que contém `needle`, ou null. */
+  findLastRow(needle: string): number | null {
+    const b = this.term.buffer.active;
+    let end = b.length - 1;
+    while (end >= 0) {
+      const start = this.logicalStart(end);
+      let text = '';
+      for (let r = start; r <= end; r++) text += b.getLine(r)?.translateToString(true) ?? '';
+      if (text.includes(needle)) return start;
+      end = start - 1;
+    }
+    return null;
+  }
+
   /** Estado completo da tela em VT, para reidratar um xterm na UI. */
   serialize(): string {
     return this.#serializer.serialize();

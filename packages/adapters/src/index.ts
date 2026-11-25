@@ -1,4 +1,4 @@
 /**
- * @regente/adapters — adaptadores por CLI de agente (tarefa 9).
+ * @regente/adapters — perfis de agente (Claude Code, Codex, shell…).
  */
-export {};
+export { GENERIC_PROFILE, type AgentProfile, type DialogRule } from './profile.ts';

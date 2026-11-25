@@ -1,48 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { buildNodeEnv } from './env.ts';
-import { PtyManager, type PtySpawner, type SpawnerOptions } from './manager.ts';
-import { PtyGoneError, type PtyProcess } from './session.ts';
-
-/** PTY de mentira: registra o que o daemon escreve e deixa o teste emitir saída e saída do processo. */
-class FakePty implements PtyProcess {
-  readonly pid = 4242;
-  written: string[] = [];
-  size: [number, number];
-  killed = false;
-  #data = new Set<(d: string) => void>();
-  #exit = new Set<(e: { exitCode: number; signal?: number }) => void>();
-
-  readonly opts: SpawnerOptions;
-
-  constructor(opts: SpawnerOptions) {
-    this.opts = opts;
-    this.size = [opts.cols, opts.rows];
-  }
-  onData(l: (d: string) => void) {
-    this.#data.add(l);
-    return { dispose: () => this.#data.delete(l) };
-  }
-  onExit(l: (e: { exitCode: number; signal?: number }) => void) {
-    this.#exit.add(l);
-    return { dispose: () => this.#exit.delete(l) };
-  }
-  write(d: string) {
-    this.written.push(d);
-  }
-  resize(c: number, r: number) {
-    this.size = [c, r];
-  }
-  kill() {
-    this.killed = true;
-    queueMicrotask(() => this.emitExit(1));
-  }
-  emit(d: string) {
-    for (const l of this.#data) l(d);
-  }
-  emitExit(code: number) {
-    for (const l of this.#exit) l({ exitCode: code });
-  }
-}
+import { FakePty } from './fake-pty.ts';
+import { PtyManager, type PtySpawner } from './manager.ts';
+import { PtyGoneError } from './session.ts';
 
 function setup(baseEnv: Record<string, string> = { PATH: '/bin' }) {
   const ptys: FakePty[] = [];

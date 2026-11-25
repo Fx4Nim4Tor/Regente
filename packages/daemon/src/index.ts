@@ -1,6 +1,6 @@
 /**
- * @regente/daemon — regented: PTYs, espelho de tela, barramento e (próximas
- * tarefas) máquina de estados e permissões.
+ * @regente/daemon — regented: PTYs, espelho de tela, barramento, máquina de
+ * estados e entrega; permissões nas próximas tarefas.
  */
 export {
   DEFAULT_MAX_QUEUE,
@@ -42,3 +42,13 @@ export {
 } from './pty/manager.ts';
 export { NodePtyProcess, spawnNodePty } from './pty/node-pty.ts';
 export { PtyGoneError, PtySession, type PtyExitInfo, type PtyProcess } from './pty/session.ts';
+export { applyHumanInput, submitsPrompt } from './state/human-draft.ts';
+export { nextState, type StateSignal } from './state/machine.ts';
+export {
+  DEFAULT_TIMINGS,
+  NodeRuntime,
+  matchesDelivery,
+  type NodeStatus,
+  type RuntimeOptions,
+  type RuntimeTimings,
+} from './state/runtime.ts';

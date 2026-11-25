@@ -1,0 +1,397 @@
+import type { AgentProfile } from '@regente/adapters';
+import { parseHeader, renderDelivery, renderHeader, type Envelope, type HookEvent, type NodeState, type SelfStatus } from '@regente/protocol';
+import { realClock, type Clock, type MessageBus } from '../bus/bus.ts';
+import { checkScreen } from '../mirror/check.ts';
+import type { PtySession } from '../pty/session.ts';
+import { applyHumanInput, submitsPrompt } from './human-draft.ts';
+import { nextState, type StateSignal } from './machine.ts';
+
+/**
+ * Um nó em execução: junta o PTY (tela, silêncio), o barramento (fila) e a
+ * máquina de estados, e decide quando entregar (ADR-001, item 2):
+ *
+ *   entrega se `idle` e sem rascunho do humano e sem diálogo e ≥ 300 ms sem saída.
+ *
+ * A entrega cola o texto (bracketed paste se o TUI ligou o modo), espera
+ * `enterDelayMs`, manda Enter e aguarda o ack: hook `UserPromptSubmit` com o
+ * cabeçalho, ou (sem hooks) o cabeçalho enviado visível na tela. Sem ack em 5 s,
+ * tenta Enter mais uma vez; sem ack de novo, a mensagem falha e o nó pede atenção.
+ *
+ * Tudo que depende de tempo acontece em `tick()`, chamado pelo daemon (~100 ms).
+ */
+
+export interface RuntimeTimings {
+  /** Silêncio mínimo antes de colar uma mensagem. */
+  deliverSilenceMs: number;
+  /** Silêncio com prompt visível que conta como ocioso (sem hooks). */
+  idleSilenceMs: number;
+  /** Espera pelo ack depois do Enter (uma nova tentativa, depois falha). */
+  ackTimeoutMs: number;
+  /** Depois do fim do turno sem `reply`, gera a resposta inferida. */
+  inferAfterMs: number;
+  /** Sinais contraditórios por este tempo viram `unknown`. */
+  unknownAfterMs: number;
+}
+
+export const DEFAULT_TIMINGS: RuntimeTimings = {
+  deliverSilenceMs: 300,
+  idleSilenceMs: 1500,
+  ackTimeoutMs: 5000,
+  inferAfterMs: 10_000,
+  unknownAfterMs: 30_000,
+};
+
+export interface NodeStatus {
+  node: string;
+  state: NodeState;
+  /** Momento da última mudança de estado. */
+  since: number;
+  /** Por que o nó precisa de atenção (pedido de permissão, diálogo, entrega falhou…). */
+  reason: string | null;
+  humanDraft: boolean;
+  /** Mensagem sendo colada agora. */
+  delivering: string | null;
+  exitCode: number | null;
+}
+
+export interface RuntimeOptions {
+  node: string;
+  session: PtySession;
+  bus: MessageBus;
+  profile: AgentProfile;
+  clock?: Clock;
+  timings?: Partial<RuntimeTimings>;
+  /** Segredos a remover da tela quando ela vira resposta inferida. */
+  secrets?: () => readonly string[];
+}
+
+interface Pending {
+  message: Envelope;
+  /** Quando mandar o Enter; null depois de mandado. */
+  enterAt: number | null;
+  /** Quando o último Enter foi mandado. */
+  sentAt: number;
+  retried: boolean;
+}
+
+interface Inference {
+  askId: string;
+  dueAt: number;
+  /** `last_assistant_message` do Stop; sem ele, usa a tela. */
+  text: string | null;
+}
+
+export class NodeRuntime {
+  readonly node: string;
+  readonly profile: AgentProfile;
+  #session: PtySession;
+  #bus: MessageBus;
+  #clock: Clock;
+  #t: RuntimeTimings;
+  #secrets: () => readonly string[];
+
+  #status: NodeStatus;
+  #listeners = new Set<(s: NodeStatus) => void>();
+  #pending: Pending | null = null;
+  #held: string[] = [];
+  #lastAssistant: string | null = null;
+  #inference: Inference | null = null;
+  #dialog: { prev: NodeState } | null = null;
+  #streakStart: number | null = null;
+  #lastHumanInputAt = Number.NEGATIVE_INFINITY;
+
+  constructor(opts: RuntimeOptions) {
+    this.node = opts.node;
+    this.profile = opts.profile;
+    this.#session = opts.session;
+    this.#bus = opts.bus;
+    this.#clock = opts.clock ?? realClock;
+    this.#t = { ...DEFAULT_TIMINGS, ...opts.timings };
+    this.#secrets = opts.secrets ?? (() => []);
+    this.#status = {
+      node: opts.node,
+      state: 'starting',
+      since: this.#clock.now(),
+      reason: null,
+      humanDraft: false,
+      delivering: null,
+      exitCode: null,
+    };
+    void this.#session.whenExited().then((e) => this.#onExit(e.exitCode));
+  }
+
+  get status(): NodeStatus {
+    return { ...this.#status };
+  }
+
+  onChange(listener: (s: NodeStatus) => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  // ───────────────────────────── sinais de fora
+
+  /** `regente hook <evento>` chegou do agente. */
+  hook(event: HookEvent, payload: Record<string, unknown>): void {
+    if (this.#status.state === 'exited') return;
+    if (event === 'UserPromptSubmit' && this.#pending) {
+      const prompt = typeof payload['prompt'] === 'string' ? payload['prompt'] : '';
+      if (matchesDelivery(prompt, this.#pending.message)) this.#confirm();
+    }
+    if (event === 'Stop') {
+      const last = payload['last_assistant_message'];
+      this.#lastAssistant = typeof last === 'string' && last.trim() ? last : null;
+    }
+    const notificationType = typeof payload['notification_type'] === 'string' ? payload['notification_type'] : undefined;
+    const message = typeof payload['message'] === 'string' ? payload['message'] : null;
+    this.#apply({ kind: 'hook', event, notificationType }, event === 'Notification' ? message : null);
+  }
+
+  /** `regente status <s> [nota]` declarado pelo agente. */
+  selfStatus(status: SelfStatus, note?: string): void {
+    this.#apply({ kind: 'self', status }, note ?? null);
+  }
+
+  /**
+   * Teclado do humano vindo da UI. Vai para o PTY, salvo no instante entre
+   * colar uma mensagem e mandar o Enter dela: aí fica retido para não se misturar.
+   */
+  humanInput(data: string): void {
+    if (this.#status.state === 'exited') return;
+    if (this.#pending && this.#pending.enterAt !== null) {
+      this.#held.push(data);
+      return;
+    }
+    this.#session.write(data);
+    this.#afterHumanInput(data);
+  }
+
+  // ───────────────────────────── relógio
+
+  async tick(): Promise<void> {
+    if (this.#isExited()) return;
+    await this.#session.mirror.flush();
+    if (this.#isExited()) return;
+    const now = this.#clock.now();
+    const silence = now - this.#session.lastOutputAt;
+    if (silence >= this.#t.idleSilenceMs) this.#streakStart = null;
+    else this.#streakStart ??= now;
+
+    this.#progressDelivery(now);
+    this.#checkDialogs();
+
+    // Prompt na linha lógica do cursor (um rascunho longo quebra em várias linhas).
+    const mirror = this.#session.mirror;
+    const lookback = mirror.cursorRow - mirror.logicalStart(mirror.cursorRow);
+    const atCursor = mirror.findPrompt(this.profile.prompt, { lookback });
+
+    // A tela só desfaz o rascunho se já mostra o efeito da última tecla do humano
+    // (mudou depois dela e teve tempo de assentar); senão um tick logo após a
+    // tecla, antes do eco, veria o prompt vazio e colaria por cima do humano.
+    const screenCaughtUp =
+      this.#session.lastOutputAt > this.#lastHumanInputAt && now - this.#lastHumanInputAt >= this.#t.deliverSilenceMs;
+    if (this.#status.humanDraft && atCursor && atCursor.draft === '' && !this.#pending && screenCaughtUp) {
+      this.#setDraft(false);
+    }
+
+    if (!this.profile.hooks && !this.#dialog) {
+      if (atCursor && silence >= this.#t.idleSilenceMs) this.#apply({ kind: 'screen_idle' });
+      else if (!atCursor && silence < this.#t.idleSilenceMs) this.#apply({ kind: 'screen_busy' });
+    }
+
+    this.#checkConflicts(now, silence, atCursor !== null);
+    this.#checkInference(now);
+    this.#maybeDeliver(now, silence);
+  }
+
+  // ───────────────────────────── entrega
+
+  #maybeDeliver(now: number, silence: number): void {
+    const s = this.#status;
+    if (s.state !== 'idle' || s.humanDraft || this.#pending || this.#dialog) return;
+    if (silence < this.#t.deliverSilenceMs) return;
+    if (this.#bus.deliveringOf(this.node) || !this.#bus.peek(this.node)) return;
+
+    const m = this.#bus.beginDelivery(this.node);
+    if (!m) return;
+    const multiline = this.profile.multilinePaste && this.#session.mirror.bracketedPaste;
+    try {
+      this.#session.paste(renderDelivery(m, { multiline }).text);
+    } catch {
+      this.#bus.abortDelivery(m.id, false);
+      return;
+    }
+    this.#pending = { message: m, enterAt: now + this.profile.enterDelayMs, sentAt: now, retried: false };
+    this.#update({ delivering: m.id });
+  }
+
+  #progressDelivery(now: number): void {
+    const p = this.#pending;
+    if (!p) return;
+    if (this.#bus.get(p.message.id)?.status !== 'delivering') {
+      // Respondida antes do ack, expirada ou falhou: nada mais a fazer aqui.
+      this.#clearPending();
+      return;
+    }
+    if (p.enterAt !== null) {
+      if (now < p.enterAt) return;
+      this.#session.write('\r');
+      p.enterAt = null;
+      p.sentAt = now;
+      this.#apply({ kind: 'submitted' });
+      for (const data of this.#held.splice(0)) {
+        this.#session.write(data);
+        this.#afterHumanInput(data);
+      }
+      return;
+    }
+    if (!this.profile.hooks && this.#screenShowsSubmitted(p.message)) {
+      this.#confirm();
+      return;
+    }
+    if (now - p.sentAt < this.#t.ackTimeoutMs) return;
+    if (!p.retried) {
+      this.#session.write('\r');
+      p.retried = true;
+      p.sentAt = now;
+      return;
+    }
+    this.#bus.abortDelivery(p.message.id, false);
+    this.#clearPending();
+    this.#update({ reason: `entrega de ${p.message.id} sem confirmação` });
+  }
+
+  /**
+   * Sem hooks: o cabeçalho está na tela numa linha acima da linha lógica do
+   * cursor, ou seja, o TUI já passou dela (enviou). Enquanto é rascunho, o
+   * cabeçalho está na própria linha do cursor.
+   */
+  #screenShowsSubmitted(m: Envelope): boolean {
+    const mirror = this.#session.mirror;
+    const row = mirror.findLastRow(renderHeader(m));
+    return row !== null && row < mirror.logicalStart(mirror.cursorRow);
+  }
+
+  #confirm(): void {
+    const p = this.#pending;
+    if (!p) return;
+    if (this.#bus.get(p.message.id)?.status === 'delivering') this.#bus.confirmDelivery(p.message.id);
+    this.#clearPending();
+  }
+
+  #clearPending(): void {
+    this.#pending = null;
+    for (const data of this.#held.splice(0)) {
+      this.#session.write(data);
+      this.#afterHumanInput(data);
+    }
+    this.#update({ delivering: null });
+  }
+
+  // ───────────────────────────── tela, conflitos, resposta inferida
+
+  #checkDialogs(): void {
+    const screen = this.#session.mirror.text();
+    const rule = this.profile.dialogs.find((d) => d.pattern.test(screen));
+    if (rule && !this.#dialog) {
+      this.#dialog = { prev: this.#status.state };
+      this.#apply({ kind: 'dialog' }, rule.reason);
+    } else if (!rule && this.#dialog) {
+      const { prev } = this.#dialog;
+      this.#dialog = null;
+      if (this.#status.state === 'waiting_input') this.#setState(prev, null);
+    }
+  }
+
+  #checkConflicts(now: number, silence: number, promptVisible: boolean): void {
+    const s = this.#status;
+    const long = this.#t.unknownAfterMs;
+    if (this.#dialog || s.state === 'unknown') return;
+    if (s.state === 'busy' && silence >= long) {
+      this.#apply({ kind: 'conflict' }, promptVisible ? 'ocupado sem fim de turno, com o prompt visível' : 'ocupado sem saída');
+    } else if (s.state === 'idle' && !s.humanDraft && this.#streakStart !== null && now - this.#streakStart >= long) {
+      this.#apply({ kind: 'conflict' }, 'saída contínua com o nó ocioso');
+    } else if (s.state === 'starting' && this.profile.hooks && now - s.since >= long) {
+      this.#apply({ kind: 'conflict' }, 'o agente não confirmou o início (SessionStart)');
+    }
+  }
+
+  #checkInference(now: number): void {
+    const inf = this.#inference;
+    if (!inf || now < inf.dueAt) return;
+    this.#inference = null;
+    const ask = this.#bus.get(inf.askId);
+    if (!ask || ask.status !== 'delivered' || ask.to.kind !== 'node' || this.#bus.replyTo(ask.id)) return;
+    const text = inf.text ?? checkScreen(this.#session.mirror, { lines: 20, secrets: this.#secrets() });
+    try {
+      this.#bus.reply({ from: ask.to, corr: ask.id, text: text || '(sem texto)', inferred: true });
+    } catch {
+      // A mensagem fechou (expirou, nó saiu) entre a checagem e o reply.
+    }
+  }
+
+  // ───────────────────────────── estado
+
+  #afterHumanInput(data: string): void {
+    this.#lastHumanInputAt = this.#clock.now();
+    this.#setDraft(applyHumanInput(this.#status.humanDraft, data));
+    this.#apply({ kind: 'human_key' });
+    if (submitsPrompt(data)) this.#apply({ kind: 'submitted' });
+  }
+
+  #apply(signal: StateSignal, reason: string | null = null): void {
+    const to = nextState(this.#status.state, signal, this.profile.hooks);
+    if (to) this.#setState(to, reason);
+  }
+
+  #setState(to: NodeState, reason: string | null): void {
+    const from = this.#status.state;
+    if (from === to) return;
+    const now = this.#clock.now();
+    if (to === 'idle') this.#onTurnEnd(now);
+    if (to !== 'waiting_input' && this.#dialog) this.#dialog = null;
+    this.#update({ state: to, since: now, reason });
+  }
+
+  /** Fim de turno: zera o contexto de `hops` e agenda a resposta inferida se faltar `reply`. */
+  #onTurnEnd(now: number): void {
+    const processing = this.#bus.processingOf(this.node);
+    this.#bus.nodeIdle(this.node);
+    if (processing?.kind === 'ask' && !this.#bus.replyTo(processing.id)) {
+      this.#inference = { askId: processing.id, dueAt: now + this.#t.inferAfterMs, text: this.#lastAssistant };
+    }
+    this.#lastAssistant = null;
+  }
+
+  #onExit(code: number): void {
+    if (this.#status.state === 'exited') return;
+    this.#pending = null;
+    this.#held = [];
+    this.#inference = null;
+    this.#bus.nodeGone(this.node);
+    this.#update({ state: 'exited', since: this.#clock.now(), exitCode: code, delivering: null, reason: null });
+  }
+
+  #isExited(): boolean {
+    return this.#status.state === 'exited';
+  }
+
+  #setDraft(draft: boolean): void {
+    if (draft !== this.#status.humanDraft) this.#update({ humanDraft: draft });
+  }
+
+  #update(patch: Partial<NodeStatus>): void {
+    this.#status = { ...this.#status, ...patch };
+    const snapshot = this.status;
+    for (const l of this.#listeners) l(snapshot);
+  }
+}
+
+/** O prompt recebido pelo agente é a mensagem que o daemon colou? */
+export function matchesDelivery(prompt: string, m: Envelope): boolean {
+  const h = parseHeader(prompt.trimStart());
+  if (!h) return false;
+  if (m.kind === 'reply') return h.kind === 'reply' && h.to === m.corr;
+  if (m.kind === 'system') return h.kind === 'system' && h.id === m.id;
+  return h.kind === 'msg' && h.id === m.id;
+}

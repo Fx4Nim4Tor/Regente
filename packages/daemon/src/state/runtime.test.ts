@@ -1,0 +1,292 @@
+import type { AgentProfile } from '@regente/adapters';
+import { renderDelivery, type Envelope } from '@regente/protocol';
+import { describe, expect, it } from 'vitest';
+import { MessageBus } from '../bus/bus.ts';
+import { StaticDirectory } from '../bus/directory.ts';
+import { FakeClock, node } from '../bus/test-helpers.ts';
+import { FakePty } from '../pty/fake-pty.ts';
+import { PtySession } from '../pty/session.ts';
+import { NodeRuntime, matchesDelivery, type RuntimeTimings } from './runtime.ts';
+
+const LIDER = node('Líder');
+const DEV = node('Dev');
+
+const HOOKED: AgentProfile = {
+  id: 'test-hooks',
+  hooks: true,
+  prompt: /^>(?: |$)/,
+  dialogs: [{ pattern: /Do you trust the files/, reason: 'confiar na pasta' }],
+  multilinePaste: true,
+  enterDelayMs: 200,
+};
+const GENERIC: AgentProfile = { id: 'test-generic', hooks: false, prompt: /^\$ ?/, dialogs: [], multilinePaste: false, enterDelayMs: 100 };
+
+function setup(profile: AgentProfile, timings: Partial<RuntimeTimings> = {}) {
+  const clock = new FakeClock();
+  const pty = new FakePty({ cols: 80, rows: 10, cwd: '/', env: {} });
+  const session = new PtySession(DEV.node, pty, { cols: 80, rows: 10 }, () => clock.now());
+  const bus = new MessageBus({ directory: new StaticDirectory().add(LIDER).add(DEV), clock });
+  const rt = new NodeRuntime({ node: DEV.node, session, bus, profile, clock, timings });
+  return {
+    clock,
+    pty,
+    session,
+    bus,
+    rt,
+    /** Avança o relógio e roda um tick. */
+    step: async (ms: number) => {
+      clock.advance(ms);
+      await rt.tick();
+    },
+    /** O "agente" escreve na tela. */
+    screen: async (data: string) => {
+      pty.emit(data);
+      await session.mirror.flush();
+    },
+    ask: (text = 'rode os testes') => bus.send({ kind: 'ask', from: LIDER, to: 'Dev', text }),
+    written: () => pty.written.join(''),
+  };
+}
+
+/** Leva um nó com hooks até `idle` com prompt na tela. */
+async function readyHooked(timings: Partial<RuntimeTimings> = {}) {
+  const t = setup(HOOKED, timings);
+  await t.screen('\x1b[?2004hfakeagent\r\n> ');
+  t.rt.hook('SessionStart', {});
+  return t;
+}
+
+/** Faz a entrega até o Enter e devolve o texto colado. */
+async function deliverUntilEnter(t: Awaited<ReturnType<typeof readyHooked>>, m: Envelope): Promise<string> {
+  await t.step(300);
+  const text = renderDelivery(m, { multiline: true }).text;
+  expect(t.written()).toContain(`\x1b[200~${text}\x1b[201~`);
+  await t.step(HOOKED.enterDelayMs);
+  expect(t.written().endsWith('\r')).toBe(true);
+  return text;
+}
+
+describe('NodeRuntime com hooks', () => {
+  it('starting → idle no SessionStart; entrega só depois de 300 ms de silêncio', async () => {
+    const t = setup(HOOKED);
+    expect(t.rt.status.state).toBe('starting');
+    await t.screen('\x1b[?2004h> ');
+    t.rt.hook('SessionStart', { source: 'startup' });
+    expect(t.rt.status.state).toBe('idle');
+    const m = t.ask();
+    await t.step(100);
+    expect(t.pty.written).toEqual([]);
+    await t.step(200);
+    expect(t.rt.status.delivering).toBe(m.id);
+    expect(t.bus.get(m.id)!.status).toBe('delivering');
+  });
+
+  it('ciclo completo: cola, Enter, ack pelo UserPromptSubmit, reply e fim de turno', async () => {
+    const t = await readyHooked();
+    const m = t.ask();
+    const text = await deliverUntilEnter(t, m);
+
+    t.rt.hook('UserPromptSubmit', { prompt: text });
+    expect(t.bus.get(m.id)!.status).toBe('delivered');
+    expect(t.rt.status).toMatchObject({ state: 'busy', delivering: null });
+    expect(t.bus.processingOf(DEV.node)?.id).toBe(m.id);
+
+    t.bus.reply({ from: DEV, corr: m.id, text: 'feito' });
+    t.rt.hook('Stop', { last_assistant_message: 'feito' });
+    expect(t.rt.status.state).toBe('idle');
+    expect(t.bus.processingOf(DEV.node)).toBeUndefined();
+    await t.step(20_000);
+    expect(t.bus.replyTo(m.id)!.inferred).toBe(false);
+  });
+
+  it('um prompt que não é a mensagem não confirma a entrega', async () => {
+    const t = await readyHooked();
+    const m = t.ask();
+    await deliverUntilEnter(t, m);
+    t.rt.hook('UserPromptSubmit', { prompt: 'outra coisa que o humano mandou' });
+    expect(t.bus.get(m.id)!.status).toBe('delivering');
+  });
+
+  it('sem ack: um novo Enter em 5 s, depois falha e pede atenção', async () => {
+    const t = await readyHooked();
+    const m = t.ask();
+    await deliverUntilEnter(t, m);
+    const enters = () => t.pty.written.filter((w) => w === '\r').length;
+    await t.step(5000);
+    expect(enters()).toBe(2);
+    await t.step(5000);
+    expect(t.bus.get(m.id)!.status).toBe('failed');
+    expect(t.rt.status).toMatchObject({ delivering: null, reason: `entrega de ${m.id} sem confirmação` });
+  });
+
+  it('sem reply até 10 s depois do Stop: gera resposta inferida com last_assistant_message', async () => {
+    const t = await readyHooked();
+    const m = t.ask();
+    t.rt.hook('UserPromptSubmit', { prompt: await deliverUntilEnter(t, m) });
+    t.rt.hook('Stop', { last_assistant_message: 'O resultado é 42.' });
+    await t.step(9_999);
+    expect(t.bus.replyTo(m.id)).toBeUndefined();
+    await t.step(1);
+    expect(t.bus.replyTo(m.id)).toMatchObject({ inferred: true, body: { text: 'O resultado é 42.' } });
+  });
+
+  it('rascunho do humano bloqueia a entrega até ele enviar ou apagar', async () => {
+    const t = await readyHooked();
+    t.rt.humanInput('meu texto');
+    expect(t.rt.status.humanDraft).toBe(true);
+    await t.screen('meu texto');
+    t.ask();
+    await t.step(1000);
+    expect(t.rt.status.delivering).toBeNull();
+
+    // Apagou tudo: a tela mostra o prompt vazio e o rascunho some.
+    t.rt.humanInput('\x7f'.repeat(9));
+    await t.step(300);
+    // A tela ainda mostra o texto: continua rascunho.
+    expect(t.rt.status.humanDraft).toBe(true);
+    await t.screen('\r\x1b[2K> ');
+    await t.step(10);
+    expect(t.rt.status.humanDraft).toBe(false);
+    await t.step(300);
+    expect(t.rt.status.delivering).not.toBeNull();
+  });
+
+  it('logo depois da tecla, antes do eco, a tela vazia não desfaz o rascunho', async () => {
+    const t = await readyHooked();
+    t.ask();
+    t.rt.humanInput('abc');
+    await t.step(1000);
+    expect(t.rt.status).toMatchObject({ humanDraft: true, delivering: null });
+  });
+
+  it('tecla do humano entre colar e Enter fica retida e vai depois do Enter', async () => {
+    const t = await readyHooked();
+    t.ask();
+    await t.step(300);
+    t.rt.humanInput('x');
+    expect(t.pty.written.at(-1)).not.toBe('x');
+    await t.step(HOOKED.enterDelayMs);
+    expect(t.pty.written.slice(-2)).toEqual(['\r', 'x']);
+  });
+
+  it('pedido de permissão: waiting_input com motivo, nada entregue; tecla do humano retoma', async () => {
+    const t = await readyHooked();
+    t.rt.hook('UserPromptSubmit', { prompt: 'faça algo' });
+    t.rt.hook('Notification', { message: 'Claude needs your permission to use Bash', notification_type: 'permission_prompt' });
+    expect(t.rt.status).toMatchObject({ state: 'waiting_input', reason: 'Claude needs your permission to use Bash' });
+    t.ask();
+    await t.step(2000);
+    expect(t.rt.status.delivering).toBeNull();
+    t.rt.humanInput('1');
+    expect(t.rt.status.state).toBe('busy');
+    t.rt.hook('Notification', { message: 'waiting', notification_type: 'idle_prompt' });
+    expect(t.rt.status.state).toBe('busy');
+  });
+
+  it('diálogo de primeiro uso: waiting_input enquanto está na tela, depois volta', async () => {
+    const t = setup(HOOKED);
+    await t.screen('Do you trust the files in this folder?\r\n1. Yes  2. No');
+    await t.step(10);
+    expect(t.rt.status).toMatchObject({ state: 'waiting_input', reason: 'confiar na pasta' });
+    await t.screen('\x1b[2J\x1b[H> ');
+    await t.step(10);
+    expect(t.rt.status.state).toBe('starting');
+  });
+
+  it('ocupado sem Stop por 30 s com o prompt visível vira unknown', async () => {
+    const t = await readyHooked();
+    t.rt.hook('UserPromptSubmit', { prompt: 'x' });
+    await t.step(29_999);
+    expect(t.rt.status.state).toBe('busy');
+    await t.step(1);
+    expect(t.rt.status).toMatchObject({ state: 'unknown', reason: 'ocupado sem fim de turno, com o prompt visível' });
+    t.rt.hook('Stop', {});
+    expect(t.rt.status.state).toBe('idle');
+  });
+
+  it('blocked declarado não sai com o Stop, só com outro status', async () => {
+    const t = await readyHooked();
+    t.rt.selfStatus('blocked', 'falta a chave da API');
+    t.rt.hook('Stop', {});
+    expect(t.rt.status).toMatchObject({ state: 'blocked', reason: 'falta a chave da API' });
+    t.rt.selfStatus('idle');
+    expect(t.rt.status.state).toBe('idle');
+  });
+
+  it('processo saiu: exited com código e mensagens para ele falham', async () => {
+    const t = await readyHooked();
+    const m = t.ask();
+    t.pty.emitExit(3);
+    await t.session.whenExited();
+    await Promise.resolve();
+    expect(t.rt.status).toMatchObject({ state: 'exited', exitCode: 3 });
+    expect(t.bus.get(m.id)!.status).toBe('failed');
+  });
+});
+
+describe('NodeRuntime genérico (sem hooks)', () => {
+  it('estado pela tela, ack pela tela e resposta inferida das últimas linhas', async () => {
+    const t = setup(GENERIC, { inferAfterMs: 1000 });
+    await t.screen('$ ');
+    await t.step(1499);
+    expect(t.rt.status.state).toBe('starting');
+    await t.step(1);
+    expect(t.rt.status.state).toBe('idle');
+
+    const m = t.ask();
+    await t.step(10);
+    const text = renderDelivery(m, { multiline: false }).text;
+    expect(t.pty.written).toEqual([text]);
+    await t.screen(text);
+    await t.step(GENERIC.enterDelayMs);
+    expect(t.rt.status.state).toBe('busy');
+    expect(t.bus.get(m.id)!.status).toBe('delivering');
+
+    // O TUI aceitou: a linha com o cabeçalho subiu e o agente trabalha.
+    await t.screen('\r\nworking...\r\nresultado: 42 testes ok\r\n');
+    await t.step(10);
+    expect(t.bus.get(m.id)!.status).toBe('delivered');
+
+    await t.screen('$ ');
+    await t.step(1500);
+    expect(t.rt.status.state).toBe('idle');
+    await t.step(1000);
+    const r = t.bus.replyTo(m.id)!;
+    expect(r.inferred).toBe(true);
+    expect(r.body.text).toContain('resultado: 42 testes ok');
+  });
+
+  it('rascunho longo que quebra linha não conta como enviado', async () => {
+    const t = setup(GENERIC);
+    await t.screen('$ ');
+    await t.step(1500);
+    const m = t.ask('x'.repeat(150));
+    await t.step(10);
+    const text = renderDelivery(m, { multiline: false }).text;
+    await t.screen(text);
+    await t.step(GENERIC.enterDelayMs);
+    await t.step(10);
+    expect(t.bus.get(m.id)!.status).toBe('delivering');
+  });
+
+  it('humano envia com Enter: o nó fica ocupado', async () => {
+    const t = setup(GENERIC);
+    await t.screen('$ ');
+    await t.step(1500);
+    t.rt.humanInput('ls\r');
+    expect(t.rt.status).toMatchObject({ state: 'busy', humanDraft: false });
+  });
+});
+
+describe('matchesDelivery', () => {
+  it('reconhece o cabeçalho de ask e de reply', () => {
+    const t = setup(HOOKED);
+    const ask = t.ask();
+    expect(matchesDelivery(renderDelivery(ask, { multiline: true }).text, ask)).toBe(true);
+    expect(matchesDelivery('  ' + renderDelivery(ask, { multiline: false }).text, ask)).toBe(true);
+    t.bus.read(DEV.node, ask.id);
+    const r = t.bus.reply({ from: DEV, corr: ask.id, text: 'ok' });
+    expect(matchesDelivery(renderDelivery(r, { multiline: true }).text, r)).toBe(true);
+    expect(matchesDelivery(renderDelivery(r, { multiline: true }).text, ask)).toBe(false);
+  });
+});
