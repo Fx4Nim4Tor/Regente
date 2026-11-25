@@ -428,7 +428,7 @@ O daemon injeta no PTY de cada nó: `REGENTE_SOCK` (caminho do pipe), `REGENTE_N
 
 Nomes: o alvo aceita nome, id ou `Nome@Workspace`. Ambiguidade → exit 4 com a lista de candidatos.
 
-**Códigos de saída** [D]: `0` ok · `1` uso inválido · `2` daemon inacessível · `3` timeout (a mensagem segue viva; o id vai no stderr) · `4` alvo inexistente, não conectado ou ambíguo · `5` permissão negada · `6` alvo encerrado/dispensado · `7` rejeitado (fila cheia, `max_hops`, limite de taxa) · `8` o alvo respondeu com `--status error`.
+**Códigos de saída** [D]: `0` ok · `1` uso inválido · `2` daemon inacessível · `3` timeout (a mensagem segue viva; o id vai no stderr) · `4` alvo inexistente, não conectado ou ambíguo · `5` permissão negada · `6` alvo encerrado/dispensado · `7` rejeitado (fila cheia, `max_hops`, limite de taxa) · `8` o alvo respondeu com `--status error` · `9` erro interno do daemon (acrescentado na tarefa 3).
 
 **Exemplos**
 ```powershell
@@ -637,7 +637,7 @@ regente/
 ### 10.2 Primeiras 10 tarefas
 1. ~~Login + probes E1, E3, E6~~ **feitos** (seção 9.1). ~~ADR-001~~ **feita**: [docs/adr/ADR-001-comunicacao-entre-agentes.md](docs/adr/ADR-001-comunicacao-entre-agentes.md) (entrega por injeção no idle + hooks, `reply` explícito, skill por `--plugin-dir`, token obrigatório no pipe).
 2. ~~**Monorepo**~~ **feito**: pnpm 12 (via corepack) + TypeScript 6.0 + Vitest 5.1 + ESLint 10 + CI (Windows, Ubuntu, macOS) em `.github/workflows/ci.yml`; 8 pacotes-esqueleto, 3 testes triviais e `pnpm check` verde localmente. Decisões [D]: o TypeScript roda direto no Node 24 (remoção de tipos nativa, imports com `.ts`, `erasableSyntaxOnly`), sem build em desenvolvimento; empacotamento por bundler só nas tarefas 8 e 10. TypeScript fica em 6.0 porque o typescript-eslint ainda não suporta o 7 [F]. As versões fixadas respeitam a idade mínima de publicação do pnpm, sem exceções.
-3. **`packages/protocol`**: envelope, RPC (`ask/reply/say/wait/inbox/list/hook/status`), estados e códigos de saída em zod, com testes.
+3. ~~**`packages/protocol`**~~ **feito** (zod 4.6): ids com prefixo + ULID; `NodeName` (sem controles, `@ [ ] " =`, nome `user` reservado); envelope com regras (reply exige `corr`, anti-loop por `hops`, sem autoenvio) e transições de status; RPC com 11 métodos (`whoami, list, ask, say, reply, wait, inbox.list/read/wait, status.set, hook`), `auth` por token de 64 hex, erros mapeados para os códigos de saída 0–9; framing NDJSON incremental (UTF-8 cortado, limite de linha); cabeçalho de entrega, ponteiro para inbox e sanitização contra injeção no terminal. 75 testes; um teste de mutação (deixar ESC passar) confirmou que a suíte pega a regressão. Decisões [D]: `ask` só enfileira e a CLI combina `ask` + `wait`; mensagem multilinha vira ponteiro em TUI que não aceita paste multilinha; o humano aparece como `from=user` no cabeçalho.
 4. **`testkit/fakeagent`** promovido do probe P2: roteiros configuráveis (lento, crash, esquece reply, pede permissão, ANSI pesado).
 5. **Daemon — PTY + espelho**: `spawn/write/resize/kill` com node-pty, `@xterm/headless` por nó, `check` por células.
 6. **Daemon — barramento**: fila por destino, correlação, timeouts/TTL, `max_hops`, persistência JSONL; testes por propriedade.

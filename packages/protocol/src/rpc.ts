@@ -1,0 +1,285 @@
+import { z } from 'zod';
+import { Attachment, Envelope, LIMITS, MessageKind, MessageStatus, Priority, ReplyStatus, Sender } from './envelope.ts';
+import { ExitCode } from './exit-codes.ts';
+import { MessageId, NodeId, NodeName, ThreadId, WorkspaceId } from './ids.ts';
+import { HookEvent, NodeState, SelfStatus } from './states.ts';
+
+/**
+ * RPC local do Regente: JSON-RPC 2.0, uma mensagem por linha (NDJSON), sobre
+ * named pipe (Windows) ou unix socket. A mesma definição serve CLI, daemon e UI.
+ */
+
+/** Capacidades concedidas a um nó (PLANO 6.1). */
+export const Capability = z.enum([
+  'ask',
+  'say',
+  'reply',
+  'notify',
+  'check',
+  'recruit',
+  'dismiss',
+  'connect',
+  'keys',
+  'interrupt',
+  'note.write',
+]);
+export type Capability = z.infer<typeof Capability>;
+
+export const DEFAULT_CAPABILITIES: readonly Capability[] = ['ask', 'say', 'reply', 'notify'];
+export const MAESTRO_CAPABILITIES: readonly Capability[] = [...DEFAULT_CAPABILITIES, 'check', 'recruit', 'dismiss', 'connect'];
+
+/** Credencial de um nó: id + token de 256 bits (64 hex), válido para uma execução. */
+export const Auth = z.strictObject({
+  node: NodeId,
+  token: z.string().regex(/^[0-9a-f]{64}$/, 'token inválido'),
+});
+export type Auth = z.infer<typeof Auth>;
+
+const MAX_WAIT_MS = 24 * 60 * 60 * 1000;
+const TimeoutMs = z.number().int().min(0).max(MAX_WAIT_MS);
+
+/** Alvo como o agente o escreve: nome, id `n_...` ou `Nome@Workspace`. */
+export const TargetRef = z.string().trim().min(1).max(120);
+
+const Text = z.string().max(LIMITS.maxBodyChars);
+
+export const PeerInfo = z.strictObject({
+  node: NodeId,
+  name: NodeName,
+  ws: WorkspaceId,
+  /** Endereço a usar nos comandos: `Nome` ou `Nome@Workspace` para outro workspace. */
+  address: z.string(),
+  preset: z.string(),
+  state: NodeState,
+  role: z.string().nullable(),
+});
+export type PeerInfo = z.infer<typeof PeerInfo>;
+
+export const MessageSummary = z.strictObject({
+  id: MessageId,
+  kind: MessageKind,
+  thread: ThreadId,
+  corr: MessageId.nullable(),
+  from: Sender,
+  status: MessageStatus,
+  created_at: z.string(),
+  preview: z.string().max(200),
+  unread: z.boolean(),
+});
+export type MessageSummary = z.infer<typeof MessageSummary>;
+
+export const ReplyInfo = z.strictObject({
+  id: MessageId,
+  from: Sender,
+  text: Text,
+  reply_status: ReplyStatus,
+  inferred: z.boolean(),
+});
+export type ReplyInfo = z.infer<typeof ReplyInfo>;
+
+const Empty = z.strictObject({});
+const Queued = z.strictObject({ id: MessageId, thread: ThreadId, status: MessageStatus });
+
+/** Catálogo de métodos do MVP. Comandos das fases 2 e 3 entram aqui quando existirem. */
+export const METHODS = {
+  whoami: {
+    params: Empty,
+    result: z.strictObject({ you: Sender, capabilities: z.array(Capability) }),
+  },
+  list: {
+    params: Empty,
+    result: z.strictObject({ you: Sender, peers: z.array(PeerInfo) }),
+  },
+  ask: {
+    params: z.strictObject({
+      to: TargetRef,
+      text: Text,
+      thread: ThreadId.optional(),
+      attachments: z.array(Attachment).max(LIMITS.maxAttachments).optional(),
+      priority: Priority.optional(),
+      ttl_ms: z.number().int().positive().max(LIMITS.maxTtlMs).optional(),
+    }),
+    result: Queued,
+  },
+  say: {
+    params: z.strictObject({
+      to: TargetRef,
+      text: Text,
+      thread: ThreadId.optional(),
+      priority: Priority.optional(),
+    }),
+    result: Queued,
+  },
+  reply: {
+    params: z.strictObject({
+      corr: MessageId,
+      text: Text,
+      status: ReplyStatus.default('ok'),
+    }),
+    result: z.strictObject({ id: MessageId }),
+  },
+  wait: {
+    params: z.strictObject({ id: MessageId, timeout_ms: TimeoutMs }),
+    result: z.strictObject({ id: MessageId, status: MessageStatus, reply: ReplyInfo.nullable() }),
+  },
+  'inbox.list': {
+    params: z.strictObject({
+      unread_only: z.boolean().default(false),
+      limit: z.number().int().min(1).max(500).default(50),
+    }),
+    result: z.strictObject({ messages: z.array(MessageSummary) }),
+  },
+  'inbox.read': {
+    params: z.strictObject({ id: MessageId }),
+    result: z.strictObject({ message: Envelope }),
+  },
+  'inbox.wait': {
+    params: z.strictObject({ timeout_ms: TimeoutMs }),
+    result: z.strictObject({ message: Envelope }),
+  },
+  'status.set': {
+    params: z.strictObject({ status: SelfStatus, note: z.string().max(500).optional() }),
+    result: z.strictObject({ state: NodeState }),
+  },
+  hook: {
+    params: z.strictObject({ event: HookEvent, payload: z.record(z.string(), z.unknown()) }),
+    result: z.strictObject({ ok: z.literal(true) }),
+  },
+} as const;
+
+export type MethodName = keyof typeof METHODS;
+export type ParamsOf<M extends MethodName> = z.input<(typeof METHODS)[M]['params']>;
+export type ParsedParamsOf<M extends MethodName> = z.output<(typeof METHODS)[M]['params']>;
+export type ResultOf<M extends MethodName> = z.output<(typeof METHODS)[M]['result']>;
+
+export const METHOD_NAMES = Object.keys(METHODS) as MethodName[];
+
+export function isMethodName(name: string): name is MethodName {
+  return Object.hasOwn(METHODS, name);
+}
+
+/** Códigos de erro: os padrão do JSON-RPC e os do Regente (faixa -32000). */
+export const RpcErrorCode = {
+  PARSE_ERROR: -32700,
+  INVALID_REQUEST: -32600,
+  METHOD_NOT_FOUND: -32601,
+  INVALID_PARAMS: -32602,
+  INTERNAL: -32603,
+  UNAUTHORIZED: -32001,
+  FORBIDDEN: -32002,
+  NOT_FOUND: -32004,
+  GONE: -32006,
+  REJECTED: -32007,
+  TIMEOUT: -32008,
+  REMOTE_ERROR: -32009,
+} as const;
+export type RpcErrorCode = (typeof RpcErrorCode)[keyof typeof RpcErrorCode];
+
+const EXIT_FOR_ERROR: Readonly<Record<RpcErrorCode, ExitCode>> = {
+  [RpcErrorCode.PARSE_ERROR]: ExitCode.INTERNAL,
+  [RpcErrorCode.INVALID_REQUEST]: ExitCode.INTERNAL,
+  [RpcErrorCode.METHOD_NOT_FOUND]: ExitCode.USAGE,
+  [RpcErrorCode.INVALID_PARAMS]: ExitCode.USAGE,
+  [RpcErrorCode.INTERNAL]: ExitCode.INTERNAL,
+  [RpcErrorCode.UNAUTHORIZED]: ExitCode.PERMISSION_DENIED,
+  [RpcErrorCode.FORBIDDEN]: ExitCode.PERMISSION_DENIED,
+  [RpcErrorCode.NOT_FOUND]: ExitCode.TARGET_NOT_FOUND,
+  [RpcErrorCode.GONE]: ExitCode.TARGET_GONE,
+  [RpcErrorCode.REJECTED]: ExitCode.REJECTED,
+  [RpcErrorCode.TIMEOUT]: ExitCode.TIMEOUT,
+  [RpcErrorCode.REMOTE_ERROR]: ExitCode.REMOTE_ERROR,
+};
+
+/** Código de saída da CLI para um erro RPC. Códigos desconhecidos viram INTERNAL. */
+export function exitCodeForError(code: number): ExitCode {
+  return (EXIT_FOR_ERROR as Record<number, ExitCode | undefined>)[code] ?? ExitCode.INTERNAL;
+}
+
+const RequestId = z.union([z.string().min(1).max(64), z.number().int()]);
+
+export const RpcError = z.strictObject({
+  code: z.number().int(),
+  message: z.string(),
+  data: z.unknown().optional(),
+});
+export type RpcError = z.infer<typeof RpcError>;
+
+const RawRequest = z.strictObject({
+  jsonrpc: z.literal('2.0'),
+  id: RequestId,
+  method: z.string(),
+  params: z.unknown().optional(),
+  auth: Auth.optional(),
+});
+
+export const RpcResponse = z.union([
+  z.strictObject({ jsonrpc: z.literal('2.0'), id: RequestId, result: z.unknown() }),
+  z.strictObject({ jsonrpc: z.literal('2.0'), id: RequestId.nullable(), error: RpcError }),
+]);
+export type RpcResponse = z.infer<typeof RpcResponse>;
+
+export type RpcRequest<M extends MethodName = MethodName> = {
+  jsonrpc: '2.0';
+  id: string | number;
+  method: M;
+  params: ParsedParamsOf<M>;
+  auth?: Auth;
+};
+
+export type ErrorResponse = { jsonrpc: '2.0'; id: string | number | null; error: RpcError };
+
+export function errorResponse(
+  id: string | number | null,
+  code: RpcErrorCode,
+  message: string,
+  data?: unknown,
+): ErrorResponse {
+  return { jsonrpc: '2.0', id, error: data === undefined ? { code, message } : { code, message, data } };
+}
+
+export function resultResponse<M extends MethodName>(id: string | number, _method: M, result: ResultOf<M>) {
+  return { jsonrpc: '2.0' as const, id, result };
+}
+
+/** Monta uma requisição (lado do cliente). */
+export function buildRequest<M extends MethodName>(
+  id: string | number,
+  method: M,
+  params: ParamsOf<M>,
+  auth?: Auth,
+): { jsonrpc: '2.0'; id: string | number; method: M; params: ParamsOf<M>; auth?: Auth } {
+  return auth ? { jsonrpc: '2.0', id, method, params, auth } : { jsonrpc: '2.0', id, method, params };
+}
+
+export type ParseRequestResult = { ok: true; request: RpcRequest } | { ok: false; response: ErrorResponse };
+
+/** Valida uma requisição recebida (lado do daemon): envelope JSON-RPC, método e parâmetros. */
+export function parseRequest(raw: unknown): ParseRequestResult {
+  const envelope = RawRequest.safeParse(raw);
+  if (!envelope.success) {
+    const id = typeof raw === 'object' && raw !== null && 'id' in raw ? RequestId.safeParse(raw.id) : null;
+    return {
+      ok: false,
+      response: errorResponse(id?.success ? id.data : null, RpcErrorCode.INVALID_REQUEST, 'requisição inválida', {
+        issues: envelope.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`),
+      }),
+    };
+  }
+  const { id, method, auth } = envelope.data;
+  if (!isMethodName(method)) {
+    return { ok: false, response: errorResponse(id, RpcErrorCode.METHOD_NOT_FOUND, `método desconhecido: ${method}`) };
+  }
+  const params = METHODS[method].params.safeParse(envelope.data.params ?? {});
+  if (!params.success) {
+    return {
+      ok: false,
+      response: errorResponse(id, RpcErrorCode.INVALID_PARAMS, 'parâmetros inválidos', {
+        issues: params.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`),
+      }),
+    };
+  }
+  const request = { jsonrpc: '2.0', id, method, params: params.data } as RpcRequest;
+  if (auth) request.auth = auth;
+  return { ok: true, request };
+}
+

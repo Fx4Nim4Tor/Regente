@@ -1,10 +1,11 @@
 /**
- * @regente/protocol — fonte única dos tipos do protocolo do Regente.
- * O envelope, o RPC, os estados e os códigos de saída entram na tarefa 3 (ver ADR-001).
+ * @regente/protocol — fonte única dos tipos do protocolo do Regente (ADR-001).
  */
-
-/** Versão do envelope de mensagens (campo `v`). */
-export const PROTOCOL_VERSION = 1 as const;
-
-/** Versão do pacote, exibida por `regente --version`. */
-export const REGENTE_VERSION = '0.0.0';
+export * from './version.ts';
+export * from './ids.ts';
+export * from './states.ts';
+export * from './exit-codes.ts';
+export * from './envelope.ts';
+export * from './rpc.ts';
+export * from './framing.ts';
+export * from './delivery.ts';
