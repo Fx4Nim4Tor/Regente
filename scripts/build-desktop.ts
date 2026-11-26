@@ -39,13 +39,17 @@ await Promise.all([
   build({ ...node, entryPoints: [join(ROOT, 'packages', 'daemon', 'src', 'main.ts')], outfile: join(OUT, 'regented.cjs'), external: NATIVE }),
   build({ ...node, entryPoints: [join(APP, 'src', 'main', 'main.ts')], outfile: join(OUT, 'main.cjs'), external: NATIVE }),
   build({ ...node, entryPoints: [join(APP, 'src', 'preload', 'preload.ts')], outfile: join(OUT, 'preload.cjs'), external: ['electron'] }),
+  // A janela (React + xyflow + xterm). Os CSS importados saem juntos em `app.css`.
   build({
-    entryPoints: [join(APP, 'src', 'renderer', 'app.ts')],
+    entryPoints: [join(APP, 'src', 'renderer', 'main.tsx')],
     outfile: join(OUT, 'renderer', 'app.js'),
     bundle: true,
     platform: 'browser',
     format: 'iife',
     target: 'chrome140',
+    jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': '"production"' },
+    minify: true,
     logLevel: 'warning',
     legalComments: 'none',
   }),
@@ -53,8 +57,6 @@ await Promise.all([
 
 const require = createRequire(join(APP, 'package.json'));
 copyFileSync(join(APP, 'src', 'renderer', 'index.html'), join(OUT, 'renderer', 'index.html'));
-copyFileSync(join(APP, 'src', 'renderer', 'styles.css'), join(OUT, 'renderer', 'styles.css'));
-copyFileSync(require.resolve('@xterm/xterm/css/xterm.css'), join(OUT, 'renderer', 'xterm.css'));
 console.warn(`ok: ${OUT}`);
 
 if (args.has('--run')) {

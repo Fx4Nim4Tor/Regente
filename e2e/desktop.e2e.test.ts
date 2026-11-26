@@ -42,6 +42,7 @@ async function launch(): Promise<Page> {
 }
 
 async function addNode(page: Page, name: string, preset: string, extra: { cwd?: string; model?: string } = {}): Promise<void> {
+  await page.click('button[aria-label="Novo terminal"]');
   await page.fill('#add-name', name);
   await page.selectOption('#add-preset', preset);
   if (extra.cwd) await page.fill('#add-cwd', extra.cwd);
@@ -50,7 +51,13 @@ async function addNode(page: Page, name: string, preset: string, extra: { cwd?: 
   await page.locator('.panel', { hasText: name }).waitFor();
 }
 
+/** Moldura do nó no canvas (título, estado) e o terminal, que vive numa camada à parte. */
 const panel = (page: Page, name: string) => page.locator('.panel', { has: page.locator('.panel-name', { hasText: new RegExp(`^${name}$`) }) });
+const term = (page: Page, name: string) => page.locator(`.term-box[data-name="${name}"]`);
+
+async function openChat(page: Page): Promise<void> {
+  if ((await page.getAttribute('#toggle-chat', 'aria-pressed')) !== 'true') await page.click('#toggle-chat');
+}
 
 async function shot(page: Page, name: string): Promise<void> {
   mkdirSync(SHOTS, { recursive: true });
@@ -60,16 +67,18 @@ async function shot(page: Page, name: string): Promise<void> {
 describe('janela do Regente', () => {
   it('agente simulado: terminal ao vivo, cor por estado, rascunho do humano e pergunta respondida', async () => {
     const page = await launch();
+    await page.click('button[aria-label="Novo terminal"]');
     expect(await page.locator('#add-preset option').allTextContents()).toContain('Agente simulado (eco)');
+    await page.keyboard.press('Escape');
 
     await addNode(page, 'Dev', 'fakeagent');
     const dev = panel(page, 'Dev');
     await expect.poll(() => dev.getAttribute('data-state'), { timeout: 20_000 }).toBe('idle');
-    await expect.poll(() => dev.locator('.xterm-rows').innerText()).toContain('fakeagent');
-    expect(await dev.evaluate((e) => getComputedStyle(e).borderTopColor)).toBe('rgb(63, 185, 80)');
+    await expect.poll(() => term(page, 'Dev').locator('.xterm-rows').innerText()).toContain('fakeagent');
+    expect(await dev.locator('.dot').evaluate((e) => getComputedStyle(e).backgroundColor)).toBe('rgb(63, 185, 80)');
 
     // Teclado do humano no terminal vira rascunho; apagar desfaz.
-    await dev.locator('.panel-term').click();
+    await term(page, 'Dev').click();
     await page.keyboard.type('abc');
     await expect.poll(() => dev.locator('.panel-state').innerText()).toContain('rascunho');
     await page.keyboard.press('Backspace');
@@ -77,7 +86,8 @@ describe('janela do Regente', () => {
     await page.keyboard.press('Backspace');
     await expect.poll(() => dev.locator('.panel-state').innerText(), { timeout: 10_000 }).not.toContain('rascunho');
 
-    // Pergunta como o humano pelo painel de mensagens.
+    // Pergunta como o humano pelo painel de conversas.
+    await openChat(page);
     await page.selectOption('#compose-to', 'Dev');
     await page.fill('#compose-text', 'rode os testes');
     await page.click('#compose-ask');
@@ -104,6 +114,7 @@ describe('janela do Regente', () => {
       await expect.poll(() => leader.getAttribute('data-state'), { timeout: 90_000 }).toBe('idle');
       await shot(page, 'm1-pronto');
 
+      await openChat(page);
       await page.selectOption('#compose-to', 'Líder');
       await page.fill(
         '#compose-text',

@@ -102,6 +102,10 @@ export class MessageLog {
     return this.#byId.size;
   }
 
+  clear(): void {
+    this.#byId.clear();
+  }
+
   get(id: string): UiMessage | undefined {
     return this.#byId.get(id);
   }

@@ -1,0 +1,15 @@
+{
+  "name": "l0-proto",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "description": "Prototipo descartavel da etapa L0: xterm dentro do canvas xyflow com zoom.",
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-webgl": "^0.19.0",
+    "@xterm/xterm": "^6.0.0",
+    "@xyflow/react": "^12.12.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}

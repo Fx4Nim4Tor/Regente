@@ -1,0 +1,92 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { session, useSession } from './session.ts';
+
+/** Conversas entre agentes e as suas. Painel que desliza sobre o canvas (a L5 troca o campo por um compositor com menções). */
+export function ChatPanel({ open }: { open: boolean }) {
+  const { messages, nodes, notice } = useSession();
+  const [to, setTo] = useState('');
+  const [text, setText] = useState('');
+  const list = useRef<HTMLOListElement>(null);
+  const stick = useRef(true);
+
+  const targets = nodes.filter((n) => n.state !== 'exited');
+  const target = targets.some((n) => n.name === to) ? to : (targets[0]?.name ?? '');
+
+  useEffect(() => {
+    const el = list.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [messages, open]);
+
+  const send = (kind: 'ask' | 'say') => {
+    const body = text.trim();
+    if (!target || !body) return;
+    session
+      .request(kind, { to: target, text: body })
+      .then(() => {
+        setText('');
+        session.say('');
+      })
+      .catch((err: Error) => session.say(`não consegui enviar: ${err.message}`));
+  };
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    send('ask');
+  };
+
+  return (
+    <aside className={`chat no-drag${open ? ' open' : ''}`} aria-hidden={!open} inert={!open}>
+      <h2>Conversas</h2>
+      <ol
+        id="messages"
+        className="messages"
+        ref={list}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+        }}
+      >
+        {messages.map((m) => (
+          <li key={m.id} className="msg" data-kind={m.kind} data-failed={String(m.failed)} data-status={m.status}>
+            <div className="msg-head">{m.header}</div>
+            {m.answers !== null && <div className="msg-answers">responde a: {m.answers}</div>}
+            <div className="msg-text">{m.text}</div>
+          </li>
+        ))}
+      </ol>
+      <form id="compose" className="compose" autoComplete="off" onSubmit={submit}>
+        <select id="compose-to" aria-label="Destinatário" value={target} onChange={(e) => setTo(e.target.value)}>
+          {targets.map((n) => (
+            <option key={n.id} value={n.name}>
+              {n.name}
+            </option>
+          ))}
+        </select>
+        <textarea
+          id="compose-text"
+          rows={3}
+          placeholder="Mensagem (Ctrl+Enter pergunta)"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              send('ask');
+            }
+          }}
+        />
+        <div className="compose-actions">
+          <button type="submit" id="compose-ask" className="primary">
+            Perguntar
+          </button>
+          <button type="button" id="compose-say" onClick={() => send('say')}>
+            Avisar
+          </button>
+        </div>
+      </form>
+      <p id="notice" className="notice" role="status">
+        {notice}
+      </p>
+    </aside>
+  );
+}

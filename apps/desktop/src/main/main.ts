@@ -42,6 +42,13 @@ function supervisorOptions(): ConstructorParameters<typeof DaemonSupervisor>[0] 
   };
 }
 
+/** Cores dos botões nativos da janela, iguais ao fundo do canvas de cada tema (styles.css). */
+const OVERLAY = {
+  light: { color: '#f5f5f2', symbolColor: '#1f2328' },
+  dark: { color: '#111214', symbolColor: '#e6e7ea' },
+} as const;
+const TITLE_H = 40;
+
 let supervisor: DaemonSupervisor | null = null;
 let win: BrowserWindow | null = null;
 
@@ -57,8 +64,12 @@ function createWindow(): void {
     minWidth: 900,
     minHeight: 600,
     title: 'Regente',
-    backgroundColor: '#0f1115',
+    backgroundColor: OVERLAY.light.color,
     show: false,
+    // Sem moldura do sistema: o canvas vai até o topo. No Windows/Linux os botões
+    // nativos ficam por cima (overlay); no macOS, os semáforos.
+    titleBarStyle: 'hidden',
+    ...(process.platform !== 'darwin' && { titleBarOverlay: { ...OVERLAY.light, height: TITLE_H } }),
     webPreferences: {
       preload: join(OUT, 'preload.cjs'),
       contextIsolation: true,
@@ -98,6 +109,12 @@ if (!app.requestSingleInstanceLock()) {
       if (!fromApp(e) || !win) return null;
       const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Pasta de trabalho do agente' });
       return r.canceled ? null : (r.filePaths[0] ?? null);
+    });
+
+    ipcMain.on('regente:theme', (e, theme: unknown) => {
+      if (!fromApp(e) || !win || (theme !== 'light' && theme !== 'dark')) return;
+      win.setBackgroundColor(OVERLAY[theme].color);
+      if (process.platform !== 'darwin') win.setTitleBarOverlay({ ...OVERLAY[theme], height: TITLE_H });
     });
 
     createWindow();

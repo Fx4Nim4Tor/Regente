@@ -3,7 +3,8 @@ import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['**/node_modules/**', '**/dist/**', '**/coverage/**', '**/out/**'] },
+  // proto/: protótipos descartáveis (ex.: L0 do canvas), fora do produto.
+  { ignores: ['**/node_modules/**', '**/dist/**', '**/coverage/**', '**/out/**', 'proto/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

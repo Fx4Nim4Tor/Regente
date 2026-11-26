@@ -1,14 +1,42 @@
+/* Tokens: claro é o padrão; escuro por [data-theme='dark'] (theme.ts segue o sistema). */
 :root {
-  --bg: #0f1115;
-  --panel: #161a21;
-  --panel-2: #1d222b;
-  --line: #2a303b;
-  --text: #d7dce5;
-  --muted: #8b93a7;
+  --canvas: #f5f5f2;
+  --dot: #c8c8c0;
+  --surface: #ffffff;
+  --surface-2: #f2f2ee;
+  --surface-3: #e9e9e4;
+  --border: #e1e0d9;
+  --text: #1f2328;
+  --muted: #6b7078;
+  --accent: #2f6df6;
+  --accent-text: #ffffff;
+  --term-bg: #fbfbf9;
+  --danger: #cf222e;
+  --warn: #9a6700;
+  --ok: #1a7f37;
+  --shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 8px 28px rgb(0 0 0 / 10%);
+  --shadow-float: 0 1px 2px rgb(0 0 0 / 8%), 0 6px 20px rgb(0 0 0 / 10%);
+  --radius: 12px;
+  --ui-font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  --canvas: #111214;
+  --dot: #383b42;
+  --surface: #1b1c20;
+  --surface-2: #232529;
+  --surface-3: #2c2e33;
+  --border: #30333a;
+  --text: #e6e7ea;
+  --muted: #8b8f98;
   --accent: #4c8dff;
+  --term-bg: #0d0e10;
   --danger: #f85149;
   --warn: #e3a008;
   --ok: #3fb950;
+  --shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 10px 30px rgb(0 0 0 / 45%);
+  --shadow-float: 0 1px 2px rgb(0 0 0 / 40%), 0 6px 20px rgb(0 0 0 / 40%);
   color-scheme: dark;
 }
 
@@ -17,12 +45,13 @@
 }
 
 html,
-body {
+body,
+#root {
   margin: 0;
   height: 100%;
-  background: var(--bg);
+  background: var(--canvas);
   color: var(--text);
-  font: 13px/1.4 system-ui, 'Segoe UI', sans-serif;
+  font: 13px/1.4 var(--ui-font);
   overflow: hidden;
 }
 
@@ -32,118 +61,298 @@ select,
 textarea {
   font: inherit;
   color: var(--text);
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 5px 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 9px;
 }
 
 button {
   cursor: pointer;
 }
 
-button:hover {
+button:hover:not(:disabled) {
   border-color: var(--accent);
 }
 
 button:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: default;
 }
 
-.top {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--line);
-  height: 48px;
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
 }
 
-.brand {
-  font-size: 15px;
-  letter-spacing: 0.02em;
+[hidden] {
+  display: none !important;
 }
 
-.add {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  flex: 1;
-  min-width: 0;
+.app {
+  position: relative;
+  height: 100%;
 }
 
-.add #add-name {
-  width: 150px;
+/* ───────── canvas */
+
+.canvas {
+  position: absolute;
+  inset: 0;
 }
 
-.cwd-box {
-  display: flex;
-  gap: 4px;
-  flex: 1;
-  max-width: 420px;
+.react-flow {
+  --xy-background-color: var(--canvas);
+  background: var(--canvas);
 }
 
-.cwd-box input {
-  flex: 1;
-  min-width: 80px;
-}
-
-.conn {
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.conn[data-status='open'] {
-  color: var(--ok);
-}
-
-.conn[data-status='closed'] {
-  color: var(--danger);
-}
-
-.body {
-  display: flex;
-  height: calc(100% - 48px);
-}
-
-.grid {
-  flex: 1;
-  display: grid;
-  gap: 8px;
-  padding: 8px;
-  min-width: 0;
+.react-flow__node:focus-visible {
+  outline: none;
 }
 
 .empty {
-  color: var(--muted);
+  position: absolute;
+  inset: 0;
   margin: auto;
+  height: fit-content;
+  width: fit-content;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
 }
+
+/* ───────── barra de título (arrastável) */
+
+.topbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  -webkit-app-region: drag;
+  z-index: 30;
+  pointer-events: none;
+}
+
+.topbar > * {
+  pointer-events: auto;
+}
+
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Windows: os botões nativos (overlay) ocupam ~140px à direita. */
+.app[data-platform='win32'] .top-right {
+  margin-right: 140px;
+}
+
+/* macOS: semáforos à esquerda. */
+.app[data-platform='darwin'] .top-left {
+  margin-left: 70px;
+}
+
+.top-left,
+.top-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 8px;
+}
+
+.icon-btn:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: transparent;
+  color: var(--text);
+}
+
+.icon-btn.active {
+  background: var(--surface-3);
+  color: var(--accent);
+}
+
+.workspace {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+  font-weight: 600;
+}
+
+.conn {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  padding: 0 6px;
+}
+
+.conn::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 6px;
+  background: var(--muted);
+  vertical-align: 1px;
+}
+
+.conn[data-status='open']::before {
+  background: var(--ok);
+}
+
+.conn[data-status='closed']::before {
+  background: var(--danger);
+}
+
+/* ───────── barra de ferramentas flutuante */
+
+.toolbar-wrap {
+  position: absolute;
+  left: 50%;
+  top: 10px;
+  transform: translateX(-50%);
+}
+
+.toolbar {
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-float);
+}
+
+.tool {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+}
+
+.tool:hover:not(:disabled) {
+  background: var(--surface-3);
+}
+
+.tool.active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+.tool:disabled {
+  opacity: 0.35;
+}
+
+.tool-label {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.popover {
+  position: absolute;
+  top: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 340px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+
+.popover label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.popover label > input,
+.popover label > select {
+  color: var(--text);
+}
+
+.row {
+  display: flex;
+  gap: 6px;
+}
+
+.row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.row.end {
+  justify-content: flex-end;
+}
+
+/* ───────── nó de terminal (moldura) */
 
 .panel {
   --state: #8b93a7;
+  width: 100%;
+  height: 100%;
   display: flex;
   flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  background: var(--panel);
-  border: 2px solid var(--state);
-  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
   overflow: hidden;
 }
 
+.react-flow__node.selected .panel {
+  outline: 2px dashed var(--accent);
+  outline-offset: 3px;
+}
+
 .panel[data-state='exited'] {
-  opacity: 0.7;
+  opacity: 0.65;
 }
 
 .panel-head {
+  height: 34px;
+  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 8px;
-  background: var(--panel-2);
-  border-bottom: 1px solid var(--line);
+  padding: 0 6px 0 12px;
+  border-bottom: 1px solid var(--border);
   white-space: nowrap;
+  cursor: grab;
 }
 
 .dot {
@@ -168,9 +377,35 @@ button:disabled {
   font-weight: 600;
 }
 
-.panel-preset,
-.panel-cwd {
+.panel-preset {
   color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.panel-stop {
+  margin-left: auto;
+  width: 24px;
+  height: 24px;
+}
+
+.panel-body {
+  flex: 1;
+  background: var(--term-bg);
+}
+
+.panel-foot {
+  height: 28px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: grab;
 }
 
 .panel-cwd {
@@ -182,36 +417,66 @@ button:disabled {
 }
 
 .panel-state {
-  color: var(--state);
   margin-left: auto;
+  color: var(--state);
   overflow: hidden;
   text-overflow: ellipsis;
+  max-width: 55%;
 }
 
-.panel-head button {
-  padding: 0 8px;
-  font-size: 12px;
+.handle {
+  opacity: 0;
+  pointer-events: none;
 }
 
-.panel-term {
-  flex: 1;
-  min-height: 0;
-  padding: 4px 0 0 6px;
-  background: #0b0d11;
+/* ───────── camada dos terminais (fora do zoom do xyflow) */
+
+.term-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 5;
 }
 
-.side {
+.term-box {
+  position: absolute;
+  pointer-events: auto;
+  background: var(--term-bg);
+  padding: calc(var(--z) * 6px) 0 0 calc(var(--z) * 10px);
+  overflow: hidden;
+}
+
+.term-box[data-state='exited'] {
+  opacity: 0.65;
+}
+
+/* ───────── painel de conversas */
+
+.chat {
+  position: absolute;
+  top: 60px;
+  right: 12px;
+  bottom: 60px;
   width: 380px;
-  flex: none;
   display: flex;
   flex-direction: column;
-  border-left: 1px solid var(--line);
-  min-height: 0;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  z-index: 20;
+  transform: translateX(calc(100% + 24px));
+  transition: transform 0.18s ease;
 }
 
-.side h2 {
-  font-size: 13px;
-  margin: 10px 12px 6px;
+.chat.open {
+  transform: none;
+}
+
+.chat h2 {
+  font-size: 12px;
+  margin: 12px 14px 8px;
   color: var(--muted);
   font-weight: 600;
   text-transform: uppercase;
@@ -221,16 +486,16 @@ button:disabled {
 .messages {
   list-style: none;
   margin: 0;
-  padding: 0 8px;
+  padding: 0 10px;
   overflow-y: auto;
   flex: 1;
 }
 
 .msg {
-  border-left: 3px solid var(--line);
-  background: var(--panel);
-  border-radius: 4px;
-  padding: 6px 8px;
+  border-left: 3px solid var(--border);
+  background: var(--surface-2);
+  border-radius: 6px;
+  padding: 7px 9px;
   margin-bottom: 6px;
 }
 
@@ -270,8 +535,8 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 8px;
-  border-top: 1px solid var(--line);
+  padding: 10px;
+  border-top: 1px solid var(--border);
 }
 
 .compose textarea {
@@ -286,12 +551,42 @@ button:disabled {
 
 .notice {
   margin: 0;
-  padding: 0 8px 8px;
+  padding: 0 10px 10px;
   min-height: 18px;
   color: var(--warn);
   font-size: 12px;
 }
 
-[hidden] {
-  display: none !important;
+/* ───────── zoom */
+
+.zoom {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 30;
+}
+
+.zoom > .icon-btn,
+.zoom-group {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-float);
+}
+
+.zoom-group {
+  display: flex;
+  align-items: center;
+  border-radius: 10px;
+  padding: 0 2px;
+}
+
+.zoom-value {
+  min-width: 48px;
+  border: 0;
+  background: transparent;
+  font-variant-numeric: tabular-nums;
+  padding: 0 2px;
 }
