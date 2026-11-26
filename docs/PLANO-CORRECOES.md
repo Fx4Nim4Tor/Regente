@@ -378,3 +378,54 @@ máquina o aparelho "Medium Phone" liga e mostra a tela, mas o `adb` dele fica "
 Regente), então ler textos e abrir endereços nele falham com uma mensagem explicando; o Pixel 7 funciona
 inteiro. **Não verificado:** contexto/tokens com um Claude Code real na janela (o teste usa registros
 de exemplo) e arrastar imagem do Explorer de verdade (o Playwright não arrasta arquivos do sistema).
+
+## E. Simulador Android rápido e pronto para a IA (2026-11-26) [F]
+
+Pedido: o simulador estava lento para ligar e para os comandos; a IA ligada a ele deve usá-lo como um
+usuário, já com o contexto de uso embutido, gastando o mínimo de tokens (recomendações do Claude
+primeiro, adaptável ao modelo depois). Decidido: ao fechar o Regente, o aparelho desliga salvando o estado.
+
+Medido nesta máquina (i5-10210U, 20 GB, Intel UHD, emulador 37.2.13, Pixel 7 API 37):
+
+| | Antes | Depois |
+|---|---|---|
+| Abrir o nó com o aparelho já ligado | boot novo | **0,5 s** (reaproveita) |
+| Boot pelo estado salvo | 13,4 s (vídeo por software) | **8 a 10 s** (`-gpu host`) |
+| Ler a tela (`read`) | **4 a 8 s** (`uiautomator dump`) | **10 a 70 ms** (ajudante no aparelho) |
+| Tocar por texto | ~6,5 s (lia a tela toda antes) | ~0,4 s, já com a tela nova |
+| Emulador ao fechar | sobrava ligado (4,6 GB) | desliga e salva |
+| Claude real: "ative o tema escuro" | 6 chamadas, 28 s | **3 chamadas** (o mínimo), 20 s |
+
+- **E1 Ligar e desligar:** reaproveita um emulador já ligado (`pid_*.ini` que ele anuncia); desliga pelo
+  console (`kill`, salva o estado; se não responder, mata a árvore); aparelho sem nó no canvas desliga
+  depois de 2 min; aparelhos lidos dos `.ini` (sem `emulator -list-avds`, que travava a janela); vídeo pela
+  placa (`auto` sem janela caía no `lavapipe`); enquanto liga, a última tela salva esmaecida e aviso
+  quando o primeiro boot vai levar minutos. Ao ligar, acorda a tela e a mantém acesa.
+- **E2 Tela e toque:** quadros em RGBA desenhados direto, só o mais novo por quadro de vídeo, na
+  resolução em que aparecem (com o zoom); pausa fora da tela ou com a janela minimizada. Toque, teclas e
+  texto por um fluxo de entrada só. A roda vira um arrasto curto (o `wheel_event` não chega aos apps
+  nesses aparelhos; testado).
+- **E3 Ajudante no aparelho:** `apps/desktop/android-agent` (Java, `.dex` de ~10 KB no repositório,
+  compilado por `scripts/build-android-agent.ts`), rodado com `app_process`, mantém o UiAutomation
+  conectado e responde por um socket local. adb pela porta TCP do servidor (sem lançar o programa).
+  Comandos dos agentes registrados no App (valem com o workspace em outra aba; ligam o aparelho se
+  preciso). Capturas para agentes reduzidas (540 px, JPEG). Registro em `run/android.log`.
+- **E4 Comandos para a IA:** `regente android [nome] <comando>` (nome opcional com um só aparelho). A
+  tela vem compacta e numerada (`[3] Wi‑Fi {on}`); ações por número, texto ou x,y (tap, long, type que
+  troca o texto do campo, clear, key, scroll, swipe, launch por nome, apps, open, wait, install, rotate,
+  screenshot); toda ação devolve a tela nova; `do '<a>; <b>'` faz vários passos numa chamada.
+- **E5 Contexto embutido:** guia por perfil de modelo (`packages/skills/src/android-guide.ts`; o do
+  Claude primeiro). Claude Code recebe a skill `regente:android` (só a descrição fica no contexto até
+  ser usada); ao ligar um Android a um agente, uma linha avisa no próximo prompt pelo hook (sem abrir um
+  turno); outras CLIs recebem o guia na primeira resposta. A leitura depois de uma ação espera a tela
+  reagir (eventos de acessibilidade) e assentar. Botão **Reiniciar** no nó liga do zero sem o estado
+  salvo, para quando o Android trava (visto aqui: estado salvo com o serviço de acessibilidade morto).
+
+Verificado: `pnpm check` (348 testes; novos: console do emulador, arquivos dos emuladores ligados, boot
+rápido, adb por TCP contra servidor falso, XML de reserva, tela compacta, roteiro e comandos, CLI
+`regente android`, aviso pelo hook, guia e skill) e `pnpm test:e2e` (15 passaram; o do Android de
+verdade mede boot, leitura, toque e os comandos). Com `REGENTE_REAL_CLAUDE=1`: Claude Code (Haiku)
+ligado ao Pixel 7 ativou o tema escuro sozinho, conferido no aparelho (`Night mode: yes`). Com
+`REGENTE_ANDROID_RESTART=1`: Reiniciar liga do zero em ~45 s e a leitura volta. **Não feito:** o
+`scripts/bench-android.ts` do plano (as medidas ficaram nos testes e2e, que as imprimem); perfis de guia
+para outros modelos (a estrutura está pronta; hoje todos usam o do Claude).
