@@ -7,6 +7,7 @@ import { useRef, useState, type PointerEvent } from 'react';
 import { useReactFlow } from '@xyflow/react';
 import { MIN_H, MIN_W, NODE_H, NODE_W } from './canvas-layout.ts';
 import { PORTAL_H, PORTAL_W } from './PortalNode.tsx';
+import { ANDROID_H, ANDROID_W } from './AndroidNode.tsx';
 import { attachFiles, expectNote, expectPortal, rectFrom, setTerminalPlacement } from './placement-store.ts';
 import { session } from './session.ts';
 import { setTool, useTool } from './tool-store.ts';
@@ -20,10 +21,11 @@ export function PlaceCapture() {
   const rf = useReactFlow();
   const start = useRef<{ sx: number; sy: number } | null>(null);
   const [box, setBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
-  if (tool !== 'place-terminal' && tool !== 'place-note' && tool !== 'place-portal' && tool !== 'place-attachment') return null;
+  if (tool !== 'place-terminal' && tool !== 'place-note' && tool !== 'place-portal' && tool !== 'place-attachment' && tool !== 'place-android') return null;
 
   const terminal = tool === 'place-terminal';
   const portal = tool === 'place-portal';
+  const phone = tool === 'place-android';
   const down = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -45,7 +47,9 @@ export function PlaceCapture() {
     const zoom = rf.getZoom();
     const rect = terminal
       ? rectFrom(a.x, a.y, b.x, b.y, { w: MIN_W, h: MIN_H }, { w: NODE_W, h: NODE_H }, CLICK_PX / zoom)
-      : portal
+      : phone
+        ? rectFrom(a.x, a.y, b.x, b.y, { w: 240, h: 360 }, { w: ANDROID_W, h: ANDROID_H }, CLICK_PX / zoom)
+        : portal
         ? rectFrom(a.x, a.y, b.x, b.y, { w: 360, h: 300 }, { w: PORTAL_W, h: PORTAL_H }, CLICK_PX / zoom)
         : rectFrom(a.x, a.y, b.x, b.y, { w: 180, h: 120 }, { w: NOTE_W, h: NOTE_H }, CLICK_PX / zoom);
     setTool('select');
@@ -60,6 +64,11 @@ export function PlaceCapture() {
       return;
     }
     const ws = session.getState().active;
+    if (phone) {
+      if (ws) expectPortal(ws, rect);
+      session.request('portal.add', { ...(ws && { ws }), ...rect, device: 'android' }).catch((err: Error) => session.say(`não consegui pôr o Android: ${err.message}`));
+      return;
+    }
     if (portal) {
       if (ws) expectPortal(ws, rect);
       session.request('portal.add', { ...(ws && { ws }), ...rect }).catch((err: Error) => session.say(`não consegui abrir o portal: ${err.message}`));
@@ -73,7 +82,7 @@ export function PlaceCapture() {
 
   return (
     <div className="place-capture" data-tool={tool} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => ((start.current = null), setBox(null))}>
-      <span className="place-hint">Clique ou arraste onde {terminal ? 'o terminal' : portal ? 'o navegador' : tool === 'place-attachment' ? 'o anexo' : 'a nota'} vai ficar · Esc cancela</span>
+      <span className="place-hint">Clique ou arraste onde {terminal ? 'o terminal' : phone ? 'o celular Android' : portal ? 'o navegador' : tool === 'place-attachment' ? 'o anexo' : 'a nota'} vai ficar · Esc cancela</span>
       {box && box.w + box.h > CLICK_PX && <div className="place-box" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
     </div>
   );

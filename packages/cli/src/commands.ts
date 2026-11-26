@@ -170,7 +170,11 @@ const COMMANDS: Record<string, Command> = {
       if (!ref) throw new CliError(ExitCode.USAGE, 'usage: regente note read <title|id>');
       const r = await client.call('note.read', { note: ref });
       if (values['json']) printJson(io, r);
-      else io.stdout(r.text.endsWith('\n') || r.text === '' ? r.text : `${r.text}\n`);
+      else {
+        io.stdout(r.text.endsWith('\n') || r.text === '' ? r.text : `${r.text}\n`);
+        // Imagens da nota: o caminho de cada uma (o Claude Code abre imagens pelo caminho).
+        if (r.images.length) io.stdout(`\nimages:\n${r.images.map((i) => `${i}\n`).join('')}`);
+      }
       return ExitCode.OK;
     }
     if (sub === 'write' || sub === 'append') {

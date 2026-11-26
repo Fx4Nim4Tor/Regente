@@ -9,6 +9,7 @@ import type { UiAttachment } from '@regente/protocol';
 import { Icon } from './Icon.tsx';
 import { ConnHandles } from './Links.tsx';
 import { session } from './session.ts';
+import { ask } from './Confirm.tsx';
 
 export type AttachmentData = { attachment: UiAttachment };
 export type AttachmentFlowNode = Node<AttachmentData, 'attachment'>;
@@ -44,8 +45,8 @@ export function AttachmentNode({ data, selected }: NodeProps<AttachmentFlowNode>
     void window.regente.openAttachment(a.ws, a.id, a.name).then((err) => {
       if (err) session.say(`não consegui abrir ${a.name}: ${err}`);
     });
-  const remove = () => {
-    if (!confirm(`Remover o anexo "${a.name}"? A cópia guardada no workspace é apagada (o arquivo original não).`)) return;
+  const remove = async () => {
+    if (!(await ask(`Remover o anexo "${a.name}"? A cópia guardada no workspace é apagada (o arquivo original não).`))) return;
     session.request('attachment.remove', { attachment: a.id }).catch((e: Error) => session.say(`não consegui remover o anexo: ${e.message}`));
   };
 

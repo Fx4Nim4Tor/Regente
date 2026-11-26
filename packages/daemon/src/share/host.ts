@@ -700,6 +700,9 @@ class GuestConnection {
         this.#watch(info);
         void this.#attach(info);
       }),
+      d.onNodeChanged((info) => {
+        if (info.ref.ws === this.ws) this.notify({ method: 'node.state', params: { node: this.#node(info) } });
+      }),
       d.onNodeRemoved((id) => {
         if (!this.#known.delete(id)) return;
         this.notify({ method: 'node.removed', params: { id } });

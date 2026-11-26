@@ -12,6 +12,8 @@ import { PORTAL_DEVICES, normalizeWebUrl as normalizeUrl, type PortalCommand, ty
 import { Icon } from './Icon.tsx';
 import { ConnHandles } from './Links.tsx';
 import { session } from './session.ts';
+import { ask } from './Confirm.tsx';
+import { AndroidNode } from './AndroidNode.tsx';
 
 export type PortalData = { portal: UiPortal };
 export type PortalFlowNode = Node<PortalData, 'portal'>;
@@ -40,7 +42,12 @@ interface WebviewEl extends HTMLElement {
   getWebContentsId(): number;
 }
 
-export function PortalNode({ data, selected, width, height }: NodeProps<PortalFlowNode>) {
+/** Navegador, ou o simulador Android (D5), conforme o aparelho do portal. */
+export function PortalNode(props: NodeProps<PortalFlowNode>) {
+  return props.data.portal.device === 'android' ? <AndroidNode {...props} /> : <WebPortal {...props} />;
+}
+
+function WebPortal({ data, selected, width, height }: NodeProps<PortalFlowNode>) {
   const p = data.portal;
   const view = useRef<WebviewEl | null>(null);
   const ready = useRef(false);
@@ -153,8 +160,8 @@ export function PortalNode({ data, selected, width, height }: NodeProps<PortalFl
     if (v) v.src = url;
   };
   const update = (patch: Record<string, unknown>) => session.request('portal.update', { portal: p.id, ...patch }).catch((e: Error) => session.say(`não consegui mudar o portal: ${e.message}`));
-  const remove = () => {
-    if (!confirm(`Fechar o portal "${p.title}"? Os agentes ligados a ele deixam de usá-lo.`)) return;
+  const remove = async () => {
+    if (!(await ask(`Fechar o portal "${p.title}"? Os agentes ligados a ele deixam de usá-lo.`))) return;
     session.request('portal.remove', { portal: p.id }).catch((e: Error) => session.say(`não consegui fechar o portal: ${e.message}`));
   };
 
@@ -198,13 +205,18 @@ export function PortalNode({ data, selected, width, height }: NodeProps<PortalFl
               }}
             />
           </form>
-          <select className="portal-device nodrag" aria-label="Aparelho" value={p.device} onChange={(e) => void update({ device: e.target.value })}>
-            {Object.entries(PORTAL_DEVICES).map(([id, d]) => (
-              <option key={id} value={id}>
-                {d.label}
-              </option>
-            ))}
-          </select>
+          {/* O celular agora é o simulador Android (botão próprio); só portais antigos em modo celular voltam ao computador por aqui. */}
+          {p.device !== 'desktop' && (
+            <select className="portal-device nodrag" aria-label="Aparelho" value={p.device} onChange={(e) => void update({ device: e.target.value })}>
+              {Object.entries(PORTAL_DEVICES)
+                .filter(([id]) => id === 'desktop' || id === p.device)
+                .map(([id, d]) => (
+                  <option key={id} value={id}>
+                    {d.label}
+                  </option>
+                ))}
+            </select>
+          )}
           {dev.mobile && (
             <button className="icon-btn nodrag" title="Girar" aria-label="Girar" aria-pressed={p.landscape} onClick={() => void update({ landscape: !p.landscape })}>
               <Icon name="rotate" size={14} />

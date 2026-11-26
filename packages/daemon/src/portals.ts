@@ -42,7 +42,7 @@ export class PortalStore {
     return among.find((p) => p.title.toLowerCase() === lower);
   }
 
-  add(input: { ws?: string; url?: string; device?: PortalDevice; title?: string }): UiPortal {
+  add(input: { ws?: string; url?: string; device?: PortalDevice; title?: string; avd?: string }): UiPortal {
     const url = input.url ?? 'about:blank';
     const portal: UiPortal = {
       id: newId('portal'),
@@ -51,7 +51,9 @@ export class PortalStore {
       url,
       device: input.device ?? 'desktop',
       landscape: false,
+      ...(input.avd && { avd: input.avd }),
     };
+    if (portal.device === 'android') portal.title = input.title ?? `Android${input.avd ? ` · ${input.avd.replace(/_/g, ' ')}` : ''}`;
     this.#portals.set(portal.id, portal);
     this.#emit({ type: 'portal', portal });
     return portal;
@@ -62,7 +64,7 @@ export class PortalStore {
     this.#portals.set(portal.id, portal);
   }
 
-  update(id: string, patch: Partial<Pick<UiPortal, 'url' | 'title' | 'device' | 'landscape'>>): UiPortal {
+  update(id: string, patch: Partial<Pick<UiPortal, 'url' | 'title' | 'device' | 'landscape' | 'avd'>>): UiPortal {
     const old = this.#portals.get(id);
     if (!old) throw new Error(`portal inexistente: ${id}`);
     const next: UiPortal = { ...old, ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) };

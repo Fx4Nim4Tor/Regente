@@ -1,4 +1,4 @@
-import { NOTE_MAX_CHARS, newId, type UiNote } from '@regente/protocol';
+import { NOTE_MAX_CHARS, newId, type NoteImage, type UiNote } from '@regente/protocol';
 import { readNoteText, removeNoteFile, writeNoteText } from '@regente/storage';
 
 /**
@@ -7,7 +7,7 @@ import { readNoteText, removeNoteFile, writeNoteText } from '@regente/storage';
  * no `workspace.json`. Quem pode ler e escrever (ligação com o agente) é regra do daemon.
  */
 
-export type NoteEvent = { type: 'note'; note: UiNote } | { type: 'removed'; id: string };
+export type NoteEvent = { type: 'note'; note: UiNote } | { type: 'removed'; id: string; note?: UiNote };
 
 export class NoteError extends Error {
   readonly reason: 'not_found' | 'too_long';
@@ -65,6 +65,7 @@ export class NoteStore {
       text: input.text ?? '',
       updatedAt: this.#now().toISOString(),
       updatedBy: input.by ?? null,
+      images: [],
     };
     this.#check(note.text);
     this.#notes.set(note.id, note);
@@ -74,8 +75,8 @@ export class NoteStore {
   }
 
   /** Recria uma nota salva (sem gravar de novo nem avisar: o daemon está subindo). */
-  restore(id: string, title: string, ws: string): UiNote {
-    const note: UiNote = { id, ws, title, text: this.#root ? readNoteText(this.#root, ws, id) : '', updatedAt: this.#now().toISOString(), updatedBy: null };
+  restore(id: string, title: string, ws: string, images: NoteImage[] = []): UiNote {
+    const note: UiNote = { id, ws, title, text: this.#root ? readNoteText(this.#root, ws, id) : '', updatedAt: this.#now().toISOString(), updatedBy: null, images };
     this.#notes.set(id, note);
     return note;
   }
@@ -88,6 +89,16 @@ export class NoteStore {
     const note: UiNote = { ...old, title, ...(patch.text !== undefined && { text: patch.text }), updatedAt: this.#now().toISOString(), updatedBy: by };
     this.#notes.set(id, note);
     if (patch.text !== undefined) this.#write(note);
+    this.#emit({ type: 'note', note });
+    return note;
+  }
+
+  /** Troca a lista de imagens (D4; os arquivos são do daemon). */
+  setImages(id: string, images: NoteImage[], by: string | null): UiNote {
+    const old = this.#notes.get(id);
+    if (!old) throw new NoteError('not_found', `nota inexistente: ${id}`);
+    const note: UiNote = { ...old, images, updatedAt: this.#now().toISOString(), updatedBy: by };
+    this.#notes.set(id, note);
     this.#emit({ type: 'note', note });
     return note;
   }
@@ -105,7 +116,7 @@ export class NoteStore {
     if (!note) return false;
     this.#notes.delete(id);
     if (this.#root) removeNoteFile(this.#root, note.ws, id);
-    this.#emit({ type: 'removed', id });
+    this.#emit({ type: 'removed', id, note });
     return true;
   }
 

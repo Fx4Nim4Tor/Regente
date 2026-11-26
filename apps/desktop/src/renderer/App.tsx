@@ -45,6 +45,7 @@ import { Toolbar } from './Toolbar.tsx';
 import { NewWorkspace, WorkspaceMenu, WorkspaceRail, WorkspaceSwitch } from './Workspaces.tsx';
 import { session, useSession } from './session.ts';
 import { useTheme } from './theme.ts';
+import { ConfirmDialog, ask } from './Confirm.tsx';
 
 const nodeTypes = { terminal: TerminalNode, note: NoteNode, portal: PortalNode, attachment: AttachmentNode };
 const edgeTypes = { floating: FloatingEdge };
@@ -265,7 +266,7 @@ function Shell() {
   // Delete/Backspace apaga o que estiver selecionado (fora de campos de texto e terminais):
   // agentes e notas (com uma confirmação para o grupo) e o desenho escolhido.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
+    const onKey = async (e: KeyboardEvent) => {
       if ((e.key !== 'Delete' && e.key !== 'Backspace') || typing(e) || readOnlyRef.current) return;
       const chosen = rf.getNodes().filter((n) => n.selected && !n.hidden) as CanvasNode[];
       if (chosen.length) {
@@ -281,7 +282,7 @@ function Shell() {
         ]
           .filter(Boolean)
           .join(' e ');
-        if (!confirm(`Remover ${what}?`)) return;
+        if (!(await ask(`Remover ${what}?`))) return;
         for (const t of terms) session.request('node.remove', { node: t.id }).catch((err: Error) => session.say(`não consegui remover ${t.data.node.name}: ${err.message}`));
         for (const n of notes) session.request('note.remove', { note: n.id }).catch((err: Error) => session.say(`não consegui apagar a nota: ${err.message}`));
         for (const f of files) session.request('attachment.remove', { attachment: f.id }).catch((err: Error) => session.say(`não consegui remover o anexo: ${err.message}`));
@@ -407,6 +408,16 @@ function Shell() {
 
   // Ligações: o daemon é a fonte; a aresta "flutua" e sai pelo lado mais próximo (Links.tsx).
   const [filter, setFilter] = useState<PairFilter | null>(null);
+  // Clicar fora do painel de conversas o fecha (o botão dele alterna; clicar numa ligação reabre).
+  useEffect(() => {
+    if (!chat) return undefined;
+    const onDown = (e: PointerEvent) => {
+      if ((e.target as Element).closest?.('.chat, #toggle-chat, .confirm-backdrop')) return;
+      setChat(false);
+    };
+    window.addEventListener('pointerdown', onDown, true);
+    return () => window.removeEventListener('pointerdown', onDown, true);
+  }, [chat]);
   const activeLinks = useMemo(() => activePairs(s.messages, s.nodes), [s.messages, s.nodes]);
   const hiddenIds = useMemo(() => new Set(flowNodes.filter((n) => n.hidden).map((n) => n.id)), [flowNodes]);
   const edges = useMemo((): Edge[] => {
@@ -527,6 +538,7 @@ function Shell() {
       {pop === 'new' && <NewWorkspace onClose={closePop} />}
       {rail && <WorkspaceRail onNew={() => setPop((p) => (p === 'new' ? null : 'new'))} />}
 
+      <ConfirmDialog />
       <ChatPanel open={chat} filter={filter} onFilter={setFilter} />
       <ZoomControls onOrganize={organize} canOrganize={visibleNodes.length + s.notes.filter((n) => n.ws === active).length + s.portals.filter((p) => p.ws === active).length + s.attachments.filter((a) => a.ws === active).length > 1} />
     </div>

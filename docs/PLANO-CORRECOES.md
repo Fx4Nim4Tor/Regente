@@ -334,3 +334,47 @@ o convidado digita no próprio agente sem liberação; pergunta direta do convid
 só depois da liberação, traz o próprio agente, que aparece "de Bia"; parar de compartilhar tira tudo). O
 `.exe` foi reempacotado e abre. **Não verificado:** duas máquinas de verdade na rede (Firewall, endereços
 da rede local) e dois Claude Code reais conversando pela ponte (o teste usa o agente simulado).
+
+## D. Segunda rodada de correções (2026-11-26) [F]
+
+Pedidos: confirmação fora do padrão (caixa do Windows), celular como simulador Android de verdade (não
+navegador de celular), contexto e tokens por terminal (abre/fecha), imagens nas notas e nos terminais de
+IA, clicar fora do chat fecha o painel, e o ícone como o Claude de pixels, roxo e de óculos.
+
+- **D1 Confirmação no visual do app:** todas as confirmações (remover agente, nota, anexo, portal,
+  workspace, parar de compartilhar, tirar imagem) usam uma janela do próprio app (Enter confirma, Esc ou
+  clique fora cancela). **Chat:** clicar fora do painel de conversas o fecha (o botão dele alterna;
+  clicar numa ligação reabre filtrado).
+- **D2 Ícone:** o mascote de pixels do Claude, em roxo, de óculos, sobre fundo escuro
+  (`apps/desktop/assets/icon.svg` → `.png`/`.ico`).
+- **D3 Contexto e tokens:** no rodapé de cada agente Claude Code, um medidor: porcentagem do contexto
+  (barra verde/amarela/vermelha), o tamanho do contexto e o total de tokens desde o início. Clique
+  esconde/mostra (lembrado por terminal); passar o mouse mostra o detalhe (entrada, cache lido, cache
+  criado, saída, chamadas, modelo). Vem do registro da conversa que o próprio Claude Code grava
+  (`~/.claude/projects/<pasta>/<sessão>.jsonl`), lido aos poucos a cada 1,5 s; cada resposta conta uma vez.
+  Contexto = a última chamada; janela de 200 mil (1 milhão quando passa disso ou o modelo é `[1m]`).
+- **D4 Imagens:** na **nota**, arraste uma imagem para ela, cole (Ctrl+V) no texto ou use o botão de
+  imagem; as miniaturas ficam embaixo (clique abre, × tira). Os arquivos ficam na pasta de anexos do
+  workspace e voltam ao reabrir; o agente ligado recebe os caminhos em `regente note read`. No
+  **terminal**, arraste ou cole uma imagem, ou use o botão de imagem do título: o caminho entra no prompt
+  (sem Enter), e o Claude Code anexa a imagem. Imagem colada (print) vira arquivo em `run/images/`.
+- **D5 Simulador Android:** botão de celular na barra → clique onde fica → escolha o aparelho virtual
+  (os criados no Device Manager do Android Studio) → Ligar. É o **emulador do Android SDK**, sem janela
+  própria, com a tela ao vivo dentro do nó (pelo gRPC do emulador, como o Android Studio faz; só manda
+  quando a tela muda, no tamanho do nó). Clique e arraste tocam; a roda rola; o teclado digita; Esc volta;
+  Voltar, Início e Apps no cabeçalho. Vários nós do mesmo aparelho mostram a mesma tela. O app desliga os
+  emuladores que ligou ao fechar (guardando o estado: o próximo boot leva segundos). Agentes ligados usam
+  pela CLI: `read` (textos da tela com posição), `click "<texto>"` ou `click "x,y"`, `type`, `open <url>`,
+  `back`, `screenshot`. O navegador (portal) deixou de ter o modo celular.
+  Dependências novas: `@grpc/grpc-js` e `@grpc/proto-loader` (o `.proto` vem do próprio SDK).
+
+Verificado: `pnpm check` (327 testes; novos: contagem de tokens — resposta repetida conta uma vez, linha
+cortada, subagente fora do contexto, janela de 1 milhão, arquivo achado e lido aos poucos —; imagens na
+nota — do disco e colada, volta ao reabrir, caminho para o agente, tirar e apagar a nota apagam os
+arquivos) e `pnpm test:e2e` (15 passaram; novos: imagem no terminal vira rascunho com o caminho, imagem na
+nota com miniatura, confirmação do app com Cancelar, chat fecha ao clicar fora; **Android de verdade**:
+escolher Pixel 7, ligar, tela com conteúdo, toque, Início e leitura dos textos). **Observações:** nesta
+máquina o aparelho "Medium Phone" liga e mostra a tela, mas o `adb` dele fica "offline" (mesmo fora do
+Regente), então ler textos e abrir endereços nele falham com uma mensagem explicando; o Pixel 7 funciona
+inteiro. **Não verificado:** contexto/tokens com um Claude Code real na janela (o teste usa registros
+de exemplo) e arrastar imagem do Explorer de verdade (o Playwright não arrasta arquivos do sistema).

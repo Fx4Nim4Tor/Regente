@@ -1,0 +1,301 @@
+/**
+ * Simulador Android no canvas (D5): a tela do emulador do Android SDK, ao vivo, num nó. Clique e
+ * arraste viram toque; o teclado digita no aparelho; a roda do mouse rola. Voltar, Início e Apps
+ * recentes ficam no cabeçalho. É um portal com `device: 'android'` (mesmo lugar no canvas, mesmas
+ * ligações): agentes ligados o controlam pela CLI (`regente portal <nome> screenshot | read |
+ * click <texto ou x,y> | type <texto ou x,y> <texto> | open <url> | back`).
+ */
+import { useEffect, useRef, useState } from 'react';
+import { NodeResizer, type NodeProps } from '@xyflow/react';
+import type { PortalCommand } from '@regente/protocol';
+import { ask } from './Confirm.tsx';
+import { Icon } from './Icon.tsx';
+import { ConnHandles } from './Links.tsx';
+import type { PortalFlowNode } from './PortalNode.tsx';
+import { session, useSession } from './session.ts';
+
+export const ANDROID_W = 380;
+export const ANDROID_H = 860;
+const HEAD = 40;
+
+type Status = { kind: 'pick' } | { kind: 'booting' } | { kind: 'on' } | { kind: 'error'; message: string };
+
+/** Teclas do teclado → nomes que o emulador entende (W3C). Esc volta, como o botão Voltar. */
+const KEYS: Record<string, string> = {
+  Enter: 'Enter',
+  Backspace: 'Backspace',
+  Delete: 'Delete',
+  Tab: 'Tab',
+  Escape: 'GoBack',
+  ArrowUp: 'ArrowUp',
+  ArrowDown: 'ArrowDown',
+  ArrowLeft: 'ArrowLeft',
+  ArrowRight: 'ArrowRight',
+  Home: 'Home',
+  End: 'End',
+};
+
+export function AndroidNode({ data, selected, width, height }: NodeProps<PortalFlowNode>) {
+  const p = data.portal;
+  const { workspaces } = useSession();
+  const remote = workspaces.find((w) => w.id === p.ws)?.remote;
+  const [status, setStatus] = useState<Status>(p.avd ? { kind: 'booting' } : { kind: 'pick' });
+  const [avds, setAvds] = useState<string[] | null>(null);
+  const [choice, setChoice] = useState('');
+  const [lcd, setLcd] = useState({ width: 1080, height: 2400 });
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const view = useRef(`${p.id}-${Math.random().toString(36).slice(2, 8)}`).current;
+
+  const bodyW = (width ?? ANDROID_W) - 2;
+  const bodyH = (height ?? ANDROID_H) - HEAD - 2;
+  // A tela cabe no corpo do nó mantendo a proporção do aparelho.
+  const fit = Math.min((bodyW - 16) / lcd.width, (bodyH - 16) / lcd.height);
+  const screenW = Math.max(40, Math.floor(lcd.width * fit));
+  const screenH = Math.max(40, Math.floor(lcd.height * fit));
+
+  // Aparelhos disponíveis (para escolher).
+  useEffect(() => {
+    if (remote || p.avd) return;
+    void window.regente.android
+      .list()
+      .then((r) => {
+        setAvds(r.avds);
+        setChoice(r.avds[0] ?? '');
+        if (!r.sdk) setStatus({ kind: 'error', message: 'Android SDK não encontrado. Instale o Android Studio e crie um aparelho virtual (Device Manager).' });
+      })
+      .catch((e: Error) => setStatus({ kind: 'error', message: e.message }));
+  }, [p.avd, remote]);
+
+  // Liga o aparelho escolhido.
+  useEffect(() => {
+    if (remote || !p.avd) return undefined;
+    let alive = true;
+    setStatus({ kind: 'booting' });
+    window.regente.android
+      .start(p.avd)
+      .then((size) => {
+        if (!alive) return;
+        setLcd(size);
+        setStatus({ kind: 'on' });
+      })
+      .catch((e: Error) => alive && setStatus({ kind: 'error', message: e.message }));
+    return () => {
+      alive = false;
+    };
+  }, [p.avd, remote]);
+
+  // Tela ao vivo no tamanho do nó (pede de novo quando o nó muda de tamanho).
+  useEffect(() => {
+    if (status.kind !== 'on' || !p.avd) return undefined;
+    const avd = p.avd;
+    const scale = Math.min(2, window.devicePixelRatio || 1);
+    const t = setTimeout(() => void window.regente.android.stream(view, avd, screenW * scale, screenH * scale).catch(() => {}), 150);
+    const off = window.regente.android.onFrame((f) => {
+      if (f.view !== view) return;
+      const c = canvas.current;
+      const ctx = c?.getContext('2d');
+      if (!c || !ctx) return;
+      if (c.width !== f.width || c.height !== f.height) {
+        c.width = f.width;
+        c.height = f.height;
+      }
+      const img = ctx.createImageData(f.width, f.height);
+      const src = f.data;
+      const dst = img.data;
+      for (let i = 0, j = 0; j < dst.length; i += 3, j += 4) {
+        dst[j] = src[i]!;
+        dst[j + 1] = src[i + 1]!;
+        dst[j + 2] = src[i + 2]!;
+        dst[j + 3] = 255;
+      }
+      ctx.putImageData(img, 0, 0);
+    });
+    return () => {
+      clearTimeout(t);
+      off();
+      void window.regente.android.unstream(view).catch(() => {});
+    };
+  }, [status.kind, p.avd, view, screenW, screenH]);
+
+  // Comandos dos agentes ligados.
+  useEffect(() => {
+    if (!p.avd) return undefined;
+    const avd = p.avd;
+    return session.onPortalCommand(p.id, (c) => runAndroid(avd, c));
+  }, [p.id, p.avd]);
+
+  const input = (ev: unknown) => p.avd && void window.regente.android.input(p.avd, ev).catch(() => {});
+  const at = (e: { clientX: number; clientY: number }) => {
+    const r = canvas.current!.getBoundingClientRect();
+    return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
+  };
+  const down = useRef(false);
+  const lastMove = useRef(0);
+  const lastWheel = useRef(0);
+
+  const remove = async () => {
+    if (!(await ask(`Fechar o Android "${p.title}"? O aparelho continua ligado até você fechar o Regente.`))) return;
+    session.request('portal.remove', { portal: p.id }).catch((e: Error) => session.say(`não consegui fechar: ${e.message}`));
+  };
+  const choose = () => {
+    if (!choice) return;
+    session.request('portal.update', { portal: p.id, avd: choice, title: `Android · ${choice.replace(/_/g, ' ')}` }).catch((e: Error) => session.say(`não consegui escolher o aparelho: ${e.message}`));
+  };
+
+  return (
+    <>
+      <NodeResizer isVisible={!!selected} minWidth={240} minHeight={360} handleClassName="resize-handle" lineClassName="resize-line" />
+      <div className="portal android" data-portal={p.id} data-device="android" data-status={status.kind}>
+        <div className="portal-head">
+          <Icon name="phone" size={14} />
+          <span className="android-title">{p.title}</span>
+          {status.kind === 'on' && (
+            <>
+              <button className="icon-btn nodrag" title="Voltar" aria-label="Voltar" onClick={() => input({ kind: 'key', key: 'GoBack' })}>
+                <Icon name="back" size={14} />
+              </button>
+              <button className="icon-btn nodrag" title="Início" aria-label="Início" onClick={() => input({ kind: 'key', key: 'GoHome' })}>
+                <Icon name="home" size={14} />
+              </button>
+              <button className="icon-btn nodrag" title="Apps recentes" aria-label="Apps recentes" onClick={() => input({ kind: 'key', key: 'AppSwitch' })}>
+                <Icon name="arrange" size={14} />
+              </button>
+            </>
+          )}
+          <button className="icon-btn nodrag" title="Fechar" aria-label={`Fechar ${p.title}`} onClick={remove}>
+            <Icon name="close" size={13} />
+          </button>
+        </div>
+        <div className="portal-body android-body nodrag nowheel">
+          {remote ? (
+            <p className="android-msg">O Android de {remote.host} roda no computador dessa pessoa; a tela dele não passa pela conexão.</p>
+          ) : status.kind === 'pick' ? (
+            <div className="android-pick">
+              <Icon name="phone" size={28} />
+              {avds === null ? (
+                <span>Procurando aparelhos…</span>
+              ) : avds.length === 0 ? (
+                <span>Nenhum aparelho virtual. Crie um no Android Studio (Device Manager).</span>
+              ) : (
+                <>
+                  <label>
+                    Aparelho
+                    <select className="android-avd" value={choice} onChange={(e) => setChoice(e.target.value)}>
+                      {avds.map((a) => (
+                        <option key={a} value={a}>
+                          {a.replace(/_/g, ' ')}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button type="button" className="primary android-start" onClick={choose}>
+                    Ligar
+                  </button>
+                </>
+              )}
+            </div>
+          ) : status.kind === 'error' ? (
+            <p className="android-msg error">{status.message}</p>
+          ) : (
+            <div className="android-phone" style={{ width: screenW + 12, height: screenH + 12 }}>
+              {status.kind === 'booting' && <span className="android-boot">Ligando o Android…</span>}
+              <canvas
+                ref={canvas}
+                className="android-screen"
+                tabIndex={0}
+                style={{ width: screenW, height: screenH, visibility: status.kind === 'on' ? 'visible' : 'hidden' }}
+                onPointerDown={(e) => {
+                  if (e.button !== 0) return;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  e.currentTarget.focus();
+                  down.current = true;
+                  input({ kind: 'mouse', ...at(e), buttons: 1 });
+                }}
+                onPointerMove={(e) => {
+                  if (!down.current) return;
+                  const now = performance.now();
+                  if (now - lastMove.current < 16) return;
+                  lastMove.current = now;
+                  input({ kind: 'mouse', ...at(e), buttons: 1 });
+                }}
+                onPointerUp={(e) => {
+                  if (!down.current) return;
+                  down.current = false;
+                  input({ kind: 'mouse', ...at(e), buttons: 0 });
+                }}
+                onWheel={(e) => {
+                  const now = performance.now();
+                  if (now - lastWheel.current < 300) return;
+                  lastWheel.current = now;
+                  input({ kind: 'wheel', dy: e.deltaY });
+                }}
+                onKeyDown={(e) => {
+                  if (e.ctrlKey && e.key.toLowerCase() === 'v') return; // colar: onPaste
+                  const special = KEYS[e.key];
+                  if (special) input({ kind: 'key', key: special });
+                  else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) input({ kind: 'text', text: e.key });
+                  else return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onPaste={(e) => {
+                  const text = e.clipboardData.getData('text/plain');
+                  if (text) input({ kind: 'text', text });
+                  e.preventDefault();
+                }}
+              />
+            </div>
+          )}
+        </div>
+        <ConnHandles hint="Arraste até um agente para ele usar o Android" />
+      </div>
+    </>
+  );
+}
+
+const run = (avd: string, op: string, arg?: unknown) => window.regente.android.run(avd, op, arg);
+
+/** Acha um texto na tela (como aparece, sem diferenciar maiúsculas) ou aceita "x,y" em pixels do aparelho. */
+async function target(avd: string, sel: string): Promise<{ x: number; y: number } | null> {
+  const xy = sel.match(/^\s*(\d+)\s*,\s*(\d+)\s*$/);
+  if (xy) return { x: Number(xy[1]), y: Number(xy[2]) };
+  const items = (await run(avd, 'read')) as Array<{ text: string; x: number; y: number }>;
+  const s = sel.trim().toLowerCase();
+  return items.find((i) => i.text.toLowerCase() === s) ?? items.find((i) => i.text.toLowerCase().includes(s)) ?? null;
+}
+
+async function runAndroid(avd: string, c: PortalCommand): Promise<{ ok: boolean; output: string }> {
+  switch (c.cmd) {
+    case 'open':
+      await run(avd, 'open', c.url);
+      return { ok: true, output: `aberto no Android: ${c.url}` };
+    case 'url':
+      return { ok: true, output: String(await run(avd, 'top')) };
+    case 'back':
+      await window.regente.android.input(avd, { kind: 'key', key: 'GoBack' });
+      return { ok: true, output: 'voltou' };
+    case 'screenshot':
+      return { ok: true, output: String(await run(avd, 'screenshot')) };
+    case 'read': {
+      const items = (await run(avd, 'read')) as Array<{ text: string; x: number; y: number }>;
+      const top = String(await run(avd, 'top'));
+      return { ok: true, output: `${top}\n\n${items.map((i) => `${i.text}\t(${i.x},${i.y})`).join('\n')}` };
+    }
+    case 'click': {
+      const t = await target(avd, c.selector);
+      if (!t) return { ok: false, output: `nada na tela com o texto "${c.selector}" (use regente portal … read para ver os textos, ou passe x,y)` };
+      await run(avd, 'tap', t);
+      return { ok: true, output: `tocou em ${t.x},${t.y}` };
+    }
+    case 'type': {
+      if (c.selector.trim() && c.selector.trim() !== '-') {
+        const t = await target(avd, c.selector);
+        if (!t) return { ok: false, output: `nada na tela com o texto "${c.selector}"` };
+        await run(avd, 'tap', t);
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      await window.regente.android.input(avd, { kind: 'text', text: c.text });
+      return { ok: true, output: 'digitado' };
+    }
+  }
+}

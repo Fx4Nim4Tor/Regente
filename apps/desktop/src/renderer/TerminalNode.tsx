@@ -12,13 +12,15 @@ import { ConnHandles } from './Links.tsx';
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { Terminal } from '@xterm/xterm';
-import type { UiNode } from '@regente/protocol';
+import type { NodeUsage, UiNode } from '@regente/protocol';
+import { imageFiles, isImageName, pathOfImage, quotePath } from './images.ts';
 import { STATE_LOOK, describeNode } from '../shared/model.ts';
 import { FOOT_H, HEAD_H, MIN_H, MIN_W, NODE_H, NODE_W, occlusion, type Stacking } from './canvas-layout.ts';
 import { openComposer } from './composer-store.ts';
 import { Icon } from './Icon.tsx';
 import { session, useSession } from './session.ts';
 import { useTheme, xtermTheme } from './theme.ts';
+import { ask } from './Confirm.tsx';
 
 export type TermData = {
   node: UiNode;
@@ -42,9 +44,9 @@ export function TerminalNode({ data, selected }: NodeProps<TermFlowNode>) {
   const grant = () =>
     session.request('share.grant', { node: n.id, enabled: !data.granted }).catch((e: Error) => session.say(`não consegui mudar a liberação: ${e.message}`));
 
-  const remove = () => {
+  const remove = async () => {
     const alive = n.state !== 'exited';
-    if (!confirm(alive ? `Remover ${n.name}? O processo do agente será encerrado.` : `Remover ${n.name} do canvas?`)) return;
+    if (!(await ask(alive ? `Remover ${n.name}? O processo do agente será encerrado.` : `Remover ${n.name} do canvas?`))) return;
     session.request('node.remove', { node: n.id }).catch((e: Error) => session.say(`não consegui remover ${n.name}: ${e.message}`));
   };
 
@@ -73,6 +75,22 @@ export function TerminalNode({ data, selected }: NodeProps<TermFlowNode>) {
               <Icon name="keyboard" size={13} />
             </span>
           )}
+          {n.terminal && data.canType !== false && (
+            <button
+              className="icon-btn panel-image nodrag"
+              title="Anexar imagem ao prompt (ou arraste/cole a imagem no terminal)"
+              aria-label={`Imagem para ${n.name}`}
+              disabled={n.state === 'exited'}
+              onClick={() =>
+                void window.regente.pickFiles().then((paths) => {
+                  const imgs = paths.filter(isImageName);
+                  if (imgs.length) pasteInto(n.id, imgs);
+                })
+              }
+            >
+              <Icon name="image" size={14} />
+            </button>
+          )}
           <button
             className="icon-btn panel-compose nodrag"
             title="Escrever um prompt (Ctrl+K no terminal)"
@@ -92,6 +110,7 @@ export function TerminalNode({ data, selected }: NodeProps<TermFlowNode>) {
           <span className="panel-cwd" title={n.cwd ?? ''}>
             {n.cwd ?? ''}
           </span>
+          {n.usage && <UsageChip node={n.id} usage={n.usage} />}
           <span className="panel-state" title={describeNode(n)}>
             {describeNode(n)}
           </span>
@@ -151,6 +170,7 @@ interface TermViewProps {
 function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
   const host = useRef<HTMLDivElement>(null);
   const live = useRef<Live | null>(null);
+  const [over, setOver] = useState(false);
   const [theme] = useTheme();
   const [rz, setRz] = useState(zoom); // zoom em que a fonte do xterm está desenhada
   const node = flow.data.node;
@@ -296,7 +316,41 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
     transform: zoom === rz ? '' : `scale(${zoom / rz})`,
   };
   return (
-    <div className="term-box" data-node={id} data-name={node.name} data-state={node.state} style={boxStyle} onPointerDown={(e) => onFocus(id, e.ctrlKey || e.metaKey || e.shiftKey)}>
+    <div
+      className={`term-box${over ? ' drop' : ''}`}
+      data-node={id}
+      data-name={node.name}
+      data-state={node.state}
+      style={boxStyle}
+      onPointerDown={(e) => onFocus(id, e.ctrlKey || e.metaKey || e.shiftKey)}
+      // Imagem arrastada ou colada no terminal (D4): o caminho vai para o prompt.
+      onDragOver={(e) => {
+        if (!canType || ![...e.dataTransfer.items].some((i) => i.kind === 'file')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        setOver(false);
+        const files = imageFiles(e.dataTransfer);
+        if (!canType || !files.length) return;
+        e.preventDefault();
+        e.stopPropagation();
+        void Promise.all(files.map(pathOfImage))
+          .then((paths) => pasteInto(id, paths))
+          .catch((err: Error) => session.say(`não consegui pôr a imagem: ${err.message}`));
+      }}
+      onPasteCapture={(e) => {
+        const files = imageFiles(e.clipboardData);
+        if (!canType || !files.length) return;
+        e.preventDefault();
+        e.stopPropagation();
+        void Promise.all(files.map(pathOfImage))
+          .then((paths) => pasteInto(id, paths))
+          .catch((err: Error) => session.say(`não consegui colar a imagem: ${err.message}`));
+      }}
+    >
       <div ref={host} className="term-host" style={hostStyle} />
     </div>
   );
@@ -322,3 +376,70 @@ export function typeInto(node: string, text: string): boolean {
 }
 
 const ENTER_AFTER_PASTE_MS = 400;
+
+/** Cola caminhos de imagem no prompt, sem Enter (você completa o pedido e envia). */
+function pasteInto(node: string, paths: string[]): void {
+  const term = terminals.get(node);
+  if (!term || !paths.length) return;
+  term.paste(`${paths.map(quotePath).join(' ')} `);
+  term.focus();
+}
+
+/** 74312 → "74 mil"; 1234567 → "1,2 mi". */
+export function fmtTokens(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 1_000_000) return `${Math.round(n / 1000)} mil`;
+  return `${(n / 1_000_000).toFixed(1).replace('.', ',')} mi`;
+}
+
+const USAGE_KEY = 'regente.usage.';
+function readOpen(node: string): boolean {
+  try {
+    return localStorage.getItem(USAGE_KEY + node) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+/** Contexto e tokens do agente (D3): clique abre ou fecha os detalhes; a escolha fica guardada por terminal. */
+function UsageChip({ node, usage }: { node: string; usage: NodeUsage }) {
+  const [open, setOpen] = useState(() => readOpen(node));
+  const pct = Math.min(100, Math.round((usage.context / usage.limit) * 100));
+  const level = pct >= 85 ? 'high' : pct >= 60 ? 'mid' : 'low';
+  const toggle = () =>
+    setOpen((v) => {
+      try {
+        localStorage.setItem(USAGE_KEY + node, v ? '0' : '1');
+      } catch {
+        // sem armazenamento: só nesta sessão
+      }
+      return !v;
+    });
+  const detail = [
+    `Contexto agora: ${usage.context.toLocaleString('pt-BR')} de ${usage.limit.toLocaleString('pt-BR')} tokens (${pct}%)`,
+    `Total desde o início: ${usage.total.toLocaleString('pt-BR')} tokens em ${usage.calls} chamadas`,
+    `  entrada ${usage.input.toLocaleString('pt-BR')} · cache lido ${usage.cacheRead.toLocaleString('pt-BR')} · cache criado ${usage.cacheWrite.toLocaleString('pt-BR')} · saída ${usage.output.toLocaleString('pt-BR')}`,
+    usage.model ? `Modelo: ${usage.model}` : '',
+    open ? 'Clique para esconder' : 'Clique para mostrar',
+  ]
+    .filter(Boolean)
+    .join('\n');
+  return (
+    <button className="panel-usage nodrag" data-open={open} title={detail} aria-label={`Contexto ${pct}%, total ${fmtTokens(usage.total)} tokens`} aria-expanded={open} onClick={toggle}>
+      <Icon name="gauge" size={13} />
+      {open ? (
+        <>
+          <span className="usage-bar" data-level={level}>
+            <i style={{ width: `${pct}%` }} />
+          </span>
+          <span className="usage-ctx">
+            {pct}% · {fmtTokens(usage.context)}
+          </span>
+          <span className="usage-total">total {fmtTokens(usage.total)}</span>
+        </>
+      ) : (
+        <span>{pct}%</span>
+      )}
+    </button>
+  );
+}

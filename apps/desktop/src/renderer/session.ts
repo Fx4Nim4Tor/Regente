@@ -25,6 +25,16 @@ declare global {
       pathForFile(file: File): string;
       openAttachment(ws: string, id: string, name: string): Promise<string>;
       setPortalDevice(id: number, device: string, landscape: boolean, reload?: boolean): Promise<boolean>;
+      /** Simulador Android (D5). */
+      android: {
+        list(): Promise<{ sdk: string | null; avds: string[] }>;
+        start(avd: string): Promise<{ width: number; height: number }>;
+        stream(view: string, avd: string, w: number, h: number): Promise<boolean>;
+        unstream(view: string): Promise<boolean>;
+        input(avd: string, ev: unknown): Promise<void>;
+        run(avd: string, op: string, arg?: unknown): Promise<unknown>;
+        onFrame(fn: (f: { view: string; width: number; height: number; data: Uint8Array }) => void): () => void;
+      };
     };
   }
 }

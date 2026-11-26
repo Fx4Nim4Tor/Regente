@@ -7,6 +7,7 @@ import { WORKSPACE_COLORS, type UiNode, type UiWorkspace } from '@regente/protoc
 import { Icon } from './Icon.tsx';
 import { session, useSession } from './session.ts';
 import { JoinForm, RemotePanel, SharePanel } from './Share.tsx';
+import { ask } from './Confirm.tsx';
 
 const wsColor = (w: Pick<UiWorkspace, 'color'>) => ({ '--ws': `var(--ws-${w.color})` }) as CSSProperties;
 
@@ -250,11 +251,11 @@ export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
       .catch((err: Error) => session.say(`não consegui criar o andar: ${err.message}`))
       .finally(() => setBusy(false));
   };
-  const remove = () => {
+  const remove = async () => {
     const what = w.parent
       ? `Remover o andar ${w.name}? Os agentes dele serão encerrados e o worktree apagado. O branch ${w.branch} fica no repositório.`
       : `Remover o workspace ${w.name}? Os agentes dele serão encerrados. As conversas e notas ficam no disco.`;
-    if (!confirm(what)) return;
+    if (!(await ask(what))) return;
     setBusy(true);
     session
       .request('workspace.remove', { ws: w.id })

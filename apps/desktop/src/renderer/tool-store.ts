@@ -1,7 +1,7 @@
 /** Ferramenta ativa do canvas (L6). Esc volta para "selecionar". */
 import { useSyncExternalStore } from 'react';
 
-export type Tool = 'select' | 'pen' | 'arrow' | 'rect' | 'text' | 'place-terminal' | 'place-note' | 'place-portal' | 'place-attachment';
+export type Tool = 'select' | 'pen' | 'arrow' | 'rect' | 'text' | 'place-terminal' | 'place-note' | 'place-portal' | 'place-attachment' | 'place-android';
 
 let current: Tool = 'select';
 const listeners = new Set<() => void>();
@@ -23,4 +23,4 @@ export function useTool(): Tool {
 }
 
 export const isDrawTool = (t: Tool) => t === 'pen' || t === 'arrow' || t === 'rect';
-export const isPlaceTool = (t: Tool) => t === 'place-terminal' || t === 'place-note' || t === 'place-portal' || t === 'place-attachment';
+export const isPlaceTool = (t: Tool) => t === 'place-terminal' || t === 'place-note' || t === 'place-portal' || t === 'place-attachment' || t === 'place-android';

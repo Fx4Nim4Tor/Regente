@@ -206,7 +206,8 @@ export const METHODS = {
   },
   'note.read': {
     params: z.strictObject({ note: NoteRef }),
-    result: z.strictObject({ note: NoteInfo, text: NoteText }),
+    /** `images`: caminhos das imagens da nota (D4), para o agente abrir. */
+    result: z.strictObject({ note: NoteInfo, text: NoteText, images: z.array(z.string()).default([]) }),
   },
   'note.write': {
     params: z.strictObject({ note: NoteRef, text: NoteText, mode: z.enum(['replace', 'append']).default('replace') }),

@@ -12,6 +12,7 @@ import { useReactFlow, useViewport } from '@xyflow/react';
 import type { ShareRole, UiWorkspace } from '@regente/protocol';
 import { Icon } from './Icon.tsx';
 import { session, useSession } from './session.ts';
+import { ask } from './Confirm.tsx';
 
 const ROLE = { view: 'ver', edit: 'editar' } as const;
 
@@ -38,8 +39,8 @@ export function SharePanel({ ws }: { ws: UiWorkspace }) {
     if (!invite) return;
     void navigator.clipboard.writeText(invite.text).then(() => setCopied(true));
   };
-  const stop = () => {
-    if (!confirm(`Parar de compartilhar ${ws.name}? Todos que estão nele saem, e os convites deixam de valer.`)) return;
+  const stop = async () => {
+    if (!(await ask(`Parar de compartilhar ${ws.name}? Todos que estão nele saem, e os convites deixam de valer.`))) return;
     setInvite(null);
     session.request('share.stop', { ws: ws.id }).catch((e: Error) => session.say(`não consegui parar: ${e.message}`));
   };

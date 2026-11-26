@@ -14,6 +14,9 @@ import { BrowserWindow, app, dialog, ipcMain, net, protocol, session, shell, web
 import { AttachmentId, PORTAL_DEVICES, WorkspaceId, type PortalDevice } from '@regente/protocol';
 import { TEMPLATE_MAX_BYTES, regenteHome } from '@regente/storage';
 import { DaemonSupervisor } from './daemon-process.ts';
+import { AndroidManager, type AndroidInput } from './android.ts';
+
+const android = new AndroidManager();
 
 const OUT = __dirname;
 /** Raiz do repositório em desenvolvimento (`apps/desktop/out` → três acima). */
@@ -190,6 +193,53 @@ if (!app.requestSingleInstanceLock()) {
       if (!file || !existsSync(file)) return 'anexo não encontrado';
       return shell.openPath(file);
     });
+    // Simulador Android (D5): o emulador do SDK, sem janela; a tela vem para o nó por IPC.
+    ipcMain.handle('regente:android-list', (e) => {
+      if (!fromApp(e)) throw new Error('origem recusada');
+      return android.list();
+    });
+    ipcMain.handle('regente:android-start', (e, avd: unknown) => {
+      if (!fromApp(e) || typeof avd !== 'string') throw new Error('pedido inválido');
+      return android.start(avd);
+    });
+    ipcMain.handle('regente:android-stream', (e, view: unknown, avd: unknown, w: unknown, h: unknown) => {
+      if (!fromApp(e) || typeof view !== 'string' || typeof avd !== 'string' || typeof w !== 'number' || typeof h !== 'number') throw new Error('pedido inválido');
+      const target = e.sender;
+      android.stream(view, avd, w, h, (f) => {
+        if (!target.isDestroyed()) target.send('regente:android-frame', f);
+      });
+      return true;
+    });
+    ipcMain.handle('regente:android-unstream', (e, view: unknown) => {
+      if (!fromApp(e) || typeof view !== 'string') throw new Error('pedido inválido');
+      android.unstream(view);
+      return true;
+    });
+    ipcMain.handle('regente:android-input', (e, avd: unknown, ev: unknown) => {
+      if (!fromApp(e) || typeof avd !== 'string' || typeof ev !== 'object' || ev === null) throw new Error('pedido inválido');
+      return android.input(avd, ev as AndroidInput);
+    });
+    ipcMain.handle('regente:android-do', async (e, avd: unknown, op: unknown, arg: unknown) => {
+      if (!fromApp(e) || typeof avd !== 'string' || typeof op !== 'string') throw new Error('pedido inválido');
+      switch (op) {
+        case 'screenshot':
+          return android.screenshot(avd);
+        case 'read':
+          return android.read(avd);
+        case 'tap': {
+          const { x, y } = arg as { x: number; y: number };
+          await android.tap(avd, Number(x), Number(y));
+          return true;
+        }
+        case 'open':
+          await android.open(avd, String(arg));
+          return true;
+        case 'top':
+          return android.top(avd);
+        default:
+          throw new Error(`operação desconhecida: ${op}`);
+      }
+    });
     ipcMain.handle('regente:portal-capture', async (e, id: unknown) => {
       const wc = portalContents(e, id);
       if (!wc) throw new Error('portal não encontrado');
@@ -280,6 +330,7 @@ if (!app.requestSingleInstanceLock()) {
 
   // Encerra o daemon que esta janela lançou (e os agentes dele) antes de sair.
   let stopped = false;
+  app.on('will-quit', () => android.shutdown());
   app.on('before-quit', (e) => {
     if (stopped || !supervisor?.child) return;
     e.preventDefault();

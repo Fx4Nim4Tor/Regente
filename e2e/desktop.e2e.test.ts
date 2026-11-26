@@ -62,7 +62,14 @@ async function launch(reuse = false, extraEnv: Record<string, string> = {}): Pro
  */
 async function settle(page: Page): Promise<void> {
   const read = () =>
-    page.evaluate(() => [document.querySelector('.react-flow__viewport')?.getAttribute('style'), ...[...document.querySelectorAll('.react-flow__node')].map((n) => (n as HTMLElement).style.transform)].join('|'));
+    page.evaluate(() =>
+      [
+        document.querySelector('.react-flow__viewport')?.getAttribute('style'),
+        ...[...document.querySelectorAll('.react-flow__node')].map((n) => (n as HTMLElement).style.transform),
+        // A camada dos terminais acompanha os nós; até ela parar, um terminal pode cobrir a bolinha de ligar.
+        ...[...document.querySelectorAll('.term-box')].map((b) => `${(b as HTMLElement).style.left},${(b as HTMLElement).style.top}`),
+      ].join('|'),
+    );
   let last = '';
   let same = 0;
   for (let i = 0; i < 40 && same < 3; i++) {
@@ -284,8 +291,8 @@ describe('janela do Regente', () => {
     expect(Math.abs(b1.x - b0.x - (a1.x - a0.x))).toBeLessThan(1);
     expect(Math.abs(b1.y - b0.y - (a1.y - a0.y))).toBeLessThan(1);
     expect(await page.locator('#rail').boundingBox()).toMatchObject({ x: 12 }); // a janela não rolou
-    page.once('dialog', (d) => void d.accept());
     await page.keyboard.press('Delete');
+    await page.click('#confirm-ok');
     await expect.poll(() => page.locator('.panel').count(), { timeout: 15_000 }).toBe(2);
     expect(await panel(page, 'Gama').count()).toBe(1);
     await expect.poll(() => edges.count()).toBe(1); // sobra nota ↔ Gama
@@ -335,8 +342,11 @@ describe('janela do Regente', () => {
     // C1: × remove o agente do canvas (não fica cinza), com a ligação junto.
     await page.click('#toggle-chat');
     await link(page, 'Líder', 'Dev');
-    page.once('dialog', (d) => void d.accept());
     await panel(page, 'Dev').locator('.panel-stop').click();
+    // Confirmação no visual do app (não a caixa do sistema).
+    expect(await page.locator('#confirm .confirm-text').innerText()).toContain('Remover Dev?');
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector('#confirm')!).borderRadius)).toBe('12px');
+    await page.click('#confirm-ok');
     await expect.poll(() => panel(page, 'Dev').count(), { timeout: 15_000 }).toBe(0);
     expect(await term(page, 'Dev').count()).toBe(0);
     expect(await edge.count()).toBe(0);
@@ -649,14 +659,8 @@ describe('janela do Regente', () => {
       await page.mouse.click(wv.x + r.x + r.width / 2, wv.y + r.y + r.height / 2);
       await expect.poll(() => inPortal('document.getElementById("h").textContent')).toBe('Clicado');
 
-      // Modo iPhone: tela de 393 px e user agent de iPhone.
-      await portal.locator('.portal-device').selectOption('iphone');
-      // Ao vivo e no carregamento (o script da página leu a largura ao carregar).
-      await expect.poll(() => inPortal('innerWidth + " " + navigator.userAgent').catch(() => ''), { timeout: 15_000 }).toMatch(/^393 .*iPhone/);
-      await expect.poll(() => inPortal('document.getElementById("ua").textContent').catch(() => ''), { timeout: 15_000 }).toMatch(/^393 .*iPhone/);
-      await shot(page, 'c4-portal-iphone');
-      await portal.locator('.portal-device').selectOption('desktop');
-      await expect.poll(() => inPortal('document.getElementById("ua").textContent').catch(() => ''), { timeout: 15_000 }).not.toMatch(/iPhone/);
+      // O celular agora é o simulador Android (D5): o navegador não tem mais modo celular.
+      expect(await portal.locator('.portal-device').count()).toBe(0);
       expect(await inPortal('navigator.userAgent')).not.toMatch(/Electron|regente/i);
 
       // Liga o PowerShell ao portal e o agente usa pela CLI de verdade.
@@ -708,16 +712,21 @@ describe('janela do Regente', () => {
       // Liga o PowerShell ao anexo de texto; o agente lê pela CLI.
       const h = (await panel(page, 'Sh').locator('.react-flow__handle-right').boundingBox())!;
       const tb = (await text.boundingBox())!;
-      await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
-      await page.mouse.down();
-      await page.mouse.move(tb.x + tb.width / 2, tb.y + tb.height / 2, { steps: 14 });
-      await page.waitForTimeout(120);
-      await page.mouse.up();
+      // Numa máquina carregada o primeiro arrasto às vezes termina antes de o alvo existir: uma segunda tentativa.
+      for (let attempt = 0; attempt < 2 && (await page.locator('.react-flow__edge.link').count()) === 0; attempt++) {
+        await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(tb.x + tb.width / 2, tb.y + tb.height / 2, { steps: 14 });
+        await page.waitForTimeout(200);
+        await page.mouse.up();
+        await page.waitForTimeout(500);
+      }
       try {
         await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);
       } catch (e) {
         await shot(page, 'c5-falha');
-        console.error('C5 diagnóstico', JSON.stringify({ h, tb }), await page.locator('#notice').textContent());
+        const at = await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x!, y!); const box = e?.closest('.term-box') as HTMLElement | null; return e ? `${e.tagName}.${e.className} box=${box?.dataset['name']} ${JSON.stringify(box?.getBoundingClientRect())} panel=${JSON.stringify(document.querySelector('.panel')?.getBoundingClientRect())} pdf=${document.querySelectorAll('iframe,embed').length}` : null; }, [h.x + h.width / 2, h.y + h.height / 2]);
+        console.error('C5 diagnóstico', JSON.stringify({ h, tb, at }), await page.locator('#notice').textContent());
         throw e;
       }
       await term(page, 'Sh').click();
@@ -734,8 +743,8 @@ describe('janela do Regente', () => {
       await expect.poll(() => page.locator('.portal .portal-address input').inputValue().catch(() => ''), { timeout: 10_000 }).toBe('https://exemplo.invalid/pagina');
 
       // Remover o anexo apaga a cópia guardada.
-      page.once('dialog', (d) => void d.accept());
       await text.locator('button[aria-label^="Remover o anexo"]').click();
+      await page.click('#confirm-ok');
       await expect.poll(() => text.count()).toBe(0);
       expect(existsSync(md)).toBe(true); // o original fica
     } finally {
@@ -775,8 +784,8 @@ describe('janela do Regente', () => {
     await page.locator('#ws-menu').waitFor();
     await shot(page, 'andar-menu-escuro');
 
-    page.on('dialog', (d) => void d.accept());
     await page.click('#ws-remove');
+    await page.click('#confirm-ok');
     await expect.poll(() => page.innerText('#ws-switch .ws-name'), { timeout: 20_000 }).toBe('Regente');
     await expect.poll(() => existsSync(cwd), { timeout: 20_000 }).toBe(false);
     expect(git('branch', '--list', 'regente/correcao-do-login')).toContain('regente/correcao-do-login');
@@ -889,9 +898,9 @@ describe('C6: compartilhar ao vivo (duas janelas, mesma máquina)', () => {
       await shot(guest, 'c6-convidado');
 
       // Parar de compartilhar: o convidado sai, e o agente dele sai do canvas do anfitrião.
-      host.once('dialog', (d) => void d.accept());
       await host.click('#ws-switch');
       await host.click('#share-stop');
+      await host.click('#confirm-ok');
       await expect.poll(() => guest.locator('#rail .rail-item.remote').count(), { timeout: 10_000 }).toBe(0);
       await expect.poll(() => guest.locator('#notice').textContent()).toContain('parou de compartilhar');
       await expect.poll(() => panel(host, 'Ajudante').count(), { timeout: 10_000 }).toBe(0);
@@ -902,3 +911,90 @@ describe('C6: compartilhar ao vivo (duas janelas, mesma máquina)', () => {
     }
   }, 180_000);
 });
+
+describe('D: confirmação, chat, imagens e Android', () => {
+  it('imagem na nota e no terminal; chat fecha ao clicar fora; confirmação no visual do app', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'regente-img-'));
+    const img = join(dir, 'tela do app.png');
+    // PNG 1×1 roxo.
+    writeFileSync(img, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8v5bhPwAGsQKw2B9kLQAAAABJRU5ErkJggg==', 'base64'));
+    try {
+      const page = await launch(false, { REGENTE_TEST_DIALOG_FILE: img });
+      await addNode(page, 'Dev', 'fakeagent');
+      await expect.poll(() => panel(page, 'Dev').getAttribute('data-state'), { timeout: 20_000 }).toBe('idle');
+
+      // Imagem no terminal: o caminho vai para o prompt (entre aspas, tem espaço), sem Enter.
+      await panel(page, 'Dev').locator('.panel-image').click();
+      await expect.poll(() => panel(page, 'Dev').locator('.panel-state').innerText(), { timeout: 10_000 }).toContain('rascunho');
+
+      // Imagem na nota: miniatura carregada.
+      await page.click('button[aria-label="Nova nota"]');
+      await page.locator('.place-capture').click({ position: { x: 1150, y: 600 } });
+      await page.locator('.note button[aria-label^="Imagem na nota"]').click();
+      const thumb = page.locator('.note .note-image img');
+      await thumb.waitFor();
+      await expect.poll(() => thumb.evaluate((e) => (e as HTMLImageElement).naturalWidth)).toBe(1);
+
+      // Tirar a imagem pede confirmação no visual do app; Cancelar mantém.
+      await page.locator('.note .note-image').hover();
+      await page.locator('.note .note-image-x').click();
+      await page.locator('#confirm').waitFor();
+      await page.click('#confirm-cancel');
+      expect(await thumb.count()).toBe(1);
+
+      // Chat: abre pelo botão, fecha clicando fora.
+      await openChat(page);
+      expect(await page.locator('.chat.open').count()).toBe(1);
+      await page.mouse.click(700, 820);
+      await expect.poll(() => page.locator('.chat.open').count()).toBe(0);
+      await shot(page, 'd-imagens');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(!androidSdk())(
+    'Android de verdade: escolher o aparelho, ligar, tela ao vivo, toque e leitura dos textos',
+    async () => {
+      const page = await launch();
+      await page.click('button[aria-label="Celular Android (simulador)"]');
+      await page.locator('.place-capture').click({ position: { x: 300, y: 120 } });
+      await page.locator('.android-avd').waitFor({ timeout: 30_000 });
+      // O Pixel 7 desta máquina tem adb funcionando (o Medium Phone fica "offline"); sem ele, o primeiro.
+      const options = await page.locator('.android-avd option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
+      if (options.includes('Pixel_7')) await page.selectOption('.android-avd', 'Pixel_7');
+      await page.click('.android-start');
+      const screen = page.locator('.android-screen');
+      await expect.poll(() => page.locator('.portal.android').getAttribute('data-status'), { timeout: 240_000, interval: 1000 }).toBe('on');
+      // Tela com conteúdo (não preta).
+      await expect
+        .poll(
+          () =>
+            screen.evaluate((c) => {
+              const cv = c as HTMLCanvasElement;
+              if (!cv.width) return 0;
+              const d = cv.getContext('2d')!.getImageData(0, 0, cv.width, cv.height).data;
+              let lit = 0;
+              for (let i = 0; i < d.length; i += 400) if (d[i]! + d[i + 1]! + d[i + 2]! > 60) lit++;
+              return lit;
+            }),
+          { timeout: 60_000, interval: 1000 },
+        )
+        .toBeGreaterThan(50);
+      // Toque no meio da tela e Início pelo cabeçalho não dão erro; os textos da tela são lidos.
+      await screen.click({ position: { x: 120, y: 300 } });
+      await page.click('.portal.android button[aria-label="Início"]');
+      const avd = (await page.locator('.portal.android .android-title').innerText()).replace('Android · ', '').replace(/ /g, '_');
+      const texts = (await page.evaluate((a) => (window as unknown as { regente: { android: { run(x: string, op: string): Promise<unknown> } } }).regente.android.run(a, 'read'), avd)) as Array<{ text: string }>;
+      expect(texts.length).toBeGreaterThan(0);
+      expect(Array.isArray(texts)).toBe(true);
+      await shot(page, 'd-android');
+    },
+    320_000,
+  );
+});
+
+function androidSdk(): boolean {
+  const base = process.env['ANDROID_HOME'] || process.env['ANDROID_SDK_ROOT'] || (process.env['LOCALAPPDATA'] ? join(process.env['LOCALAPPDATA'], 'Android', 'Sdk') : '');
+  return !!base && existsSync(join(base, 'emulator', process.platform === 'win32' ? 'emulator.exe' : 'emulator')) && process.env['REGENTE_SKIP_ANDROID'] !== '1';
+}

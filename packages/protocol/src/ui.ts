@@ -67,6 +67,28 @@ export const UiWorkspace = z.strictObject({
 });
 export type UiWorkspace = z.infer<typeof UiWorkspace>;
 
+/** Imagem dentro de uma nota (D4): arquivo em `workspaces/<ws>/attachments/<id>/<nome>`. */
+export interface NoteImage {
+  id: string;
+  name: string;
+}
+
+/** Contexto e tokens de um agente Claude Code (D3), do registro da conversa dele. */
+export interface NodeUsage {
+  /** Tamanho da última chamada ao modelo: o que a conversa ocupa agora. */
+  context: number;
+  /** Janela de contexto do modelo (200 mil, ou 1 milhão). */
+  limit: number;
+  /** Soma de todas as chamadas desde o início (entrada + caches + saída). */
+  total: number;
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+  calls: number;
+  model: string | null;
+}
+
 /** Nota como a UI a vê (o texto vai inteiro: notas são pequenas). */
 export interface UiNote {
   id: string;
@@ -77,6 +99,8 @@ export interface UiNote {
   updatedAt: string;
   /** Quem escreveu por último (nome do agente ou do humano). */
   updatedBy: string | null;
+  /** Imagens coladas ou arrastadas para a nota (D4). */
+  images: NoteImage[];
 }
 
 /**
@@ -105,9 +129,14 @@ export const PORTAL_DEVICES = {
     mobile: true,
     ua: 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
   },
+  /** D5: não é navegador; é o emulador do Android SDK (aparelho em `avd`). */
+  android: { label: 'Android (emulador)', width: 0, height: 0, mobile: false, ua: '' },
 } as const;
 export type PortalDevice = keyof typeof PORTAL_DEVICES;
-export const PortalDeviceId = z.enum(['desktop', 'iphone', 'pixel', 'ipad']);
+export const PortalDeviceId = z.enum(['desktop', 'iphone', 'pixel', 'ipad', 'android']);
+
+/** Nome de um aparelho virtual (AVD) do Android SDK. */
+export const AvdName = z.string().regex(/^[\w.-]{1,100}$/);
 
 /** Endereço que um portal pode abrir: só web (http/https) ou a página em branco. */
 export const PortalUrl = z
@@ -137,6 +166,8 @@ export const UiPortal = z.strictObject({
   url: PortalUrl,
   device: PortalDeviceId,
   landscape: z.boolean(),
+  /** D5: aparelho virtual do simulador Android (só com `device: 'android'`). */
+  avd: AvdName.optional(),
 });
 export type UiPortal = z.infer<typeof UiPortal>;
 
@@ -227,6 +258,7 @@ export const UiParams = {
     h: z.number().finite().positive(),
     url: PortalUrl.optional(),
     device: PortalDeviceId.optional(),
+    avd: AvdName.optional(),
   }),
   'portal.update': z.strictObject({
     portal: PortalId,
@@ -234,6 +266,7 @@ export const UiParams = {
     title: z.string().max(200).optional(),
     device: PortalDeviceId.optional(),
     landscape: z.boolean().optional(),
+    avd: AvdName.optional(),
   }),
   'portal.remove': z.strictObject({ portal: PortalId }),
   /** Anexa (copia) um arquivo do computador ao workspace (C5), no ponto dado. */
@@ -256,6 +289,16 @@ export const UiParams = {
   'share.leave': z.strictObject({ ws: WorkspaceId }),
   /** Seu cursor no canvas de um workspace compartilhado (nulo: saiu do canvas). */
   presence: z.strictObject({ ws: WorkspaceId, x: z.number().finite(), y: z.number().finite() }),
+  /** Imagem nova numa nota (D4): de um arquivo do computador (`path`) ou colada (`data` em base64). */
+  'note.image.add': z.strictObject({
+    note: NoteId,
+    path: z.string().min(1).max(4096).optional(),
+    data: z.string().max(28 * 1024 * 1024).optional(),
+    name: z.string().min(1).max(200).optional(),
+  }),
+  'note.image.remove': z.strictObject({ note: NoteId, image: AttachmentId }),
+  /** Imagem colada num terminal (D4): vira arquivo, e a janela cola o caminho no terminal. */
+  'image.save': z.strictObject({ data: z.string().min(1).max(28 * 1024 * 1024), name: z.string().min(1).max(200) }),
   /** Resposta da janela a um `portal.command` (o navegador vive na janela). */
   'portal.result': z.strictObject({
     req: z.string().max(40),
@@ -289,6 +332,8 @@ export const UiNode = z.strictObject({
   owner: z.string().nullable().optional(),
   /** Seu agente num workspace de outra pessoa (C6): roda neste computador, com tela e teclado seus. */
   local: z.boolean().optional(),
+  /** Contexto e tokens (só Claude Code, quando já houve resposta). */
+  usage: z.custom<NodeUsage>().optional(),
 });
 export type UiNode = z.infer<typeof UiNode>;
 

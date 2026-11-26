@@ -350,3 +350,32 @@ describe('sessão do Claude Code para retomar', () => {
     expect(claudeSessionExists('../../etc', root)).toBe(false);
   });
 });
+
+describe('imagens nas notas (D4)', () => {
+  it('colada ou do disco: arquivo no workspace, volta ao reabrir, o agente ligado recebe o caminho; tirar apaga', async () => {
+    root = mkdtempSync(join(tmpdir(), 'regente-noteimg-'));
+    const first = await open();
+    const d = first.daemon;
+    const note = d.addNote({ x: 0, y: 0, title: 'Tela' });
+    const png = join(root!, 'print.png');
+    writeFileSync(png, Buffer.from('89504e47', 'hex'));
+    d.addNoteImage({ note: note.id, path: png });
+    const withTwo = d.addNoteImage({ note: note.id, data: Buffer.from('gif').toString('base64'), name: 'a/b\\colada.gif' });
+    expect(withTwo.images.map((i) => i.name)).toEqual(['print.png', 'colada.gif']);
+    expect(() => d.addNoteImage({ note: note.id, path: join(root!, 'regente.ts'), name: 'x.exe' })).toThrow(/só imagens/);
+    const paths = withTwo.images.map((i) => d.noteImagePath(withTwo, i));
+    for (const p of paths) expect(existsSync(p)).toBe(true);
+    await close(d);
+
+    const second = await open();
+    const e = second.daemon;
+    const back = e.notes.get(note.id)!;
+    expect(back.images.map((i) => i.name)).toEqual(['print.png', 'colada.gif']);
+    const r = await e.callAsHuman(1, 'note.read', { note: 'Tela' });
+    expect((r as { result: { images: string[] } }).result.images).toEqual(paths);
+    e.removeNoteImage(note.id, back.images[0]!.id);
+    expect(existsSync(paths[0]!)).toBe(false);
+    e.notes.remove(note.id);
+    expect(existsSync(paths[1]!)).toBe(false);
+  });
+});

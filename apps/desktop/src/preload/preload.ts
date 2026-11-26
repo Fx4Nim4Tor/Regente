@@ -20,4 +20,18 @@ contextBridge.exposeInMainWorld('regente', {
   pathForFile: (file: File): string => webUtils.getPathForFile(file),
   openAttachment: (ws: string, id: string, name: string): Promise<string> => ipcRenderer.invoke('regente:open-attachment', ws, id, name),
   setPortalDevice: (id: number, device: string, landscape: boolean, reload = false): Promise<boolean> => ipcRenderer.invoke('regente:portal-device', id, device, landscape, reload),
+  /** Simulador Android (D5). */
+  android: {
+    list: (): Promise<{ sdk: string | null; avds: string[] }> => ipcRenderer.invoke('regente:android-list'),
+    start: (avd: string): Promise<{ width: number; height: number }> => ipcRenderer.invoke('regente:android-start', avd),
+    stream: (view: string, avd: string, w: number, h: number): Promise<boolean> => ipcRenderer.invoke('regente:android-stream', view, avd, w, h),
+    unstream: (view: string): Promise<boolean> => ipcRenderer.invoke('regente:android-unstream', view),
+    input: (avd: string, ev: unknown): Promise<void> => ipcRenderer.invoke('regente:android-input', avd, ev),
+    run: (avd: string, op: string, arg?: unknown): Promise<unknown> => ipcRenderer.invoke('regente:android-do', avd, op, arg),
+    onFrame: (fn: (f: { view: string; width: number; height: number; data: Uint8Array }) => void): (() => void) => {
+      const h = (_e: unknown, f: { view: string; width: number; height: number; data: Uint8Array }) => fn(f);
+      ipcRenderer.on('regente:android-frame', h);
+      return () => ipcRenderer.removeListener('regente:android-frame', h);
+    },
+  },
 });

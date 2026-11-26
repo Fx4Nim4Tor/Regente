@@ -64,6 +64,8 @@ export interface ApiContext {
   /** Nome do humano no cabeçalho do painel (nos terminais aparece como `user`). */
   humanName: string;
   notes: NoteStore;
+  /** Caminho de uma imagem de nota (D4). */
+  noteImagePath?: (note: UiNote, img: { id: string; name: string }) => string;
   /** Portais (C4) e o comando levado até a janela. */
   portals: PortalStore;
   attachments: AttachmentStore;
@@ -174,7 +176,7 @@ const HANDLERS: { [M in MethodName]: Handler<M> } = {
 
   'note.read': (ctx, c, p) => {
     const n = noteFor(ctx, c, p.note);
-    return { note: noteInfo(n), text: n.text };
+    return { note: noteInfo(n), text: n.text, images: n.images.map((i) => ctx.noteImagePath?.(n, i) ?? i.name) };
   },
 
   'note.write': (ctx, c, p) => {

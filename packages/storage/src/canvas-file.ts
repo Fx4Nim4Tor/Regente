@@ -33,7 +33,13 @@ export const SavedNode = z.strictObject({
 export type SavedNode = z.infer<typeof SavedNode>;
 
 /** Nota: título e lugar aqui; o texto fica em `notes/<id>.md`, legível fora do app. */
-export const SavedNote = z.strictObject({ id: NoteId, title: NoteTitle, layout: SavedRect.optional() });
+export const SavedNote = z.strictObject({
+  id: NoteId,
+  title: NoteTitle,
+  layout: SavedRect.optional(),
+  /** D4: imagens da nota (os arquivos ficam na pasta de anexos do workspace). */
+  images: z.array(z.strictObject({ id: AttachmentId, name: z.string().min(1).max(200) })).max(100).optional(),
+});
 export type SavedNote = z.infer<typeof SavedNote>;
 
 /** Portal (C4): endereço, aparelho e lugar. A página em si não é guardada. */
@@ -43,6 +49,8 @@ export const SavedPortal = z.strictObject({
   url: PortalUrl,
   device: PortalDeviceId,
   landscape: z.boolean(),
+  /** D5: aparelho do simulador Android. */
+  avd: z.string().regex(/^[\w.-]{1,100}$/).optional(),
   layout: SavedRect.optional(),
 });
 export type SavedPortal = z.infer<typeof SavedPortal>;

@@ -64,6 +64,7 @@ export function toUiNode(daemon: Daemon, info: NodeInfo): UiNode {
     terminal: info.runtime !== undefined,
     cwd: info.cwd ?? null,
     ...(info.owner && { owner: info.owner }),
+    ...(daemon.usageOf(info.ref.node) && { usage: daemon.usageOf(info.ref.node)! }),
     ...(info.runtime && daemon.isForeign(info.ref.ws) && { local: true }),
   };
 }
@@ -343,6 +344,12 @@ class UiConnection {
         const { ws: _ws, ...rest } = p;
         return link.forward(method, rest);
       }
+      case 'note.image.add':
+      case 'note.image.remove': {
+        const link = idLink(p['note']);
+        if (!link) return LOCAL;
+        throw new UiFailure(RpcErrorCode.REJECTED, 'imagens em notas de um workspace compartilhado ainda não passam pela conexão');
+      }
       case 'note.update':
       case 'note.remove': {
         const link = idLink(p['note']);
@@ -483,6 +490,9 @@ class UiConnection {
             ),
           ),
           d.onNodeRemoved((id) => this.#notify({ method: 'node.removed', params: { id } })),
+          d.onNodeChanged((info) => {
+            if (!info.proxy) this.#notify({ method: 'node.state', params: { node: toUiNode(d, info) } });
+          }),
           d.onWorkspacesChanged(() => this.#notify({ method: 'workspaces', params: { workspaces: this.#workspaces(), active: this.#active() } })),
         );
         for (const n of d.nodes()) this.#watchNode(n);
@@ -579,6 +589,19 @@ class UiConnection {
         // parseTemplate dá mensagens legíveis ("não é um modelo do Regente").
         const t = parseTemplate(JSON.stringify(template ?? null));
         return d.importWorkspace(t, { name, folder });
+      }
+      case 'note.image.add': {
+        const p = params as UiParamsOf<'note.image.add'>;
+        if (!d.notes.has(p.note)) throw new UiFailure(RpcErrorCode.NOT_FOUND, `nota inexistente: ${p.note}`);
+        return d.addNoteImage(p);
+      }
+      case 'note.image.remove': {
+        const { note, image } = params as UiParamsOf<'note.image.remove'>;
+        return d.removeNoteImage(note, image);
+      }
+      case 'image.save': {
+        const { data, name } = params as UiParamsOf<'image.save'>;
+        return { path: d.saveImage(data, name) };
       }
       case 'share.invite': {
         const { ws, role } = params as UiParamsOf<'share.invite'>;

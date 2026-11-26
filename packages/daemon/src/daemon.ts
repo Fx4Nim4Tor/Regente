@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join } from 'node:path';
 import {
   CLAUDE_CODE_PROFILE,
   GENERIC_PROFILE,
@@ -26,6 +26,8 @@ import {
   type UiPortal,
   type UiAttachment,
   type UiDrawing,
+  type NodeUsage,
+  type NoteImage,
   type UiNote,
   type UiPreset,
   type UiWorkspace,
@@ -38,6 +40,7 @@ import {
   TEMPLATE_KIND,
   TEMPLATE_VERSION,
   TemplateFile,
+  attachmentDir,
   daemonInfoFile,
   readCanvas,
   readWorkspaceIndex,
@@ -64,6 +67,7 @@ import type { PtySession } from './pty/session.ts';
 import { ShareHost } from './share/host.ts';
 import { RemoteShares } from './share/guest.ts';
 import { NodeRuntime, type RuntimeTimings } from './state/runtime.ts';
+import { SessionUsage } from './usage.ts';
 
 /**
  * O processo `regented` montado: armazenamento, barramento, PTYs, runtimes,
@@ -209,6 +213,10 @@ export class Daemon {
   #timer: NodeJS.Timeout | null = null;
   #ticking = new Set<string>();
   #lastBusTick = 0;
+  /** Contexto e tokens de cada agente Claude Code (D3). */
+  #usage = new Map<string, SessionUsage>();
+  #lastUsageTick = 0;
+  #nodeChangedListeners = new Set<(info: NodeInfo) => void>();
 
   constructor(opts: DaemonOptions) {
     this.#opts = opts;
@@ -250,9 +258,82 @@ export class Daemon {
         for (const [a, b] of gone) this.directory.disconnect(a, b);
         if (gone.length) this.#emitConnections();
         this.#layout.delete(e.id);
+        // Nota apagada (não esquecida): as imagens dela vão junto.
+        for (const img of e.note?.images ?? []) rmSync(attachmentDir(this.root, e.note!.ws, img.id), { recursive: true, force: true });
       }
       this.#scheduleSave();
     });
+  }
+
+  // ───────────────────────────── imagens nas notas e nos terminais (D4)
+
+  /** Copia (ou grava, se colada) uma imagem para a nota. */
+  addNoteImage(input: { note: string; path?: string | undefined; data?: string | undefined; name?: string | undefined }, by = this.humanName): UiNote {
+    const note = this.notes.get(input.note);
+    if (!note) throw new Error(`nota inexistente: ${input.note}`);
+    if (note.images.length >= 100) throw new Error('a nota já tem 100 imagens');
+    const name = safeFileName(input.name ?? (input.path ? basename(input.path) : 'imagem.png'));
+    if (!/\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name)) throw new Error('só imagens (png, jpg, gif, webp, bmp, svg)');
+    const id = newId('attachment');
+    const dir = attachmentDir(this.root, note.ws, id);
+    mkdirSync(dir, { recursive: true });
+    if (input.path) {
+      if (statSync(input.path).size > 25 * 1024 * 1024) throw new Error('imagem grande demais (máximo 25 MB)');
+      copyFileSync(input.path, join(dir, name));
+    } else if (input.data) writeFileSync(join(dir, name), Buffer.from(input.data, 'base64'));
+    else throw new Error('mande o arquivo ou a imagem');
+    const images: NoteImage[] = [...note.images, { id, name }];
+    return this.notes.setImages(note.id, images, by);
+  }
+
+  removeNoteImage(noteId: string, image: string): UiNote {
+    const note = this.notes.get(noteId);
+    if (!note) throw new Error(`nota inexistente: ${noteId}`);
+    if (!note.images.some((i) => i.id === image)) throw new Error('imagem inexistente nesta nota');
+    rmSync(attachmentDir(this.root, note.ws, image), { recursive: true, force: true });
+    return this.notes.setImages(note.id, note.images.filter((i) => i.id !== image), this.humanName);
+  }
+
+  /** Caminho de uma imagem de nota (os agentes a abrem por ele). */
+  noteImagePath(note: UiNote, img: NoteImage): string {
+    return join(attachmentDir(this.root, note.ws, img.id), img.name);
+  }
+
+  /** Imagem colada num terminal: vira arquivo em `run/images/` e o caminho volta para a janela colar. */
+  saveImage(data: string, name: string): string {
+    const dir = join(runDir(this.root), 'images');
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `${Date.now()}-${safeFileName(name)}`);
+    writeFileSync(file, Buffer.from(data, 'base64'));
+    return file;
+  }
+
+  // ───────────────────────────── contexto e tokens (D3)
+
+  usageOf(nodeId: string): NodeUsage | undefined {
+    return this.#usage.get(nodeId)?.value ?? undefined;
+  }
+
+  /** Algo do nó mudou fora da máquina de estados (ex.: tokens); a UI e os convidados reenviam o nó. */
+  onNodeChanged(listener: (info: NodeInfo) => void): () => void {
+    this.#nodeChangedListeners.add(listener);
+    return () => this.#nodeChangedListeners.delete(listener);
+  }
+
+  #pollUsage(): void {
+    for (const info of this.#nodes.values()) {
+      if (info.preset !== 'claude-code' || !info.sessionId || !info.runtime) continue;
+      let u = this.#usage.get(info.ref.node);
+      if (!u || u.sessionId !== info.sessionId) {
+        u = new SessionUsage(info.sessionId);
+        this.#usage.set(info.ref.node, u);
+      }
+      try {
+        if (u.poll()) for (const l of this.#nodeChangedListeners) l(info);
+      } catch {
+        // arquivo ocupado; tenta no próximo
+      }
+    }
   }
 
   get humanName(): string {
@@ -342,6 +423,7 @@ export class Daemon {
       portals: this.portals,
       attachments: this.attachments,
       portalCommand: (portal, command) => this.portalCommand(portal, command),
+      noteImagePath: (note, img) => this.noteImagePath(note, img),
     };
     this.#ctx = ctx;
     this.#server = new RpcServer(this.socketPath, (raw) => dispatch(ctx, raw));
@@ -388,7 +470,7 @@ export class Daemon {
   /** Portal novo no retângulo dado (pedido da UI, C4). */
   addPortal(input: UiParamsOf<'portal.add'>): UiPortal {
     const ws = this.#workspace(input.ws).id;
-    const portal = this.portals.add({ ws, ...(input.url && { url: input.url }), ...(input.device && { device: input.device }) });
+    const portal = this.portals.add({ ws, ...(input.url && { url: input.url }), ...(input.device && { device: input.device }), ...(input.avd && { avd: input.avd }) });
     this.#layout.set(portal.id, { x: input.x, y: input.y, w: input.w, h: input.h });
     this.#scheduleSave();
     return portal;
@@ -764,7 +846,7 @@ export class Daemon {
       }
     }
     for (const n of canvas.notes) {
-      this.notes.restore(n.id, n.title, ws);
+      this.notes.restore(n.id, n.title, ws, n.images ?? []);
       if (n.layout) this.#layout.set(n.id, n.layout);
     }
     for (const p of canvas.portals) {
@@ -820,7 +902,7 @@ export class Daemon {
     }
     const notes = this.notes.of(ws).map((n) => {
       const layout = this.#layout.get(n.id);
-      return { id: n.id, title: n.title, ...(layout && { layout }) };
+      return { id: n.id, title: n.title, ...(layout && { layout }), ...(n.images.length && { images: n.images }) };
     });
     const portals = this.portals.of(ws).map(({ ws: _ws, ...p }) => {
       const layout = this.#layout.get(p.id);
@@ -956,6 +1038,7 @@ export class Daemon {
     for (const [a, b] of gone) this.directory.disconnect(a, b);
     if (gone.length) this.#emitConnections();
     this.#layout.delete(nodeId);
+    this.#usage.delete(nodeId);
     this.#nodes.delete(nodeId);
     for (const l of this.#nodeRemovedListeners) l(nodeId);
     this.#scheduleSave();
@@ -1108,6 +1191,10 @@ export class Daemon {
         .finally(() => this.#ticking.delete(rt.node));
     }
     const now = Date.now();
+    if (now - this.#lastUsageTick >= 1500) {
+      this.#lastUsageTick = now;
+      this.#pollUsage();
+    }
     if (this.#bus && now - this.#lastBusTick >= 1000) {
       this.#lastBusTick = now;
       this.#bus.tick();
@@ -1127,4 +1214,13 @@ export function claudeSessionExists(sessionId: string, configDir = process.env['
   } catch {
     return false;
   }
+}
+
+/** Nome de arquivo sem pasta nem caracteres que o Windows recusa. */
+function safeFileName(name: string): string {
+  const base = [...basename(name.replace(/\\/g, '/'))]
+    .map((c) => (c.charCodeAt(0) < 32 || '<>:"|?*'.includes(c) ? '_' : c))
+    .join('')
+    .trim();
+  return (base && base !== '.' && base !== '..' ? base : 'imagem.png').slice(0, 120);
 }
