@@ -37,6 +37,9 @@ import java.util.List;
  */
 public final class Main {
   private static UiAutomation ui;
+  /** Último evento de acessibilidade e a marca da última ação (relógio do aparelho, ms). */
+  private static volatile long lastEvent = 0;
+  private static volatile long mark = 0;
 
   public static void main(String[] args) throws Exception {
     // O cliente de acessibilidade usa o looper principal: cria e o põe para rodar no fim.
@@ -52,6 +55,13 @@ public final class Main {
           | AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
       ui.setServiceInfo(info);
     }
+    // Qualquer mudança na tela (janela nova, conteúdo, rolagem) marca a hora: depois de uma ação,
+    // a leitura espera a tela reagir em vez de adivinhar quanto tempo esperar.
+    ui.setOnAccessibilityEventListener(e -> {
+      int t = e.getEventType();
+      if (t == android.view.accessibility.AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) return;
+      lastEvent = android.os.SystemClock.uptimeMillis();
+    });
     final LocalServerSocket server = new LocalServerSocket("regente-agent");
     Thread accept = new Thread(() -> {
       for (;;) {
@@ -120,7 +130,21 @@ public final class Main {
   private static JSONObject handle(JSONObject req) throws Exception {
     String op = req.optString("op");
     if ("ping".equals(op)) return new JSONObject().put("ok", true);
-    if ("dump".equals(op)) return dump(req.optLong("idle", 300), req.optLong("timeout", 3000));
+    if ("mark".equals(op)) {
+      mark = android.os.SystemClock.uptimeMillis();
+      return new JSONObject().put("ok", true);
+    }
+    if ("dump".equals(op)) {
+      // `change`: espera (até esse tempo) a tela reagir à última ação antes de esperar ela parar.
+      long change = req.optLong("change", 0);
+      boolean changed = true;
+      if (change > 0) {
+        long until = android.os.SystemClock.uptimeMillis() + change;
+        while (lastEvent <= mark && android.os.SystemClock.uptimeMillis() < until) Thread.sleep(20);
+        changed = lastEvent > mark;
+      }
+      return dump(req.optLong("idle", 300), req.optLong("timeout", 3000)).put("changed", changed);
+    }
     if ("settext".equals(op)) return setText(req.optString("text", ""));
     return new JSONObject().put("ok", false).put("error", "unknown op " + op);
   }

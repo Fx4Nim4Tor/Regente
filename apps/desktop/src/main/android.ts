@@ -251,7 +251,39 @@ export class AndroidManager {
   }
 
   /** Liga o aparelho (ou reaproveita o já ligado) e espera o Android terminar de iniciar. */
-  async start(avd: string): Promise<{ width: number; height: number }> {
+  /**
+   * Reinicia o aparelho do zero, sem o estado salvo: para quando o Android travou (por exemplo, a
+   * leitura da tela não responde porque o estado salvo ficou ruim). Mata o emulador sem salvar e
+   * liga com `-no-snapshot-load` (leva 1 a 2 min; ao fechar, o estado novo é salvo).
+   */
+  async restart(avd: string): Promise<{ width: number; height: number }> {
+    if (!/^[\w.-]{1,100}$/.test(avd)) throw new Error('nome de aparelho inválido');
+    const emu = this.#emus.get(avd);
+    const pid = emu?.pid ?? runningEmulators().find((r) => r.avd === avd)?.pid ?? null;
+    if (emu) {
+      this.#emus.delete(avd);
+      for (const [view, s] of this.#streams) {
+        if ((s as unknown as { avd?: string }).avd === avd) {
+          s.cancel();
+          this.#streams.delete(view);
+        }
+      }
+      emu.closeInput();
+      emu.client.close();
+      this.#agents.get(emu.serial)?.close();
+      this.#agents.delete(emu.serial);
+    }
+    this.#sessions.delete(avd);
+    if (pid) {
+      killTree(pid);
+      const until = Date.now() + 20_000;
+      while (alive(pid) && Date.now() < until) await new Promise((r) => setTimeout(r, 300));
+    }
+    this.#log(`${avd}: reiniciando do zero (sem o estado salvo)`);
+    return this.start(avd, true);
+  }
+
+  async start(avd: string, cold = false): Promise<{ width: number; height: number }> {
     if (!this.#sdk) throw new Error('Android SDK não encontrado (instale o Android Studio e crie um aparelho virtual)');
     if (!/^[\w.-]{1,100}$/.test(avd)) throw new Error('nome de aparelho inválido');
     clearTimeout(this.#idle.get(avd));
@@ -277,7 +309,7 @@ export class AndroidManager {
       const grpcPort = await freePort();
       const proc = spawn(
         join(this.#sdk, 'emulator', `emulator${EXE}`),
-        ['-avd', avd, '-port', String(port), '-grpc', String(grpcPort), '-no-window', '-no-audio', '-no-boot-anim', '-gpu', this.#gpu],
+        ['-avd', avd, '-port', String(port), '-grpc', String(grpcPort), '-no-window', '-no-audio', '-no-boot-anim', '-gpu', this.#gpu, ...(cold ? ['-no-snapshot-load'] : [])],
         { stdio: 'ignore', windowsHide: true },
       );
       emu = new Emulator(avd, port, grpcPort, proc, this.#client());
@@ -301,6 +333,9 @@ export class AndroidManager {
     // leitura de um agente não esperar por ele.
     if (!this.#agents.has(emu.serial)) {
       this.#log(`${avd} pronto (${emu.proc ? `boot, vídeo ${this.#gpu}` : 'já estava ligado'}) em ${emu.serial}`);
+      // A tela pode ter apagado por inatividade (e o estado salvo volta assim): acorda, tira a tela
+      // de bloqueio e mantém acesa enquanto está "na tomada" (o emulador sempre está).
+      void this.shell(avd, 'input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; svc power stayon true', 15_000).catch((e: unknown) => this.#log(`não consegui acordar a tela: ${e instanceof Error ? e.message : String(e)}`));
       void this.#agent(emu)
         .dump(0)
         .catch((e: unknown) => this.#log(`primeira leitura falhou: ${e instanceof Error ? e.message : String(e)}`));
@@ -420,13 +455,21 @@ export class AndroidManager {
    * A tela como árvore de acessibilidade, pelo ajudante dentro do aparelho (~20 ms; ~0,5 s esperando
    * a tela parar com `idleMs`). Sem o ajudante, pelo `uiautomator` (lento).
    */
-  async dump(avd: string, idleMs = 300): Promise<UiDump> {
+  async dump(avd: string, idleMs = 300, changeMs = 0): Promise<UiDump> {
     const emu = this.#need(avd);
     const t0 = Date.now();
     for (;;) {
-      const d = await this.#retryOffline(emu, () => this.#agent(emu).dump(idleMs));
-      // Tela vazia (o app ainda desenhando, logo depois de abrir ou do boot): lê de novo por até 3 s.
-      if (d.nodes.length > 0 || Date.now() - t0 > 3000) return d;
+      let d: UiDump;
+      try {
+        d = await this.#retryOffline(emu, () => this.#agent(emu).dump(idleMs, changeMs));
+      } catch (e) {
+        // Nem o ajudante nem o uiautomator leem a tela: o Android travou (visto com um estado salvo
+        // ruim). Reiniciar do zero resolve.
+        throw new Error(`o Android não responde à leitura da tela (${e instanceof Error ? e.message : String(e)}). Peça ao humano para reiniciar o aparelho pelo botão "Reiniciar" no nó do Android.`, { cause: e });
+      }
+      // Tela vazia (o app ainda desenhando, logo depois de abrir ou do boot, quando a tela inicial
+      // pode levar segundos): lê de novo por até 8 s.
+      if (d.nodes.length > 0 || Date.now() - t0 > 8000) return d;
       await new Promise((r) => setTimeout(r, 250));
     }
   }
@@ -442,7 +485,8 @@ export class AndroidManager {
     const dev: Device = {
       width: emu.lcd.width,
       height: emu.lcd.height,
-      dump: (idle) => this.dump(avd, idle),
+      dump: (idle, change) => this.dump(avd, idle, change),
+      mark: () => this.#agent(emu).mark(),
       tap: (x, y, hold) => this.tap(avd, x, y, hold),
       swipe: async (x1, y1, x2, y2, ms) => {
         const steps = Math.max(4, Math.round(ms / 16));
@@ -461,7 +505,10 @@ export class AndroidManager {
       push: (local, remote) => this.#adbClient().push(emu.serial, local, remote),
       screenshot: (full) => this.screenshot(avd, full),
     };
-    return runScript(dev, ses, script, { quiet });
+    const t0 = Date.now();
+    const r = await runScript(dev, ses, script, { quiet });
+    this.#log(`exec ${JSON.stringify(script.slice(0, 200))} → ${r.ok ? 'ok' : 'erro'} em ${Date.now() - t0} ms, ${r.output.length} caracteres`);
+    return r;
   }
 
   /** Textos visíveis na tela, com o centro de cada um (formato da D5). */

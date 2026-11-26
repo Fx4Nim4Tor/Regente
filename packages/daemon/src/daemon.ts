@@ -12,7 +12,7 @@ import {
   trustClaudeFolder,
   type AgentProfile,
 } from '@regente/adapters';
-import { writeClaudePlugin } from '@regente/skills';
+import { androidConnectedNotice, androidGuide, writeClaudePlugin } from '@regente/skills';
 import {
   DEFAULT_CAPABILITIES,
   REGENTE_VERSION,
@@ -375,6 +375,9 @@ export class Daemon {
 
   /** Desliga dois nós. Mensagens já enviadas seguem; as novas entre eles são recusadas. */
   disconnect(a: string, b: string): Array<[string, string]> {
+    // Religar um Android avisa o agente de novo (E5).
+    this.#announced.delete(`${a}|${b}`);
+    this.#announced.delete(`${b}|${a}`);
     if (this.directory.disconnect(a, b)) {
       this.#emitConnections();
       this.#scheduleSave();
@@ -424,6 +427,14 @@ export class Daemon {
       attachments: this.attachments,
       portalCommand: (portal, command) => this.portalCommand(portal, command),
       noteImagePath: (note, img) => this.noteImagePath(note, img),
+      hookContext: (node, event) => this.#androidNotice(node, event),
+      androidGuide: (node) => androidGuide(node ? this.#modelOf(node) : null),
+      androidIntro: (node) => {
+        // Claude Code tem a skill `regente:android`; as outras CLIs recebem o guia uma vez.
+        if (this.#nodes.get(node)?.preset === 'claude-code' || this.#guided.has(node)) return null;
+        this.#guided.add(node);
+        return androidGuide(this.#modelOf(node));
+      },
     };
     this.#ctx = ctx;
     this.#server = new RpcServer(this.socketPath, (raw) => dispatch(ctx, raw));
@@ -480,6 +491,30 @@ export class Daemon {
    * Comando de um agente num portal: vai à janela, que navega/lê/clica e responde. A captura
    * de tela volta como PNG em base64 e vira arquivo em `run/portal-shots/`; o agente recebe o caminho.
    */
+  /** Agentes que já receberam o guia do Android (E5; só os sem skill). */
+  #guided = new Set<string>();
+  /** Pares agente|Android já avisados (E5). */
+  #announced = new Set<string>();
+
+  /** Modelo do agente: o que o registro da conversa mostra (D3) ou o pedido na criação. */
+  #modelOf(node: string): string | null {
+    return this.usageOf(node)?.model ?? this.#nodes.get(node)?.model ?? null;
+  }
+
+  /**
+   * Aviso curto dos Androids ligados ao agente desde o último prompt (E5). Vai pelo hook
+   * `UserPromptSubmit`/`SessionStart` como contexto extra: o agente fica sabendo sem um turno novo.
+   */
+  #androidNotice(node: string, event: string): string | null {
+    if (event !== 'UserPromptSubmit' && event !== 'SessionStart') return null;
+    const fresh = this.portals
+      .all()
+      .filter((p) => p.device === 'android' && this.directory.connected(node, p.id) && !this.#announced.has(`${node}|${p.id}`));
+    if (fresh.length === 0) return null;
+    for (const p of fresh) this.#announced.add(`${node}|${p.id}`);
+    return androidConnectedNotice(fresh.map((p) => p.title));
+  }
+
   async portalCommand(portal: string, command: PortalCommand): Promise<PortalReply> {
     // Roteiros do Android podem ligar o aparelho, esperar textos (`wait`) ou instalar um app.
     const reply = await this.portalBroker.request(portal, command, command.cmd === 'android' ? 180_000 : 30_000);

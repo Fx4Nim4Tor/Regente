@@ -231,9 +231,21 @@ describe('regente android (E4)', () => {
       daemon.portalBroker.result(req, { ok: !script.startsWith('tap 9'), output });
     });
     try {
+      // E5: no próximo prompt, o agente fica sabendo do Android pelo hook (uma vez só).
+      const hook = await cli(['hook', 'UserPromptSubmit'], agentEnv('Dev'), '{"prompt":"oi"}');
+      expect(JSON.parse(hook.out)).toEqual({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: expect.stringContaining('"Pixel" is now connected to you') } });
+      expect((await cli(['hook', 'UserPromptSubmit'], agentEnv('Dev'), '{"prompt":"de novo"}')).out).toBe('');
+      expect((await cli(['hook', 'UserPromptSubmit'], agentEnv('QA'), '{}')).out).toBe('');
+
       expect((await cli(['android'], agentEnv('Dev'))).out).toBe('Pixel\n');
       expect((await cli(['android', 'list'], agentEnv('Líder'))).out).toMatch(/no Android connected/);
-      // Sem nome: o único Android ligado.
+      // `guide` responde sem ir à janela.
+      expect((await cli(['android', 'guide'], agentEnv('Dev'))).out).toMatch(/^# Using the Android simulator in Regente/);
+      // Sem nome: o único Android ligado. Na primeira vez, um agente sem a skill recebe o guia junto.
+      const first = await cli(['android', 'type', '1', 'olá mundo'], agentEnv('Dev'));
+      expect(first.code).toBe(ExitCode.OK);
+      expect(first.out).toMatch(/^# Using the Android simulator[\s\S]*\n---\ntela depois de: type 1 "olá mundo"\n$/);
+      expect(seen.at(-1)).toEqual({ portal: phone.id, command: { cmd: 'android', script: 'type 1 "olá mundo"' } });
       expect(await cli(['android', 'type', '1', 'olá mundo'], agentEnv('Dev'))).toMatchObject({ code: ExitCode.OK, out: 'tela depois de: type 1 "olá mundo"\n' });
       expect(seen.at(-1)).toEqual({ portal: phone.id, command: { cmd: 'android', script: 'type 1 "olá mundo"' } });
       // Com nome, --quiet e do.

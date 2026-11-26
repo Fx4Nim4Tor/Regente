@@ -969,6 +969,9 @@ describe('D: confirmação, chat, imagens e Android', () => {
       const screen = page.locator('.android-screen');
       await expect.poll(() => page.locator('.portal.android').getAttribute('data-status'), { timeout: 240_000, interval: 250 }).toBe('on');
       console.warn(`[android] ligado em ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+      // Diagnóstico se a tela não chegar: o fluxo pausa com o nó fora da tela ou a janela escondida (E2).
+      const why = () => page.evaluate(() => ({ streaming: document.querySelector('.portal.android')?.getAttribute('data-streaming'), hidden: document.hidden, vis: document.visibilityState }));
+      setTimeout(() => void why().then((w) => console.warn('[android] estado da tela depois de 20 s:', JSON.stringify(w))).catch(() => {}), 20_000);
       // Tela com conteúdo (não preta).
       await expect
         .poll(
@@ -988,7 +991,20 @@ describe('D: confirmação, chat, imagens e Android', () => {
       await screen.click({ position: { x: 120, y: 300 } });
       await page.click('.portal.android button[aria-label="Início"]');
       const avd = (await page.locator('.portal.android .android-title').innerText()).replace('Android · ', '').replace(/ /g, '_');
-      const texts = (await page.evaluate((a) => (window as unknown as { regente: { android: { run(x: string, op: string): Promise<unknown> } } }).regente.android.run(a, 'read'), avd)) as Array<{ text: string }>;
+      const androidLog = () => {
+        try {
+          return readFileSync(join(root!, 'run', 'android.log'), 'utf8');
+        } catch {
+          return '(sem registro)';
+        }
+      };
+      const texts = (await page
+        .evaluate((a) => (window as unknown as { regente: { android: { run(x: string, op: string): Promise<unknown> } } }).regente.android.run(a, 'read'), avd)
+        .catch((e: unknown) => {
+          console.warn(`[android] leitura falhou; registro:\n${androidLog()}`);
+          throw e;
+        })) as Array<{ text: string }>;
+      if (texts.length === 0) console.warn(`[android] leitura vazia; registro:\n${androidLog()}`);
       expect(texts.length).toBeGreaterThan(0);
       expect(Array.isArray(texts)).toBe(true);
       // E3: com o ajudante dentro do aparelho, ler a tela leva menos de 1 s (era 4 a 8 s).
@@ -1044,6 +1060,92 @@ describe('D: confirmação, chat, imagens e Android', () => {
       await expect.poll(() => runningEmulators().some((r) => r.avd === avd), { timeout: 60_000, interval: 1000 }).toBe(false);
     },
     320_000,
+  );
+});
+
+describe.runIf(process.env['REGENTE_ANDROID_RESTART'] === '1' && androidSdk())('E: reiniciar o Android do zero', () => {
+  it(
+    'o botão Reiniciar liga o aparelho sem o estado salvo e a leitura da tela volta a funcionar',
+    async () => {
+      const page = await launch();
+      await page.click('button[aria-label="Celular Android (simulador)"]');
+      await page.locator('.place-capture').click({ position: { x: 300, y: 120 } });
+      await page.locator('.android-avd').waitFor({ timeout: 30_000 });
+      const options = await page.locator('.android-avd option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
+      if (options.includes('Pixel_7')) await page.selectOption('.android-avd', 'Pixel_7');
+      await page.click('.android-start');
+      await expect.poll(() => page.locator('.portal.android').getAttribute('data-status'), { timeout: 240_000, interval: 500 }).toBe('on');
+      await page.click('.portal.android button[aria-label="Reiniciar o Android"]');
+      await page.click('.confirm button.danger-solid');
+      await expect.poll(() => page.locator('.portal.android').getAttribute('data-status'), { timeout: 10_000, interval: 200 }).toBe('booting');
+      const t0 = Date.now();
+      await expect.poll(() => page.locator('.portal.android').getAttribute('data-status'), { timeout: 300_000, interval: 1000 }).toBe('on');
+      console.warn(`[android] reiniciado do zero em ${Math.round((Date.now() - t0) / 1000)} s`);
+      const avd = (await page.locator('.portal.android .android-title').innerText()).replace('Android · ', '').replace(/ /g, '_');
+      // Depois de um boot do zero, a tela inicial leva alguns segundos para aparecer.
+      const dump = async () => (await page.evaluate((a) => (window as unknown as { regente: { android: { run(x: string, op: string): Promise<unknown> } } }).regente.android.run(a, 'dump'), avd)) as { via: string; nodes: unknown[] };
+      await expect.poll(async () => (await dump()).nodes.length, { timeout: 90_000, interval: 2000 }).toBeGreaterThan(0);
+      expect((await dump()).via).toBe('agent');
+    },
+    600_000,
+  );
+});
+
+describe.runIf(process.env['REGENTE_REAL_CLAUDE'] === '1' && androidSdk())('E5: Claude real usa o Android', () => {
+  it(
+    'Claude Code ligado ao simulador ativa o tema escuro sozinho, guiado pelo contexto embutido',
+    async () => {
+      const sdk = process.env['ANDROID_HOME'] || process.env['ANDROID_SDK_ROOT'] || join(process.env['LOCALAPPDATA']!, 'Android', 'Sdk');
+      const adb = (...a: string[]) => execFileSync(join(sdk, 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb'), a, { encoding: 'utf8' });
+      const page = await launch();
+      await addNode(page, 'Líder', 'claude-code', { cwd: REPO, model: process.env['REGENTE_REAL_MODEL'] ?? 'haiku' });
+      await expect.poll(() => panel(page, 'Líder').getAttribute('data-state'), { timeout: 90_000 }).toBe('idle');
+
+      await page.click('button[aria-label="Celular Android (simulador)"]');
+      await page.locator('.place-capture').click({ position: { x: 1100, y: 140 } });
+      await page.locator('.android-avd').waitFor({ timeout: 30_000 });
+      const options = await page.locator('.android-avd option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
+      if (options.includes('Pixel_7')) await page.selectOption('.android-avd', 'Pixel_7');
+      await page.click('.android-start');
+      await expect.poll(() => page.locator('.portal.android').getAttribute('data-status'), { timeout: 240_000, interval: 500 }).toBe('on');
+      const serial = runningEmulators().find((r) => r.avd === (options.includes('Pixel_7') ? 'Pixel_7' : options[0]))!;
+      adb('-s', `emulator-${serial.port}`, 'shell', 'cmd uimode night no');
+      // O Configurações reabriria na última página (o estado salvo do aparelho): começa do zero.
+      adb('-s', `emulator-${serial.port}`, 'shell', 'am force-stop com.android.settings');
+      adb('-s', `emulator-${serial.port}`, 'shell', 'input keyevent HOME');
+
+      // Liga o agente ao Android (arrasta da bolinha do agente até o nó do Android).
+      await settle(page);
+      const h = (await panel(page, 'Líder').locator('xpath=..').locator('.react-flow__handle-right').boundingBox())!;
+      const pb = (await page.locator('.portal.android').boundingBox())!;
+      await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(pb.x + pb.width / 2, pb.y + pb.height / 3, { steps: 14 });
+      await page.waitForTimeout(120);
+      await page.mouse.up();
+      await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);
+
+      // O pedido não diz COMO usar o Android: o contexto vem do aviso do hook e da skill.
+      await openChat(page);
+      await page.selectOption('#compose-to', 'Líder');
+      await page.fill('#compose-text', 'Turn on the dark theme on the Android phone connected to you (in its Settings app). When it is on, reply with exactly: done');
+      const t0 = Date.now();
+      await page.click('#compose-ask');
+      const final = page.locator('.msg[data-kind="reply"]', { hasText: 'Líder → Você' });
+      await expect.poll(() => final.count(), { timeout: 420_000, interval: 2000 }).toBeGreaterThan(0);
+      const secs = Math.round((Date.now() - t0) / 1000);
+
+      const night = adb('-s', `emulator-${serial.port}`, 'shell', 'cmd uimode night');
+      const log = readFileSync(join(root!, 'run', 'android.log'), 'utf8');
+      const calls = log.split('\n').filter((l) => / exec /.test(l));
+      const usage = await panel(page, 'Líder').locator('xpath=..').locator('.panel-usage').getAttribute('title').catch(() => null);
+      console.warn(`[android real] ${secs} s, ${calls.length} chamadas ao regente android\n${calls.map((l) => l.replace(/^\S+ /, '')).join('\n')}\n${usage ?? '(sem medidor de tokens)'}\n${night}`);
+      await shot(page, 'e5-claude-android');
+      adb('-s', `emulator-${serial.port}`, 'shell', 'cmd uimode night no');
+      expect(night).toMatch(/Night mode: yes/);
+      expect(await final.first().locator('.msg-text').innerText()).toMatch(/done/i);
+    },
+    600_000,
   );
 });
 

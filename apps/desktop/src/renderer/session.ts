@@ -31,6 +31,7 @@ declare global {
         info(avd: string): Promise<{ boot: 'running' | 'ready' | 'none' | 'gpu-changed'; poster: string | null }>;
         keep(avds: string[]): Promise<boolean>;
         start(avd: string): Promise<{ width: number; height: number }>;
+        restart(avd: string): Promise<{ width: number; height: number }>;
         stream(view: string, avd: string, w: number, h: number): Promise<boolean>;
         unstream(view: string): Promise<boolean>;
         input(avd: string, ev: unknown): Promise<void>;

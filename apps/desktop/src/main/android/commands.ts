@@ -16,7 +16,10 @@ import { buildScreen, formatScreen, resolveTarget, type Screen } from './screen.
 export interface Device {
   readonly width: number;
   readonly height: number;
-  dump(idleMs: number): Promise<UiDump>;
+  /** `changeMs`: espera antes, até esse tempo, a tela reagir à última ação marcada (`mark`). */
+  dump(idleMs: number, changeMs?: number): Promise<UiDump>;
+  /** Marca o momento de uma ação (o ajudante passa a esperar a tela reagir a ela). */
+  mark(): Promise<void>;
   tap(x: number, y: number, holdMs?: number): Promise<void>;
   swipe(x1: number, y1: number, x2: number, y2: number, ms: number): Promise<void>;
   /** Tecla com o nome do emulador (W3C): `GoBack`, `GoHome`, `Enter`... */
@@ -156,6 +159,9 @@ const USAGE = `commands (targets: a number from the last read, "text", or x,y):
   screenshot [--full]         do '<cmd>; <cmd>; ...'  (several steps, one call)
   add --quiet to skip the screen read after an action.`;
 
+/** Comandos que não mexem na tela (não marcam uma ação). */
+const PASSIVE = new Set(['read', 'screen', 'apps', 'url', 'help', 'guide', 'screenshot', 'wait', 'sleep']);
+
 /**
  * Roda um roteiro. `quiet` não lê a tela depois das ações. A saída: uma linha curta por ação e, no
  * fim, a tela nova (ou "(screen unchanged)").
@@ -190,6 +196,8 @@ export async function runScript(dev: Device, ses: DeviceSession, script: string,
     });
     const [name = '', ...args] = words;
     try {
+      // Marca a ação: a leitura do fim espera a tela reagir a ela.
+      if (!PASSIVE.has(name.toLowerCase())) await dev.mark();
       const r = await runOne(dev, ses, name.toLowerCase(), args);
       if (r.line) log.push(r.line);
       if (r.acted) acted = true;
@@ -209,12 +217,33 @@ export async function runScript(dev: Device, ses: DeviceSession, script: string,
 /** Depois de uma ação, a transição da tela começa ~100 ms depois: espera isso antes de esperar a tela parar. */
 export const SETTLE_MS = 150;
 
+/**
+ * Depois de uma ação, quanto tempo esperar a tela reagir (o ajudante avisa pelo primeiro evento de
+ * acessibilidade depois da marca). Sem reação nesse tempo, a tela de fato não mudou.
+ */
+export const CHANGE_WAIT_MS = 2500;
+
+/** Depois de uma ação, a tela só vale quando duas leituras seguidas, com este intervalo, dão iguais. */
+export const STABLE_MS = 200;
+
 async function readScreen(dev: Device, ses: DeviceSession, xy: boolean, afterAction: boolean): Promise<string> {
   if (afterAction && SETTLE_MS) await new Promise((r) => setTimeout(r, SETTLE_MS));
-  const d = await dev.dump(300);
-  const screen = buildScreen(d);
+  let screen = buildScreen(await dev.dump(300, afterAction ? CHANGE_WAIT_MS : 0));
+  let text = formatScreen(screen, { xy });
+  // No meio de uma troca de tela o Android fica "parado" entre um quadro e outro (a tela nova ainda
+  // vazia): lê de novo até duas leituras seguidas darem iguais (até 2,5 s).
+  if (afterAction && ses.lastText !== text) {
+    const until = Date.now() + 2500;
+    while (Date.now() < until) {
+      await new Promise((r) => setTimeout(r, STABLE_MS));
+      const next = buildScreen(await dev.dump(150));
+      const nextText = formatScreen(next, { xy });
+      if (nextText === text) break;
+      screen = next;
+      text = nextText;
+    }
+  }
   ses.screen = screen;
-  const text = formatScreen(screen, { xy });
   const same = afterAction && ses.lastText === text;
   ses.lastText = text;
   return same ? '(screen unchanged)' : text;

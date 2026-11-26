@@ -77,6 +77,7 @@ function fakeDevice(screens: UiNode[][], opts: { setText?: boolean; apps?: strin
     width: 1080,
     height: 2400,
     dump: async () => dumpOf(screens[Math.min(i, screens.length - 1)]!),
+    mark: async () => {},
     tap: async (x, y, hold) => {
       did.push(`tap ${x},${y}${hold ? ` ${hold}` : ''}`);
       i++;

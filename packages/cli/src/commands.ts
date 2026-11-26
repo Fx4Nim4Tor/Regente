@@ -524,10 +524,14 @@ async function hook(args: string[], io: CliIO): Promise<ExitCode> {
     const id = resolveIdentity(io.env);
     const client = await RpcClient.open(id);
     try {
-      await Promise.race([
+      const r = await Promise.race([
         client.call('hook', { event: event.data, payload }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), HOOK_TIMEOUT_MS).unref()),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), HOOK_TIMEOUT_MS).unref()),
       ]);
+      // Contexto extra para o agente (E5): o Claude Code o junta ao prompt, sem abrir um turno.
+      if (r.context && (event.data === 'UserPromptSubmit' || event.data === 'SessionStart')) {
+        io.stdout(JSON.stringify({ hookSpecificOutput: { hookEventName: event.data, additionalContext: r.context } }) + '\n');
+      }
     } finally {
       client.close();
     }

@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('regente', {
     info: (avd: string): Promise<{ boot: 'running' | 'ready' | 'none' | 'gpu-changed'; poster: string | null }> => ipcRenderer.invoke('regente:android-info', avd),
     keep: (avds: string[]): Promise<boolean> => ipcRenderer.invoke('regente:android-keep', avds),
     start: (avd: string): Promise<{ width: number; height: number }> => ipcRenderer.invoke('regente:android-start', avd),
+    restart: (avd: string): Promise<{ width: number; height: number }> => ipcRenderer.invoke('regente:android-restart', avd),
     stream: (view: string, avd: string, w: number, h: number): Promise<boolean> => ipcRenderer.invoke('regente:android-stream', view, avd, w, h),
     unstream: (view: string): Promise<boolean> => ipcRenderer.invoke('regente:android-unstream', view),
     input: (avd: string, ev: unknown): Promise<void> => ipcRenderer.invoke('regente:android-input', avd, ev),

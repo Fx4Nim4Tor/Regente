@@ -165,6 +165,20 @@ export function AndroidNode({ data, selected, width, height }: NodeProps<PortalF
     if (!(await ask(`Fechar o Android "${p.title}"? O aparelho continua ligado até você fechar o Regente.`))) return;
     session.request('portal.remove', { portal: p.id }).catch((e: Error) => session.say(`não consegui fechar: ${e.message}`));
   };
+  const restart = async () => {
+    if (!p.avd) return;
+    if (!(await ask(`Reiniciar o Android "${p.title}" do zero? O que está aberto nele é fechado, e ligar leva 1 a 2 minutos. Use quando ele travar.`, { ok: 'Reiniciar', danger: true }))) return;
+    const avd = p.avd;
+    setBoot({ boot: 'none', poster: null });
+    setStatus({ kind: 'booting' });
+    window.regente.android
+      .restart(avd)
+      .then((size) => {
+        setLcd(size);
+        setStatus({ kind: 'on' });
+      })
+      .catch((e: Error) => setStatus({ kind: 'error', message: e.message }));
+  };
   const choose = () => {
     if (!choice) return;
     session.request('portal.update', { portal: p.id, avd: choice, title: `Android · ${choice.replace(/_/g, ' ')}` }).catch((e: Error) => session.say(`não consegui escolher o aparelho: ${e.message}`));
@@ -189,6 +203,11 @@ export function AndroidNode({ data, selected, width, height }: NodeProps<PortalF
                 <Icon name="arrange" size={14} />
               </button>
             </>
+          )}
+          {p.avd && !remote && (status.kind === 'on' || status.kind === 'error') && (
+            <button className="icon-btn nodrag" title="Reiniciar o Android do zero (se travou)" aria-label="Reiniciar o Android" onClick={restart}>
+              <Icon name="reload" size={13} />
+            </button>
           )}
           <button className="icon-btn nodrag" title="Fechar" aria-label={`Fechar ${p.title}`} onClick={remove}>
             <Icon name="close" size={13} />

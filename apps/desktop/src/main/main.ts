@@ -226,6 +226,10 @@ if (!app.requestSingleInstanceLock()) {
       android.keep(avds as string[]);
       return true;
     });
+    ipcMain.handle('regente:android-restart', (e, avd: unknown) => {
+      if (!fromApp(e) || typeof avd !== 'string') throw new Error('pedido inválido');
+      return android.restart(avd);
+    });
     ipcMain.handle('regente:android-start', (e, avd: unknown) => {
       if (!fromApp(e) || typeof avd !== 'string') throw new Error('pedido inválido');
       return android.start(avd);

@@ -70,6 +70,12 @@ export interface ApiContext {
   portals: PortalStore;
   attachments: AttachmentStore;
   portalCommand(portal: string, command: PortalCommand): Promise<PortalReply>;
+  /** Contexto extra devolvido por um hook do agente (E5: aviso de Android recém-ligado). */
+  hookContext?(node: string, event: string): string | null;
+  /** Guia do Android para o modelo deste agente (E5). */
+  androidGuide?(node: string | null): string;
+  /** O guia, só na primeira vez de um agente que não tem a skill (outras CLIs); senão nulo. */
+  androidIntro?(node: string): string | null;
 }
 
 /** Capacidade exigida por método; os ausentes são livres para qualquer identidade autenticada. */
@@ -166,9 +172,10 @@ const HANDLERS: { [M in MethodName]: Handler<M> } = {
     return { state: rt.status.state };
   },
 
-  hook: (_ctx, c, p) => {
+  hook: (ctx, c, p) => {
     c.info?.runtime?.hook(p.event, p.payload);
-    return { ok: true as const };
+    const context = c.sender.kind === 'node' ? ctx.hookContext?.(c.sender.node, p.event) : null;
+    return context ? { ok: true as const, context } : { ok: true as const };
   },
 
   // Notas (L6): o agente só vê e escreve as ligadas a ele no canvas; o humano, todas.
@@ -206,7 +213,15 @@ const HANDLERS: { [M in MethodName]: Handler<M> } = {
 
   'portal.do': async (ctx, c, p) => {
     const portal = portalFor(ctx, c, p.portal);
-    if (p.command.cmd === 'android' && portal.device !== 'android') throw new RpcFailure(RpcErrorCode.INVALID_PARAMS, `${portal.title} é um navegador, não um Android (use regente portal ${portal.title} ...)`);
+    if (p.command.cmd === 'android') {
+      if (portal.device !== 'android') throw new RpcFailure(RpcErrorCode.INVALID_PARAMS, `${portal.title} é um navegador, não um Android (use regente portal ${portal.title} ...)`);
+      // O guia de uso (E5): pedido, ou na primeira vez de um agente sem a skill (outras CLIs).
+      const nodeId = c.sender.kind === 'node' ? c.sender.node : null;
+      if (/^(guide|help)$/i.test(p.command.script.trim())) return { portal: portalInfo(portal), ok: true, output: ctx.androidGuide?.(nodeId) ?? '' };
+      const intro = nodeId ? ctx.androidIntro?.(nodeId) : null;
+      const r = await ctx.portalCommand(portal.id, p.command);
+      return { portal: portalInfo(ctx.portals.get(portal.id) ?? portal), ok: r.ok, output: intro ? `${intro}\n\n---\n${r.output}` : r.output };
+    }
     const r = await ctx.portalCommand(portal.id, p.command);
     return { portal: portalInfo(ctx.portals.get(portal.id) ?? portal), ok: r.ok, output: r.output };
   },

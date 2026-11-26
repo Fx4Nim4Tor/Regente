@@ -9,3 +9,4 @@ export {
   skillMarkdown,
   writeClaudePlugin,
 } from './regente-skill.ts';
+export { ANDROID_SKILL_DESCRIPTION, ANDROID_SKILL_NAME, androidConnectedNotice, androidGuide, androidProfile } from './android-guide.ts';

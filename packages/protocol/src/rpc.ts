@@ -202,7 +202,11 @@ export const METHODS = {
   },
   hook: {
     params: z.strictObject({ event: HookEvent, payload: z.record(z.string(), z.unknown()) }),
-    result: z.strictObject({ ok: z.literal(true) }),
+    /**
+     * `context`: texto que o hook devolve ao agente como contexto extra do próximo prompt (E5: o
+     * aviso de um Android recém-ligado), sem abrir um turno novo.
+     */
+    result: z.strictObject({ ok: z.literal(true), context: z.string().optional() }),
   },
   /** Notas ligadas a quem pergunta (o humano vê todas). */
   'note.list': {

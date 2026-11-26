@@ -93,14 +93,28 @@ export class DeviceAgent {
     this.#log = log;
   }
 
-  /** Lê a tela. `idleMs` > 0 espera a tela ficar parada esse tempo (até ~3 s) antes de ler. */
-  async dump(idleMs = 300): Promise<UiDump> {
+  /** Marca o momento de uma ação; `dump(..., changeMs)` depois espera a tela reagir a ela. */
+  async mark(): Promise<void> {
+    if (this.#broken) return;
+    try {
+      await this.#ensure();
+      await this.#ask({ op: 'mark' });
+    } catch {
+      // sem marca: a leitura só espera a tela parar
+    }
+  }
+
+  /**
+   * Lê a tela. `idleMs` > 0 espera a tela ficar parada esse tempo (até ~3 s) antes de ler;
+   * `changeMs` > 0 espera antes, até esse tempo, a tela reagir à última ação marcada.
+   */
+  async dump(idleMs = 300, changeMs = 0): Promise<UiDump> {
     // Logo depois do boot o aparelho está ocupado e o ajudante pode não subir: tenta de novo depois.
     if (this.#broken && Date.now() - this.#brokenAt > 20_000) this.#broken = null;
     if (!this.#broken) {
       try {
         await this.#ensure();
-        const r = await this.#ask({ op: 'dump', idle: idleMs, timeout: 3000 });
+        const r = await this.#ask({ op: 'dump', idle: idleMs, timeout: 3000, change: changeMs });
         if (r['ok'] !== true) throw new Error(String(r['error'] ?? 'falhou'));
         return { pkg: (r['pkg'] as string) ?? null, ime: !!r['ime'], w: Number(r['w']) || 0, h: Number(r['h']) || 0, settled: r['settled'] !== false, nodes: (r['nodes'] as UiNode[]) ?? [], via: 'agent' };
       } catch (e) {
@@ -108,7 +122,7 @@ export class DeviceAgent {
         this.close();
         try {
           await this.#ensure();
-          const r = await this.#ask({ op: 'dump', idle: idleMs, timeout: 3000 });
+          const r = await this.#ask({ op: 'dump', idle: idleMs, timeout: 3000, change: changeMs });
           if (r['ok'] === true) return { pkg: (r['pkg'] as string) ?? null, ime: !!r['ime'], w: Number(r['w']) || 0, h: Number(r['h']) || 0, settled: r['settled'] !== false, nodes: (r['nodes'] as UiNode[]) ?? [], via: 'agent' };
         } catch {
           // segue para a reserva
@@ -163,9 +177,11 @@ export class DeviceAgent {
     const t0 = Date.now();
     const bytes = readFileSync(this.#dex);
     const remote = `/data/local/tmp/regente-agent-${createHash('sha1').update(bytes).digest('hex').slice(0, 10)}.dex`;
-    // Encerra um ajudante que sobrou (o socket dele ficaria ocupado). O `[t]` impede o pkill de
-    // casar com a própria linha de comando deste shell.
-    const ls = await this.#adb.shell(this.#serial, `ls ${remote} 2>/dev/null; pkill -f '${MAIN.replace(/t\.Main$/, '[t].Main')}' 2>/dev/null; true`);
+    // Encerra o que sobrou de antes (o estado salvo do aparelho traz os processos de volta): um
+    // ajudante antigo (o socket dele ficaria ocupado) e `uiautomator dump` travados (só um processo
+    // pode ter o UiAutomation registrado; com outro, o ajudante cai ao conectar). O `[t]`/`[r]`
+    // impede o pkill de casar com a própria linha de comando deste shell.
+    const ls = await this.#adb.shell(this.#serial, `ls ${remote} 2>/dev/null; pkill -f '${MAIN.replace(/t\.Main$/, '[t].Main')}' 2>/dev/null; pkill -f 'uiautomato[r]' 2>/dev/null; true`);
     if (!ls.includes(remote)) await this.#adb.push(this.#serial, this.#dex, remote);
     // A conexão do shell fica aberta: o ajudante morre junto com ela (fechar o Regente o encerra).
     const shell = await this.#adb.service(this.#serial, `shell:CLASSPATH=${remote} app_process / ${MAIN}`);

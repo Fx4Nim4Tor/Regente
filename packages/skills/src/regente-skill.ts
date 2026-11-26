@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { ANDROID_SKILL_DESCRIPTION, ANDROID_SKILL_NAME, androidGuide } from './android-guide.ts';
 
 /**
  * Skill `regente` (PLANO 5.4) e o plugin do Claude Code que a carrega por
@@ -74,11 +75,12 @@ The human can connect a browser portal (a web page, optionally as a phone) to yo
 - \`regente portal <title> click "<css selector>"\` and \`type "<css selector>" "<text>"\`.
 - \`regente portal <title> screenshot\` saves a PNG and prints its path; look at it to check the page.
 - The human sees the same page live. Do not type passwords or personal data into portals.
-- An **Android** portal is a real Android emulator, not a browser: \`read\` lists the texts on screen
-  with their center \`(x,y)\`; \`click "<text>"\` taps that text (or \`click "x,y"\` taps a point);
-  \`type "<text or x,y>" "<text>"\` taps there and types (use \`-\` to type where the focus is);
-  \`open <url>\` opens a link on the phone; \`back\` presses Back; \`screenshot\` shows the screen.
 - Note images: \`regente note read\` lists the paths of images in the note; open them to see them.
+
+## Android simulator
+
+An Android emulator connected to you is operated with \`regente android\` (not \`regente portal\`).
+Load the \`regente:android\` skill before using it, or run \`regente android guide\`.
 
 ## Status
 
@@ -111,6 +113,8 @@ export function writeClaudePlugin(dir: string): string {
   const files: Array<[string, string]> = [
     [join(dir, '.claude-plugin', 'plugin.json'), JSON.stringify(PLUGIN_MANIFEST, null, 2) + '\n'],
     [join(dir, 'skills', SKILL_NAME, 'SKILL.md'), skillMarkdown()],
+    // Simulador Android (E5): skill própria, carregada só quando o assunto é o Android.
+    [join(dir, 'skills', ANDROID_SKILL_NAME, 'SKILL.md'), `---\nname: ${ANDROID_SKILL_NAME}\ndescription: ${ANDROID_SKILL_DESCRIPTION}\n---\n\n${androidGuide('claude')}\n`],
   ];
   for (const [file, content] of files) {
     let current: string | null = null;
