@@ -10,6 +10,7 @@ import {
   type Envelope,
   type MethodName,
   type RpcResponse,
+  type UiConnection as UiLink,
   type UiHelloResult,
   type UiMessage,
   type UiMethod,
@@ -58,6 +59,10 @@ export function toUiNode(daemon: Daemon, info: NodeInfo): UiNode {
     terminal: info.runtime !== undefined,
     cwd: info.cwd ?? null,
   };
+}
+
+export function toUiConnections(list: Array<[string, string]>): UiLink[] {
+  return list.map(([a, b]) => ({ a, b }));
 }
 
 export function toUiMessage(m: Envelope): UiMessage {
@@ -230,7 +235,13 @@ class UiConnection {
         this.#authed = true;
         if (this.#helloTimer) clearTimeout(this.#helloTimer);
         this.#helloTimer = null;
-        const result: UiHelloResult = { human: d.humanName, version: REGENTE_VERSION, presets: d.presets(), defaultCwd: homedir() };
+        const result: UiHelloResult = {
+          human: d.humanName,
+          version: REGENTE_VERSION,
+          presets: d.presets(),
+          defaultCwd: homedir(),
+          connectionsRequired: d.directory.requireConnections,
+        };
         return result;
       }
       case 'ui.subscribe': {
@@ -239,6 +250,7 @@ class UiConnection {
         const result: UiSubscribeResult = {
           nodes: d.nodes().map((n) => toUiNode(d, n)),
           messages: d.bus.all().slice(-SUBSCRIBE_MESSAGES).map(toUiMessage),
+          connections: toUiConnections(d.connections()),
         };
         // Escutas antes de responder: nada que aconteça daqui em diante se perde.
         this.#offs.push(
@@ -252,6 +264,7 @@ class UiConnection {
             const current = d.bus.get(e.message.id) ?? e.message;
             this.#notify({ method: 'message', params: { message: toUiMessage(current) } });
           }),
+          d.onConnectionsChanged((list) => this.#notify({ method: 'connections', params: { connections: toUiConnections(list) } })),
         );
         for (const n of d.nodes()) this.#watchNode(n);
         return result;
@@ -278,6 +291,14 @@ class UiConnection {
         const { node } = params as { node: string };
         await d.stopNode(node);
         return { ok: true };
+      }
+      case 'connection.add': {
+        const { a, b } = params as { a: string; b: string };
+        return { connections: toUiConnections(d.connect(a, b)) };
+      }
+      case 'connection.remove': {
+        const { a, b } = params as { a: string; b: string };
+        return { connections: toUiConnections(d.disconnect(a, b)) };
       }
     }
   }

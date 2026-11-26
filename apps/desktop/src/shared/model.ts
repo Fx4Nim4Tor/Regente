@@ -58,6 +58,9 @@ export function gridShape(n: number): { cols: number; rows: number } {
 export interface MessageView {
   id: string;
   kind: UiMessage['kind'];
+  /** Nomes de quem mandou e de quem recebe (o humano aparece pelo nome dele). */
+  from: string;
+  to: string;
   header: string;
   text: string;
   status: MessageStatus;
@@ -125,6 +128,8 @@ export class MessageLog {
     return {
       id: m.id,
       kind: m.kind,
+      from: m.from,
+      to: m.to,
       header: [`${m.from} → ${m.to}`, kind, status, time(m.at)].filter(Boolean).join(' · '),
       text: m.text,
       status: m.status,
@@ -132,4 +137,35 @@ export class MessageLog {
       failed: FAILED.has(m.status),
     };
   }
+}
+
+// ───────────────────────────── conexões no canvas (L3)
+
+/** Chave de um par sem direção (mesma regra do daemon: menor id primeiro). */
+export function pairKey(a: string, b: string): string {
+  return a < b ? `${a}|${b}` : `${b}|${a}`;
+}
+
+/** Pergunta ainda em andamento: a ligação entre os dois aparece ativa no canvas. */
+const OPEN_ASK: ReadonlySet<MessageStatus> = new Set(['queued', 'delivering', 'delivered']);
+
+/**
+ * Pares de nós (ids) com pergunta em andamento entre eles. As mensagens trazem nomes;
+ * nomes que não são de um nó (o humano) não contam.
+ */
+export function activePairs(messages: readonly Pick<MessageView, 'kind' | 'from' | 'to' | 'status'>[], nodes: readonly Pick<UiNode, 'id' | 'name'>[]): Set<string> {
+  const byName = new Map(nodes.map((n) => [n.name, n.id]));
+  const out = new Set<string>();
+  for (const m of messages) {
+    if (m.kind !== 'ask' || !OPEN_ASK.has(m.status)) continue;
+    const a = byName.get(m.from);
+    const b = byName.get(m.to);
+    if (a && b && a !== b) out.add(pairKey(a, b));
+  }
+  return out;
+}
+
+/** Mensagens trocadas entre dois nomes, nos dois sentidos. */
+export function between<T extends Pick<MessageView, 'from' | 'to'>>(messages: readonly T[], a: string, b: string): T[] {
+  return messages.filter((m) => (m.from === a && m.to === b) || (m.from === b && m.to === a));
 }

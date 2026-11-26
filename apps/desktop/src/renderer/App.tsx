@@ -3,23 +3,27 @@
  * workspace no canto superior esquerdo, ações no direito e zoom no canto inferior direito.
  * As conversas ficam num painel que desliza sobre o canvas.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
   BackgroundVariant,
+  ConnectionMode,
   ReactFlow,
   ReactFlowProvider,
   applyNodeChanges,
   useReactFlow,
   useViewport,
+  type Connection,
+  type Edge,
   type NodeChange,
 } from '@xyflow/react';
-import { ChatPanel } from './ChatPanel.tsx';
+import { activePairs, pairKey } from '../shared/model.ts';
+import { ChatPanel, type PairFilter } from './ChatPanel.tsx';
 import { Icon } from './Icon.tsx';
 import { NODE_H, NODE_W } from './canvas-layout.ts';
 import { TerminalLayer, TerminalNode, type TermFlowNode } from './TerminalNode.tsx';
 import { Toolbar } from './Toolbar.tsx';
-import { useSession } from './session.ts';
+import { session, useSession } from './session.ts';
 import { useTheme } from './theme.ts';
 
 const nodeTypes = { terminal: TerminalNode };
@@ -70,6 +74,30 @@ function Shell() {
   const onNodesChange = useCallback((changes: NodeChange<TermFlowNode>[]) => setFlowNodes((ns) => applyNodeChanges(changes, ns)), []);
   const focus = useCallback((id: string) => setFlowNodes((ns) => ns.map((n) => (n.selected === (n.id === id) ? n : { ...n, selected: n.id === id }))), []);
 
+  // Ligações: o daemon é a fonte; a aresta sai do nó da esquerda para o da direita (sem laço).
+  const [filter, setFilter] = useState<PairFilter | null>(null);
+  const active = useMemo(() => activePairs(s.messages, s.nodes), [s.messages, s.nodes]);
+  const edges = useMemo((): Edge[] => {
+    const x = new Map(flowNodes.map((n) => [n.id, n.position.x]));
+    return s.connections.map(({ a, b }) => {
+      const [source, target] = (x.get(a) ?? 0) <= (x.get(b) ?? 0) ? [a, b] : [b, a];
+      const key = pairKey(a, b);
+      const on = active.has(key);
+      return { id: key, source, target, sourceHandle: 'right', targetHandle: 'left', animated: on, className: on ? 'link active' : 'link', data: { a, b } };
+    });
+  }, [s.connections, flowNodes, active]);
+
+  const onConnect = useCallback((c: Connection) => {
+    if (c.source === c.target) return;
+    session.request('connection.add', { a: c.source, b: c.target }).catch((e: Error) => session.say(`não consegui ligar: ${e.message}`));
+  }, []);
+
+  const openPair = useCallback((_e: unknown, edge: Edge) => {
+    const [a, b] = edge.id.split('|') as [string, string];
+    setFilter({ a, b });
+    setChat(true);
+  }, []);
+
   const status = s.status === 'open' ? 'conectado' : s.status === 'connecting' ? 'conectando…' : 'sem daemon, tentando de novo…';
 
   return (
@@ -77,8 +105,13 @@ function Shell() {
       <div className="canvas">
         <ReactFlow
           nodes={flowNodes}
+          edges={edges}
           nodeTypes={nodeTypes}
           onNodesChange={onNodesChange}
+          onConnect={onConnect}
+          onEdgeClick={openPair}
+          connectionMode={ConnectionMode.Loose}
+          connectionRadius={36}
           minZoom={0.1}
           maxZoom={2}
           deleteKeyCode={null}
@@ -91,6 +124,11 @@ function Shell() {
         {s.nodes.length === 0 && (
           <p id="empty" className="empty">
             Nenhum agente ainda. Clique em <Icon name="terminal" size={15} /> na barra para criar um.
+          </p>
+        )}
+        {s.connectionsRequired && s.nodes.length > 1 && s.connections.length === 0 && (
+          <p id="link-hint" className="hint">
+            Para dois agentes conversarem, arraste da bolinha na lateral de um até o outro.
           </p>
         )}
       </div>
@@ -119,7 +157,7 @@ function Shell() {
         </div>
       </header>
 
-      <ChatPanel open={chat} />
+      <ChatPanel open={chat} filter={filter} onFilter={setFilter} />
       <ZoomControls />
     </div>
   );

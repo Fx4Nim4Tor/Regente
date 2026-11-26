@@ -57,8 +57,8 @@ export function TerminalNode({ data, selected }: NodeProps<TermFlowNode>) {
             {describeNode(n)}
           </span>
         </div>
-        <Handle type="target" position={Position.Left} className="conn-handle" isConnectable={false} />
-        <Handle type="source" position={Position.Right} className="conn-handle" isConnectable={false} />
+        <Handle id="left" type="target" position={Position.Left} className="conn-handle" title="Arraste até outro agente para ligá-los" />
+        <Handle id="right" type="source" position={Position.Right} className="conn-handle" title="Arraste até outro agente para ligá-los" />
       </div>
     </>
   );

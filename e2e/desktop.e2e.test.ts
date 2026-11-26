@@ -55,6 +55,18 @@ async function addNode(page: Page, name: string, preset: string, extra: { cwd?: 
 const panel = (page: Page, name: string) => page.locator('.panel', { has: page.locator('.panel-name', { hasText: new RegExp(`^${name}$`) }) });
 const term = (page: Page, name: string) => page.locator(`.term-box[data-name="${name}"]`);
 
+/** Liga dois agentes arrastando da bolinha direita de um até a esquerda do outro. */
+async function link(page: Page, from: string, to: string): Promise<void> {
+  const edges = await page.locator('.react-flow__edge.link').count();
+  const a = (await panel(page, from).locator('xpath=..').locator('.react-flow__handle-right').boundingBox())!;
+  const b = (await panel(page, to).locator('xpath=..').locator('.react-flow__handle-left').boundingBox())!;
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 12 });
+  await page.mouse.up();
+  await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(edges + 1);
+}
+
 async function openChat(page: Page): Promise<void> {
   if ((await page.getAttribute('#toggle-chat', 'aria-pressed')) !== 'true') await page.click('#toggle-chat');
 }
@@ -136,6 +148,39 @@ describe('janela do Regente', () => {
     await shot(page, 'canvas-resize');
   });
 
+  it('canvas: ligar dois agentes, ver as mensagens da ligação e desligar', async () => {
+    const page = await launch();
+    await addNode(page, 'Líder', 'fakeagent');
+    await addNode(page, 'Dev', 'fakeagent');
+    await expect.poll(() => panel(page, 'Dev').getAttribute('data-state'), { timeout: 20_000 }).toBe('idle');
+    await page.locator('#link-hint').waitFor();
+
+    await link(page, 'Líder', 'Dev');
+    expect(await page.locator('#link-hint').count()).toBe(0);
+
+    // Mensagem do humano ao Dev, para ver o filtro: a ligação mostra só Líder ↔ Dev.
+    await openChat(page);
+    await page.selectOption('#compose-to', 'Dev');
+    await page.fill('#compose-text', 'só para o Dev');
+    await page.click('#compose-ask');
+    await page.locator('.msg', { hasText: 'só para o Dev' }).first().waitFor();
+    await page.click('#toggle-chat');
+
+    const edge = page.locator('.react-flow__edge.link');
+    const eb = (await edge.boundingBox())!;
+    await page.mouse.click(eb.x + eb.width / 2, eb.y + eb.height / 2);
+    await expect.poll(() => page.locator('#pair-filter .pair-names').innerText()).toBe('Líder ↔ Dev');
+    expect(await page.getAttribute('#toggle-chat', 'aria-pressed')).toBe('true');
+    expect(await page.locator('.msg', { hasText: 'só para o Dev' }).count()).toBe(0);
+    await shot(page, 'canvas-ligacao');
+
+    await page.click('#unlink');
+    await expect.poll(() => edge.count()).toBe(0);
+    await page.locator('#pair-filter .pair-off').waitFor();
+    await page.click('#pair-filter .icon-btn');
+    await page.locator('.msg', { hasText: 'só para o Dev' }).first().waitFor();
+  });
+
   it.runIf(process.env['REGENTE_REAL_CLAUDE'] === '1')(
     'M1 na janela: Líder (Claude Code) pergunta ao Dev pelo regente e devolve a resposta',
     async () => {
@@ -144,6 +189,7 @@ describe('janela do Regente', () => {
       await addNode(page, 'Dev', 'fakeagent');
       const leader = panel(page, 'Líder');
       await expect.poll(() => leader.getAttribute('data-state'), { timeout: 90_000 }).toBe('idle');
+      await link(page, 'Líder', 'Dev');
       await shot(page, 'm1-pronto');
 
       await openChat(page);

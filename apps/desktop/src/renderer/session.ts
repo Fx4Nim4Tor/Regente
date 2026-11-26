@@ -7,7 +7,7 @@
  * se ligar; sem isso a primeira tela do agente se perderia.
  */
 import { useSyncExternalStore } from 'react';
-import type { UiHelloResult, UiNode, UiNotification, UiPreset, UiSubscribeResult } from '@regente/protocol';
+import type { UiConnection, UiHelloResult, UiNode, UiNotification, UiPreset, UiSubscribeResult } from '@regente/protocol';
 import { UiClient, type ClientStatus, type Connection, type SocketLike } from '../shared/client.ts';
 import { MessageLog, type MessageView } from '../shared/model.ts';
 
@@ -30,6 +30,10 @@ export interface SessionState {
   /** Só os nós com terminal próprio. */
   nodes: UiNode[];
   messages: MessageView[];
+  /** Ligações entre nós (sem direção). */
+  connections: UiConnection[];
+  /** Só nós ligados conversam entre si. */
+  connectionsRequired: boolean;
   notice: string;
 }
 
@@ -42,7 +46,17 @@ type Queued = ['snapshot' | 'data', string];
 const MAX_QUEUED = 512;
 
 class Session {
-  #state: SessionState = { status: 'connecting', detail: '', presets: [], defaultCwd: '', nodes: [], messages: [], notice: '' };
+  #state: SessionState = {
+    status: 'connecting',
+    detail: '',
+    presets: [],
+    defaultCwd: '',
+    nodes: [],
+    messages: [],
+    connections: [],
+    connectionsRequired: false,
+    notice: '',
+  };
   readonly #listeners = new Set<() => void>();
   readonly #log = new MessageLog();
   readonly #nodes = new Map<string, UiNode>();
@@ -120,7 +134,14 @@ class Session {
     for (const n of state.nodes) this.#nodes.set(n.id, n);
     this.#log.clear();
     for (const m of state.messages) this.#log.upsert(m);
-    this.#set({ presets: hello.presets, defaultCwd: hello.defaultCwd, nodes: this.#terminalNodes(), messages: this.#log.views() });
+    this.#set({
+      presets: hello.presets,
+      defaultCwd: hello.defaultCwd,
+      connectionsRequired: hello.connectionsRequired,
+      nodes: this.#terminalNodes(),
+      messages: this.#log.views(),
+      connections: state.connections,
+    });
   }
 
   #onNotification(n: UiNotification): void {
@@ -141,6 +162,9 @@ class Session {
       case 'message':
         this.#log.upsert(n.params.message);
         this.#set({ messages: this.#log.views() });
+        break;
+      case 'connections':
+        this.#set({ connections: n.params.connections });
         break;
     }
   }

@@ -37,7 +37,9 @@ AGENT (or from the human when \`from=user\`), delivered into your terminal.
 
 ## Talking to other agents
 
-- Run \`regente list\` first and use the names exactly as printed.
+- Run \`regente list\` first and use the names exactly as printed. It shows only
+  the agents you are connected to; you cannot message anyone else. If you need an
+  agent that is not listed, ask the human to connect you to it on the canvas.
 - Quick question (waits for the answer, prints it on stdout):
   \`regente ask <Name> "<question>" --timeout 2m\`
 - Longer task: describe the goal, the files involved and what to report back.

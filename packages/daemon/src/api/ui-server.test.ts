@@ -22,7 +22,7 @@ afterEach(async () => {
   root = undefined;
 });
 
-async function start() {
+async function start(opts: { requireConnections?: boolean } = {}) {
   root = mkdtempSync(join(tmpdir(), 'regente-ui-'));
   const ptys: FakePty[] = [];
   const spawner: PtySpawner = (_file, _args, opts) => {
@@ -37,6 +37,7 @@ async function start() {
     ui: true,
     claudePath: null,
     tickMs: 20,
+    ...opts,
     extraPresets: [
       {
         preset: { id: 'fake', label: 'Fake', needsCwd: false },
@@ -172,7 +173,7 @@ describe('ponte da UI: terminais, estados e mensagens', () => {
     const hello = await c.call('ui.hello', { token: t.ui.token });
     expect((hello.result as { presets: Array<{ id: string }> }).presets.map((p) => p.id)).toEqual(['shell', 'fake']);
     const sub = await c.call('ui.subscribe');
-    expect(sub.result).toEqual({ nodes: [], messages: [] });
+    expect(sub.result).toEqual({ nodes: [], messages: [], connections: [] });
 
     const add = await c.call('node.add', { preset: 'fake', name: 'Dev' });
     const node = (add.result as { id: string; name: string; terminal: boolean }).id;
@@ -246,6 +247,35 @@ describe('ponte da UI: terminais, estados e mensagens', () => {
     await c.note('node.state', (p) => p.node.state === 'exited');
     // Alvo saiu: a pergunta falha e a lista mostra.
     await c.note('message', (p) => p.message.id === id && p.message.status === 'failed');
+  });
+
+  it('conexões: só nós ligados conversam, o humano fala com todos, e a UI acompanha', async () => {
+    const t = await start({ requireConnections: true });
+    const lider = t.daemon.addFromPreset({ preset: 'fake', name: 'Líder' }).ref;
+    const dev = t.daemon.addFromPreset({ preset: 'fake', name: 'Dev' }).ref;
+    const c = new Client(t.ui.url);
+    await c.opened();
+    const hello = await c.call('ui.hello', { token: t.ui.token });
+    expect((hello.result as { connectionsRequired: boolean }).connectionsRequired).toBe(true);
+    const sub = await c.call('ui.subscribe');
+    expect((sub.result as { connections: unknown[] }).connections).toEqual([]);
+
+    const ask = () => t.daemon.bus.send({ kind: 'ask', from: lider, to: 'Dev', text: 'oi' });
+    expect(ask).toThrow(/não conectado/);
+    expect(t.daemon.directory.reachable(lider)).toEqual([]);
+    expect((await c.call('ask', { to: 'Dev', text: 'do humano' })).error).toBeUndefined();
+
+    const added = await c.call('connection.add', { a: dev.node, b: lider.node });
+    const pair = [lider.node, dev.node].sort();
+    expect(added.result).toEqual({ connections: [{ a: pair[0], b: pair[1] }] });
+    await c.note('connections', (p) => p.connections.length === 1);
+    expect(ask().to).toMatchObject({ name: 'Dev' });
+    expect(t.daemon.directory.reachable(lider).map((n) => n.ref.name)).toEqual(['Dev']);
+
+    expect((await c.call('connection.add', { a: dev.node, b: dev.node })).error?.message).toMatch(/si mesmo/);
+    await c.call('connection.remove', { a: lider.node, b: dev.node });
+    await c.note('connections', (p) => p.connections.length === 0);
+    expect(ask).toThrow(/não conectado/);
   });
 
   it('assinatura traz nós e mensagens que já existiam', async () => {

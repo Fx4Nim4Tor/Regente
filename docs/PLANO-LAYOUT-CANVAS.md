@@ -130,6 +130,17 @@ E um bug: as alças de redimensionar não respondiam porque uma classe CSS minha
 
 Verificado: `pnpm check` (281 testes) e `pnpm test:e2e` (novo teste: redimensionar aumenta as linhas do terminal, zoom não muda, moldura e terminal alinhados). **Não verificado:** tecla morta real, M1 com Claude real e miniaturas abaixo de ~50% de zoom (não foram necessárias para o desempenho com 12 terminais; ficam para quando houver muitos mais).
 
+### Resultado da L3 (2026-11-26) [F]
+
+Feita, com a decisão da pergunta 1: **a ligação é a permissão**. No app, só agentes ligados conversam; o humano continua falando com todos. Testes, a demonstração da CLI e o `Daemon` sem a opção seguem sem a regra.
+
+- O barramento já tinha a regra pronta e desligada (`StaticDirectory({ requireConnections })`, erro `not_connected`). O app agora liga (`packages/daemon/src/main.ts`).
+- Daemon: `connect`/`disconnect`/`connections` e aviso de mudança. Protocolo da UI: `connection.add`/`connection.remove`, `connections` na assinatura e na notificação, `connectionsRequired` no `ui.hello`. Conexões vivem em memória (a L4 persiste).
+- Canvas: bolinhas nas laterais de cada nó; arrastar de uma até outro nó liga. Aresta tracejada curva, cinza parada; **azul e andando** enquanto há pergunta em andamento entre os dois. Clicar na aresta abre o painel de conversas filtrado nesse par, com **Desligar**. Dica no rodapé quando há agentes e nenhuma ligação.
+- Skill dos agentes: `regente list` mostra só os conectados; para falar com outro, pedir ao humano que ligue no canvas.
+
+Verificado: `pnpm check` (284 testes; novo teste na ponte da UI cobre recusa sem ligação, humano livre, ligar, desligar e notificações; testes de unidade de par ativo e filtro) e `pnpm test:e2e` (novo: ligar arrastando, filtro do painel, desligar). No app, com dois terminais PowerShell e a CLI de verdade: sem ligação, `regente list` respondeu "no connected agents" e `regente ask` saiu com código 4, "alvo não conectado"; depois de ligar, código 0 e a aresta ficou ativa. **Não verificado:** M1 com Claude real (o teste agora liga Líder e Dev antes de perguntar).
+
 L1 a L2 já dão a **aparência** do Maestri. L3 a L5 dão o **comportamento**. Quem quiser só "parecer", pode parar em L2 e ainda ter o hub funcionando.
 
 ## 6. Mudanças por pacote

@@ -51,7 +51,7 @@ export interface DaemonOptions {
   /** Intervalo do relógio dos runtimes (padrão 100 ms). */
   tickMs?: number;
   timings?: Partial<RuntimeTimings>;
-  /** Só nós conectados conversam (PLANO 6.1). Desligado até a UI de conexões existir. */
+  /** Só nós conectados conversam (PLANO 6.1). O app liga; testes e a demonstração da CLI não. */
   requireConnections?: boolean;
   /** Abre a ponte WebSocket da UI em 127.0.0.1 (porta livre) e a anuncia no `daemon.json`. */
   ui?: boolean;
@@ -116,6 +116,7 @@ export class Daemon {
   #server: RpcServer | null = null;
   #nodes = new Map<string, NodeInfo>();
   #nodeListeners = new Set<(info: NodeInfo) => void>();
+  #connectionListeners = new Set<(connections: Array<[string, string]>) => void>();
   #ctx: ApiContext | null = null;
   #ui: UiServer | null = null;
   #claudePath: string | null | undefined;
@@ -151,6 +152,39 @@ export class Daemon {
   onNodeAdded(listener: (info: NodeInfo) => void): () => void {
     this.#nodeListeners.add(listener);
     return () => this.#nodeListeners.delete(listener);
+  }
+
+  // ───────────────────────────── conexões (PLANO 6.1; docs/PLANO-LAYOUT-CANVAS.md, L3)
+
+  /** Liga dois nós. Com `requireConnections`, só nós ligados conversam (o humano fala com todos). */
+  connect(a: string, b: string): Array<[string, string]> {
+    if (a === b) throw new Error('um nó não se conecta a si mesmo');
+    for (const id of [a, b]) if (!this.#nodes.has(id)) throw new Error(`nó inexistente: ${id}`);
+    if (!this.directory.connected(a, b)) {
+      this.directory.connect(a, b);
+      this.#emitConnections();
+    }
+    return this.directory.connections();
+  }
+
+  /** Desliga dois nós. Mensagens já enviadas seguem; as novas entre eles são recusadas. */
+  disconnect(a: string, b: string): Array<[string, string]> {
+    if (this.directory.disconnect(a, b)) this.#emitConnections();
+    return this.directory.connections();
+  }
+
+  connections(): Array<[string, string]> {
+    return this.directory.connections();
+  }
+
+  onConnectionsChanged(listener: (connections: Array<[string, string]>) => void): () => void {
+    this.#connectionListeners.add(listener);
+    return () => this.#connectionListeners.delete(listener);
+  }
+
+  #emitConnections(): void {
+    const list = this.directory.connections();
+    for (const l of this.#connectionListeners) l(list);
   }
 
   get bus(): MessageBus {

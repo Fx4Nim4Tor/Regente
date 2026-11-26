@@ -1,6 +1,6 @@
 import { NodeState, newId, type UiMessage } from '@regente/protocol';
 import { describe, expect, it } from 'vitest';
-import { MessageLog, STATE_LOOK, describeNode, gridShape } from './model.ts';
+import { MessageLog, STATE_LOOK, activePairs, between, describeNode, gridShape, pairKey } from './model.ts';
 
 function msg(over: Partial<UiMessage> = {}): UiMessage {
   return {
@@ -97,5 +97,28 @@ describe('MessageLog', () => {
     const all = [1, 2, 3, 4, 5].map((i) => msg({ text: `m${i}` }));
     for (const m of all) log.upsert(m);
     expect(log.views().map((v) => v.text)).toEqual(['m3', 'm4', 'm5']);
+  });
+});
+
+describe('conexões no canvas', () => {
+  const nodes = [
+    { id: 'n_a', name: 'Líder' },
+    { id: 'n_b', name: 'Dev' },
+  ];
+  const v = (over: Partial<UiMessage>) => new MessageLog().view(msg(over));
+
+  it('pergunta em andamento entre dois nós acende o par; respondida ou do humano, não', () => {
+    const open = v({ from: 'Dev', to: 'Líder', status: 'delivered' });
+    const done = v({ from: 'Líder', to: 'Dev', status: 'replied' });
+    const human = v({ from: 'Você', to: 'Dev', status: 'queued' });
+    expect([...activePairs([open], nodes)]).toEqual([pairKey('n_b', 'n_a')]);
+    expect(activePairs([done, human], nodes).size).toBe(0);
+  });
+
+  it('filtra as mensagens de um par nos dois sentidos', () => {
+    const ida = v({ from: 'Líder', to: 'Dev' });
+    const volta = v({ kind: 'reply', from: 'Dev', to: 'Líder' });
+    const outra = v({ from: 'Você', to: 'Dev' });
+    expect(between([ida, volta, outra], 'Dev', 'Líder').map((m) => m.id)).toEqual([ida.id, volta.id]);
   });
 });

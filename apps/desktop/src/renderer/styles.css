@@ -11,6 +11,7 @@
   --accent: #2f6df6;
   --accent-text: #ffffff;
   --term-bg: #fbfbf9;
+  --edge: #9a9a92;
   --danger: #cf222e;
   --warn: #9a6700;
   --ok: #1a7f37;
@@ -32,6 +33,7 @@
   --muted: #8b8f98;
   --accent: #4c8dff;
   --term-bg: #0d0e10;
+  --edge: #5a5e66;
   --danger: #f85149;
   --warn: #e3a008;
   --ok: #3fb950;
@@ -424,9 +426,58 @@ button.primary {
   max-width: 55%;
 }
 
-.conn-handle {
-  opacity: 0;
-  pointer-events: none;
+/* Bolinhas de ligar, nas laterais; aparecem mais forte com o mouse sobre o nó ou sobre elas. */
+.react-flow__handle.conn-handle {
+  width: 12px;
+  height: 12px;
+  background: var(--surface);
+  border: 2px solid var(--muted);
+  opacity: 0.55;
+  z-index: 3;
+  transition: opacity 0.12s, border-color 0.12s;
+}
+
+.react-flow__node:hover .conn-handle,
+.react-flow__handle.conn-handle:hover,
+.react-flow__handle.conn-handle.connectingfrom,
+.react-flow__handle.conn-handle.valid {
+  opacity: 1;
+  border-color: var(--accent);
+}
+
+/* Ligações: tracejado curvo, cinza parado; azul e andando com pergunta em andamento. */
+.react-flow__edge.link .react-flow__edge-path {
+  stroke: var(--edge);
+  stroke-width: 2;
+  stroke-dasharray: 7 6;
+}
+
+.react-flow__edge.link.active .react-flow__edge-path,
+.react-flow__edge.link.selected .react-flow__edge-path,
+.react-flow__edge.link:hover .react-flow__edge-path {
+  stroke: var(--accent);
+}
+
+.react-flow__connection-path {
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-dasharray: 7 6;
+}
+
+.hint {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-float);
+  color: var(--muted);
+  font-size: 12px;
+  z-index: 10;
 }
 
 /* Alças de redimensionar (só no nó selecionado). A linha fica invisível: o contorno tracejado já marca a borda. */
@@ -500,6 +551,35 @@ button.primary {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
+}
+
+.pair {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 10px 8px;
+  padding: 6px 6px 6px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.pair-names {
+  font-weight: 600;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pair-off {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.pair button:not(.icon-btn) {
+  padding: 2px 9px;
+  font-size: 12px;
 }
 
 .messages {

@@ -43,6 +43,9 @@ export const UiParams = {
     model: z.string().max(128).optional(),
   }),
   'node.stop': z.strictObject({ node: NodeId }),
+  /** Liga/desliga dois nós (sem direção). Com conexões obrigatórias, só ligados conversam. */
+  'connection.add': z.strictObject({ a: NodeId, b: NodeId }),
+  'connection.remove': z.strictObject({ a: NodeId, b: NodeId }),
 } as const;
 export type UiMethod = keyof typeof UiParams;
 export const UI_METHODS = Object.keys(UiParams) as UiMethod[];
@@ -85,11 +88,20 @@ export interface UiHelloResult {
   presets: UiPreset[];
   /** Pasta sugerida para novos nós. */
   defaultCwd: string;
+  /** Só nós ligados conversam entre si (o humano fala com todos). */
+  connectionsRequired: boolean;
+}
+
+/** Ligação entre dois nós, sem direção (`a` < `b`). */
+export interface UiConnection {
+  a: string;
+  b: string;
 }
 
 export interface UiSubscribeResult {
   nodes: UiNode[];
   messages: UiMessage[];
+  connections: UiConnection[];
 }
 
 /** Notificações do daemon para a UI. */
@@ -100,7 +112,9 @@ export type UiNotification =
   | { method: 'pty.snapshot'; params: { node: string; data: string; cols: number; rows: number } }
   | { method: 'pty.data'; params: { node: string; data: string } }
   | { method: 'pty.exit'; params: { node: string; exitCode: number } }
-  | { method: 'message'; params: { message: UiMessage } };
+  | { method: 'message'; params: { message: UiMessage } }
+  /** Lista inteira a cada mudança (são poucas). */
+  | { method: 'connections'; params: { connections: UiConnection[] } };
 
 export type UiParamsOf<M extends UiMethod> = z.infer<(typeof UiParams)[M]>;
 

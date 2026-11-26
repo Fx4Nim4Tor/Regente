@@ -92,7 +92,8 @@ async function main(): Promise<number> {
     });
   }
 
-  const daemon = new Daemon({ root, cliPath, ui: true, workspace: defaultWorkspace(root), extraPresets });
+  // No app, a ligação desenhada no canvas é a permissão para dois agentes conversarem.
+  const daemon = new Daemon({ root, cliPath, ui: true, workspace: defaultWorkspace(root), extraPresets, requireConnections: true });
   const warnings = await daemon.start();
   for (const w of warnings) console.error(`regented: aviso: ${w}`);
 

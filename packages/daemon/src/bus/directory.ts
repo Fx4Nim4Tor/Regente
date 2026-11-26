@@ -45,9 +45,27 @@ export class StaticDirectory implements NodeDirectory {
     if (n) n.alive = alive;
   }
 
+  get requireConnections(): boolean {
+    return this.#requireConnections;
+  }
+
   connect(a: string, b: string): this {
     this.#connections.add(pairKey(a, b));
     return this;
+  }
+
+  /** Devolve se havia a conexão. */
+  disconnect(a: string, b: string): boolean {
+    return this.#connections.delete(pairKey(a, b));
+  }
+
+  connected(a: string, b: string): boolean {
+    return this.#connections.has(pairKey(a, b));
+  }
+
+  /** Pares sem direção, cada um com o menor id primeiro. */
+  connections(): Array<[string, string]> {
+    return [...this.#connections].map((k) => k.split('|') as [string, string]);
   }
 
   get(nodeId: string): DirectoryNode | undefined {

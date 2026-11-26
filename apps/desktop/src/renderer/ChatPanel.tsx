@@ -1,9 +1,34 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { between } from '../shared/model.ts';
+import { Icon } from './Icon.tsx';
 import { session, useSession } from './session.ts';
 
+/** Par de nós (ids) cujas mensagens o painel mostra; vem do clique numa ligação do canvas. */
+export interface PairFilter {
+  a: string;
+  b: string;
+}
+
+interface ChatPanelProps {
+  open: boolean;
+  filter: PairFilter | null;
+  onFilter: (f: PairFilter | null) => void;
+}
+
 /** Conversas entre agentes e as suas. Painel que desliza sobre o canvas (a L5 troca o campo por um compositor com menções). */
-export function ChatPanel({ open }: { open: boolean }) {
-  const { messages, nodes, notice } = useSession();
+export function ChatPanel({ open, filter, onFilter }: ChatPanelProps) {
+  const { messages: all, nodes, notice, connections } = useSession();
+  const nameOf = (id: string) => nodes.find((n) => n.id === id)?.name;
+  const pair = filter && nameOf(filter.a) && nameOf(filter.b) ? ([nameOf(filter.a)!, nameOf(filter.b)!] as const) : null;
+  const linked = !!filter && connections.some((c) => (c.a === filter.a && c.b === filter.b) || (c.a === filter.b && c.b === filter.a));
+  const messages = pair ? between(all, pair[0], pair[1]) : all;
+
+  const unlink = () => {
+    if (!filter) return;
+    session
+      .request('connection.remove', { a: filter.a, b: filter.b })
+      .catch((e: Error) => session.say(`não consegui desligar: ${e.message}`));
+  };
   const [to, setTo] = useState('');
   const [text, setText] = useState('');
   const list = useRef<HTMLOListElement>(null);
@@ -37,6 +62,23 @@ export function ChatPanel({ open }: { open: boolean }) {
   return (
     <aside className={`chat no-drag${open ? ' open' : ''}`} aria-hidden={!open} inert={!open}>
       <h2>Conversas</h2>
+      {pair && (
+        <div id="pair-filter" className="pair">
+          <span className="pair-names">
+            {pair[0]} ↔ {pair[1]}
+          </span>
+          {linked ? (
+            <button type="button" id="unlink" title="Desligar: eles deixam de poder conversar" onClick={unlink}>
+              Desligar
+            </button>
+          ) : (
+            <span className="pair-off">desligados</span>
+          )}
+          <button type="button" className="icon-btn" title="Mostrar todas as conversas" aria-label="Mostrar todas" onClick={() => onFilter(null)}>
+            <Icon name="close" size={14} />
+          </button>
+        </div>
+      )}
       <ol
         id="messages"
         className="messages"
