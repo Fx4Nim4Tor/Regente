@@ -7,7 +7,7 @@
  * se ligar; sem isso a primeira tela do agente se perderia.
  */
 import { useSyncExternalStore } from 'react';
-import type { UiConnection, UiHelloResult, UiLayout, UiNode, UiNotification, UiPreset, UiSubscribeResult } from '@regente/protocol';
+import type { UiConnection, UiDrawing, UiHelloResult, UiLayout, UiNode, UiNote, UiNotification, UiPreset, UiSubscribeResult } from '@regente/protocol';
 import { UiClient, type ClientStatus, type Connection, type SocketLike } from '../shared/client.ts';
 import { MessageLog, type MessageView } from '../shared/model.ts';
 
@@ -36,6 +36,9 @@ export interface SessionState {
   connectionsRequired: boolean;
   /** Layout salvo, como veio na assinatura (objeto novo a cada sessão). */
   layout: UiLayout | null;
+  notes: UiNote[];
+  /** Desenhos como vieram na assinatura (depois, só a janela os muda). */
+  drawings: UiDrawing[];
   notice: string;
 }
 
@@ -58,6 +61,8 @@ class Session {
     connections: [],
     connectionsRequired: false,
     layout: null,
+    notes: [],
+    drawings: [],
     notice: '',
   };
   readonly #listeners = new Set<() => void>();
@@ -145,6 +150,8 @@ class Session {
       messages: this.#log.views(),
       connections: state.connections,
       layout: state.layout,
+      notes: state.notes,
+      drawings: state.drawings,
     });
   }
 
@@ -169,6 +176,15 @@ class Session {
         break;
       case 'connections':
         this.#set({ connections: n.params.connections });
+        break;
+      case 'note': {
+        const note = n.params.note;
+        const has = this.#state.notes.some((x) => x.id === note.id);
+        this.#set({ notes: has ? this.#state.notes.map((x) => (x.id === note.id ? note : x)) : [...this.#state.notes, note] });
+        break;
+      }
+      case 'note.removed':
+        this.#set({ notes: this.#state.notes.filter((x) => x.id !== n.params.id) });
         break;
     }
   }

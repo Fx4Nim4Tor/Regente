@@ -23,6 +23,8 @@ const sample = (): CanvasFile => ({
   ],
   connections: [[a, b]],
   viewport: { x: 5, y: 6, zoom: 0.75 },
+  notes: [],
+  drawings: [],
 });
 
 describe('canvas salvo do workspace', () => {

@@ -165,6 +165,26 @@ Feita. O painel de conversas deslizante já vinha da L1 (com o filtro por ligaç
 
 Verificado: `pnpm check` (292 testes; novos de unidade para o `@` e a lista de agentes) e `pnpm test:e2e` (novo: lista com ligados primeiro, filtro, chip "liga ao enviar", envio aparece no terminal do Líder, Líder e Dev ficam ligados, Ctrl+K no terminal do Dev, rascunho volta). **Não verificado:** com o Claude Code real (o envio usa o mesmo caminho de colar + Enter que o M1 já provou, mas pelo compositor não testei) e IME/tecla morta dentro do compositor.
 
+### Resultado da L6 (2026-11-26) [F]
+
+Feita. Desvio pedido por você: a nota **não é amarela**; segue o tema (branca no claro, preta no escuro), com título em maiúsculas e texto monoespaçado.
+
+**Notas**
+- Botão "Nova nota" cria a nota no meio da tela. Arrasta pelo cabeçalho; duplo clique no título renomeia; × apaga (com confirmação). Redimensionável quando selecionada. Rodapé mostra quem escreveu por último.
+- Ligar uma nota a um agente usa as mesmas bolinhas das ligações entre agentes. **A ligação é a permissão**: o agente só vê, lê e escreve as notas ligadas a ele; o humano vê todas. Nota inexistente e nota não ligada dão o mesmo erro (não revela o que não é dele).
+- CLI: `regente note` (lista as ligadas), `regente note read <título|id>`, `regente note write|append <título|id> [texto] [--stdin|--file]`. Texto começando com "- " (item de lista) é texto, não opção. Nova capacidade `note.write` vem no padrão dos agentes. A skill ensina os comandos.
+- O que o agente escreve aparece na nota na hora (se você não estiver digitando nela); o que você digita vai ao daemon 400 ms depois de parar.
+- Guardado: texto em `workspaces/<ws>/notes/<id>.md` (legível fora do app), título, lugar e ligações no `workspace.json`. Apagar a nota apaga o arquivo e as ligações dela.
+
+**Desenho**
+- Lápis com três formas (Livre, Seta, Retângulo) e "Aa" para texto. Traço livre com `perfect-freehand` (MIT). Esc volta a selecionar.
+- Os desenhos ficam por baixo dos nós e acompanham pan e zoom. No modo selecionar, clicar num desenho o escolhe (acerto por geometria) e Delete apaga.
+- Guardados no `workspace.json` (lista inteira, enviada 400 ms depois da última mudança).
+
+Bugs achados pelo e2e e corrigidos antes de fechar: o título como campo ocupava o cabeçalho e impedia arrastar a nota; o traço era descartado ao soltar o mouse (ref zerado antes do uso); o campo de texto perdia o foco logo ao aparecer; e `regente note append Plano "- item"` era lido como opção.
+
+Verificado: `pnpm check` (297 testes; novos: catálogo de métodos, notas na CLI com acesso só às ligadas, geometria do desenho) e `pnpm test:e2e` (novo: criar, renomear e ligar nota a um PowerShell; o agente lê e acrescenta pela CLI real e a nota atualiza; traço, seta e texto; escolher e apagar; tudo volta ao reabrir). **Não verificado:** com Claude Code real; tema escuro das notas só pela cor de fundo (não houve captura no escuro). **Atenção:** `pnpm desktop` só monta a CLI se ela faltar; depois de mudar a CLI, rode `pnpm build:cli` (aconteceu neste e2e).
+
 L1 a L2 já dão a **aparência** do Maestri. L3 a L5 dão o **comportamento**. Quem quiser só "parecer", pode parar em L2 e ainda ter o hub funcionando.
 
 ## 6. Mudanças por pacote

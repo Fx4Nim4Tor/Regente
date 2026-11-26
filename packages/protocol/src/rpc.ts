@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Attachment, Envelope, LIMITS, MessageKind, MessageStatus, Priority, ReplyStatus, Sender } from './envelope.ts';
 import { ExitCode } from './exit-codes.ts';
-import { MessageId, NodeId, NodeName, ThreadId, WorkspaceId } from './ids.ts';
+import { MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, ThreadId, WorkspaceId } from './ids.ts';
 import { HookEvent, NodeState, SelfStatus } from './states.ts';
 
 /**
@@ -25,7 +25,8 @@ export const Capability = z.enum([
 ]);
 export type Capability = z.infer<typeof Capability>;
 
-export const DEFAULT_CAPABILITIES: readonly Capability[] = ['ask', 'say', 'reply', 'notify'];
+/** Ler e escrever notas exige também a ligação com a nota no canvas (o humano vê todas). */
+export const DEFAULT_CAPABILITIES: readonly Capability[] = ['ask', 'say', 'reply', 'notify', 'note.write'];
 export const MAESTRO_CAPABILITIES: readonly Capability[] = [...DEFAULT_CAPABILITIES, 'check', 'recruit', 'dismiss', 'connect'];
 
 /**
@@ -82,6 +83,18 @@ export const ReplyInfo = z.strictObject({
 export type ReplyInfo = z.infer<typeof ReplyInfo>;
 
 const Empty = z.strictObject({});
+
+/** Nota por título (sem diferenciar maiúsculas) ou id `o_…`. */
+const NoteRef = z.string().trim().min(1).max(64);
+
+export const NoteInfo = z.strictObject({
+  id: NoteId,
+  title: NoteTitle,
+  chars: z.number().int(),
+  updated_at: z.string(),
+  updated_by: z.string().nullable(),
+});
+export type NoteInfo = z.infer<typeof NoteInfo>;
 const Queued = z.strictObject({ id: MessageId, thread: ThreadId, status: MessageStatus });
 
 /** Catálogo de métodos do MVP. Comandos das fases 2 e 3 entram aqui quando existirem. */
@@ -148,6 +161,19 @@ export const METHODS = {
   hook: {
     params: z.strictObject({ event: HookEvent, payload: z.record(z.string(), z.unknown()) }),
     result: z.strictObject({ ok: z.literal(true) }),
+  },
+  /** Notas ligadas a quem pergunta (o humano vê todas). */
+  'note.list': {
+    params: Empty,
+    result: z.strictObject({ notes: z.array(NoteInfo) }),
+  },
+  'note.read': {
+    params: z.strictObject({ note: NoteRef }),
+    result: z.strictObject({ note: NoteInfo, text: NoteText }),
+  },
+  'note.write': {
+    params: z.strictObject({ note: NoteRef, text: NoteText, mode: z.enum(['replace', 'append']).default('replace') }),
+    result: z.strictObject({ note: NoteInfo }),
   },
 } as const;
 

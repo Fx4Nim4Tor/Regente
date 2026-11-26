@@ -21,6 +21,8 @@ import {
   type NodeRef,
   type RpcResponse,
   type UiParamsOf,
+  type UiDrawing,
+  type UiNote,
   type UiPreset,
 } from '@regente/protocol';
 import {
@@ -40,6 +42,7 @@ import { UiServer } from './api/ui-server.ts';
 import type { MessageBus } from './bus/bus.ts';
 import { StaticDirectory } from './bus/directory.ts';
 import { openBus } from './bus/persist.ts';
+import { NoteStore } from './notes.ts';
 import { PtyManager, type PtySpawner, type SpawnSpec } from './pty/manager.ts';
 import type { PtySession } from './pty/session.ts';
 import { NodeRuntime, type RuntimeTimings } from './state/runtime.ts';
@@ -79,6 +82,9 @@ export interface DaemonOptions {
 
 /** Espera as mudanças pararem antes de gravar o canvas (arrastar um nó gera dezenas). */
 const SAVE_DEBOUNCE_MS = 400;
+/** Tamanho de uma nota nova no canvas. */
+const NOTE_W = 280;
+const NOTE_H = 240;
 
 /** Um tipo de nó que a UI pode criar. */
 export interface ExtraPreset {
@@ -130,6 +136,8 @@ export class Daemon {
   readonly root: string;
   readonly socketPath: string;
   readonly directory: StaticDirectory;
+  /** Notas do canvas (L6). */
+  readonly notes: NoteStore;
   readonly tokens = new TokenRegistry();
   readonly manager: PtyManager;
   #opts: DaemonOptions;
@@ -143,6 +151,7 @@ export class Daemon {
   #saveTimer: NodeJS.Timeout | null = null;
   #restoring = false;
   #stopping = false;
+  #drawings: UiDrawing[] = [];
   #ctx: ApiContext | null = null;
   #ui: UiServer | null = null;
   #claudePath: string | null | undefined;
@@ -159,6 +168,17 @@ export class Daemon {
     this.manager = new PtyManager(opts.spawner ? { spawner: opts.spawner } : {});
     this.workspace = opts.workspace ?? newId('workspace');
     this.#claudePath = opts.claudePath;
+    this.notes = new NoteStore(opts.persistCanvas ? { root: opts.root, ws: this.workspace } : null);
+    this.notes.onChange((e) => {
+      // Nota apagada leva junto as ligações dela.
+      if (e.type === 'removed') {
+        const gone = this.directory.connections().filter(([a, b]) => a === e.id || b === e.id);
+        for (const [a, b] of gone) this.directory.disconnect(a, b);
+        if (gone.length) this.#emitConnections();
+        this.#layout.delete(e.id);
+      }
+      this.#scheduleSave();
+    });
   }
 
   get humanName(): string {
@@ -182,10 +202,13 @@ export class Daemon {
 
   // ───────────────────────────── conexões (PLANO 6.1; docs/PLANO-LAYOUT-CANVAS.md, L3)
 
-  /** Liga dois nós. Com `requireConnections`, só nós ligados conversam (o humano fala com todos). */
+  /**
+   * Liga dois nós, ou um agente e uma nota. Com `requireConnections`, só nós ligados conversam
+   * (o humano fala com todos); e um agente só lê e escreve as notas ligadas a ele.
+   */
   connect(a: string, b: string): Array<[string, string]> {
     if (a === b) throw new Error('um nó não se conecta a si mesmo');
-    for (const id of [a, b]) if (!this.#nodes.has(id)) throw new Error(`nó inexistente: ${id}`);
+    for (const id of [a, b]) if (!this.#nodes.has(id) && !this.notes.has(id)) throw new Error(`nó inexistente: ${id}`);
     if (!this.directory.connected(a, b)) {
       this.directory.connect(a, b);
       this.#emitConnections();
@@ -240,6 +263,7 @@ export class Daemon {
       tokens: this.tokens,
       node: (id) => this.#nodes.get(id),
       humanName: this.humanName,
+      notes: this.notes,
     };
     this.#ctx = ctx;
     this.#server = new RpcServer(this.socketPath, (raw) => dispatch(ctx, raw));
@@ -274,9 +298,27 @@ export class Daemon {
     return { nodes: Object.fromEntries(this.#layout), viewport: this.#viewport };
   }
 
+  /** Nota nova na posição dada (pedido da UI). */
+  addNote(input: { title?: string | undefined; x: number; y: number }): UiNote {
+    const note = this.notes.add({ ...(input.title && { title: input.title }), by: this.humanName });
+    this.#layout.set(note.id, { x: input.x, y: input.y, w: NOTE_W, h: NOTE_H });
+    this.#scheduleSave();
+    return note;
+  }
+
+  drawings(): UiDrawing[] {
+    return this.#drawings;
+  }
+
+  /** A UI manda a lista inteira de desenhos quando ela para de mudar. */
+  setDrawings(list: UiDrawing[]): void {
+    this.#drawings = list;
+    this.#scheduleSave();
+  }
+
   /** A UI manda o layout quando ele para de mudar. Ids desconhecidos são ignorados. */
   setLayout(nodes: ReadonlyArray<{ node: string } & SavedRect>, viewport: SavedViewport | null): void {
-    for (const n of nodes) if (this.#nodes.has(n.node)) this.#layout.set(n.node, { x: n.x, y: n.y, w: n.w, h: n.h });
+    for (const n of nodes) if (this.#nodes.has(n.node) || this.notes.has(n.node)) this.#layout.set(n.node, { x: n.x, y: n.y, w: n.w, h: n.h });
     if (viewport) this.#viewport = viewport;
     this.#scheduleSave();
   }
@@ -298,8 +340,14 @@ export class Daemon {
           warnings.push(`não recriei ${n.name}: ${e instanceof Error ? e.message : String(e)}`);
         }
       }
-      for (const [a, b] of canvas.connections) if (this.#nodes.has(a) && this.#nodes.has(b)) this.directory.connect(a, b);
+      for (const n of canvas.notes) {
+        this.notes.restore(n.id, n.title);
+        if (n.layout) this.#layout.set(n.id, n.layout);
+      }
+      const known = (id: string) => this.#nodes.has(id) || this.notes.has(id);
+      for (const [a, b] of canvas.connections) if (known(a) && known(b)) this.directory.connect(a, b);
       this.#viewport = canvas.viewport;
+      this.#drawings = canvas.drawings;
     } finally {
       this.#restoring = false;
     }
@@ -331,7 +379,11 @@ export class Daemon {
         ...(layout && { layout }),
       });
     }
-    const saved = new Set(nodes.map((n) => n.id));
+    const notes = this.notes.all().map((n) => {
+      const layout = this.#layout.get(n.id);
+      return { id: n.id, title: n.title, ...(layout && { layout }) };
+    });
+    const saved = new Set([...nodes.map((n) => n.id), ...notes.map((n) => n.id)]);
     try {
       writeCanvas(this.root, this.workspace, {
         schemaVersion: CANVAS_SCHEMA_VERSION,
@@ -339,6 +391,8 @@ export class Daemon {
         nodes,
         connections: this.directory.connections().filter(([a, b]) => saved.has(a) && saved.has(b)),
         viewport: this.#viewport,
+        notes,
+        drawings: this.#drawings,
       });
     } catch (e) {
       console.error('regented: não consegui gravar o canvas:', e);

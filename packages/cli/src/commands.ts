@@ -47,6 +47,9 @@ export const USAGE = `regente ${REGENTE_VERSION} — talk to other agents throug
   regente inbox read <msgId> [--json]
   regente inbox wait [--timeout 10m] [--json]
   regente status <idle|working|blocked|review|done> [note]
+  regente note [list] [--json]                    notes connected to you on the canvas
+  regente note read <title|id> [--json]
+  regente note write|append <title|id> [text] [--stdin|--file F]
   regente debug [--json]
   regente hook <Event>          (internal: hooks pass JSON on stdin)
 
@@ -140,6 +143,44 @@ async function waitFor(client: RpcClient, id: string, timeoutMs: number) {
 type Command = (client: RpcClient, args: string[], io: CliIO, id: Identity) => Promise<ExitCode>;
 
 const COMMANDS: Record<string, Command> = {
+  /** Notas do canvas ligadas a você (L6): list, read, write, append. */
+  async note(client, args, io) {
+    const [sub = 'list', ...rest] = args;
+    if (sub === 'list') {
+      const { values } = parse(rest, JSON_OPT);
+      const r = await client.call('note.list', {});
+      if (values['json']) printJson(io, r);
+      else if (r.notes.length === 0) io.stdout('no connected notes\n');
+      else for (const n of r.notes) io.stdout(`${n.title}\t${n.chars} chars\t${n.updated_by ? `by ${n.updated_by}` : '-'}\n`);
+      return ExitCode.OK;
+    }
+    if (sub === 'read') {
+      const { values, positionals } = parse(rest, JSON_OPT);
+      const [ref] = positionals;
+      if (!ref) throw new CliError(ExitCode.USAGE, 'usage: regente note read <title|id>');
+      const r = await client.call('note.read', { note: ref });
+      if (values['json']) printJson(io, r);
+      else io.stdout(r.text.endsWith('\n') || r.text === '' ? r.text : `${r.text}\n`);
+      return ExitCode.OK;
+    }
+    if (sub === 'write' || sub === 'append') {
+      // Texto de nota começa muito com "- " (item de lista): isso é texto, não opção.
+      const { values, positionals } = parse(
+        rest.map((a, i) => (/^-[\s\d]/.test(a) && rest[i - 1] !== '--file' ? `\u0000${a}` : a)),
+        { ...TEXT_OPTS, ...JSON_OPT },
+      );
+      for (let i = 0; i < positionals.length; i++) if (positionals[i]!.startsWith('\u0000')) positionals[i] = positionals[i]!.slice(1);
+      const [ref, ...words] = positionals;
+      if (!ref) throw new CliError(ExitCode.USAGE, `usage: regente note ${sub} <title|id> [text]`);
+      const text = await bodyText(io, words, values);
+      const r = await client.call('note.write', { note: ref, text, mode: sub === 'append' ? 'append' : 'replace' });
+      if (values['json']) printJson(io, r);
+      else io.stderr(`${sub === 'append' ? 'appended to' : 'wrote'} ${r.note.title} (${r.note.chars} chars)\n`);
+      return ExitCode.OK;
+    }
+    throw new CliError(ExitCode.USAGE, `unknown note command: ${sub} (list, read, write, append)`);
+  },
+
   async whoami(client, args, io) {
     const { values } = parse(args, JSON_OPT);
     const r = await client.call('whoami', {});

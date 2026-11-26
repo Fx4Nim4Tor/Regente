@@ -1,7 +1,7 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { NodeId, NodeName } from '@regente/protocol';
+import { MAX_DRAWINGS, NodeId, NodeName, NoteId, NoteTitle, UiDrawing } from '@regente/protocol';
 import { workspaceDir } from './paths.ts';
 
 /**
@@ -32,14 +32,26 @@ export const SavedNode = z.strictObject({
 });
 export type SavedNode = z.infer<typeof SavedNode>;
 
+/** Nota: título e lugar aqui; o texto fica em `notes/<id>.md`, legível fora do app. */
+export const SavedNote = z.strictObject({ id: NoteId, title: NoteTitle, layout: SavedRect.optional() });
+export type SavedNote = z.infer<typeof SavedNote>;
+
+const Linkable = z.union([NodeId, NoteId]);
+
 export const CanvasFile = z.strictObject({
   schemaVersion: z.literal(CANVAS_SCHEMA_VERSION),
   id: z.string(),
   nodes: z.array(SavedNode).max(500),
-  connections: z.array(z.tuple([NodeId, NodeId])).max(5000),
+  /** Ligações entre agentes e entre agente e nota (L6). */
+  connections: z.array(z.tuple([Linkable, Linkable])).max(5000),
   viewport: SavedViewport.nullable(),
+  // L6; arquivos gravados antes não têm estes campos.
+  notes: z.array(SavedNote).max(500).default([]),
+  drawings: z.array(UiDrawing).max(MAX_DRAWINGS).default([]),
 });
-export type CanvasFile = z.infer<typeof CanvasFile>;
+export type CanvasFile = z.output<typeof CanvasFile>;
+/** Para gravar: notas e desenhos podem faltar. */
+export type CanvasFileInput = z.input<typeof CanvasFile>;
 
 export function canvasFile(root: string, ws: string): string {
   return join(workspaceDir(root, ws), 'workspace.json');
@@ -64,10 +76,36 @@ export function readCanvas(root: string, ws: string): { canvas: CanvasFile | nul
 }
 
 /** Grava por arquivo temporário + rename: um crash no meio não deixa o canvas pela metade. */
-export function writeCanvas(root: string, ws: string, canvas: CanvasFile): void {
-  const file = canvasFile(root, ws);
+export function writeCanvas(root: string, ws: string, canvas: CanvasFileInput): void {
+  atomicWrite(canvasFile(root, ws), JSON.stringify(CanvasFile.parse(canvas), null, 2) + '\n');
+}
+
+/** `notes/<id>.md`: o texto da nota, legível e editável fora do app. */
+export function noteFile(root: string, ws: string, note: string): string {
+  if (!NoteId.safeParse(note).success) throw new Error(`id de nota inválido: ${JSON.stringify(note)}`);
+  return join(workspaceDir(root, ws), 'notes', `${note}.md`);
+}
+
+/** Texto de uma nota; arquivo ausente = nota vazia. */
+export function readNoteText(root: string, ws: string, note: string): string {
+  try {
+    return readFileSync(noteFile(root, ws, note), 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+export function writeNoteText(root: string, ws: string, note: string, text: string): void {
+  atomicWrite(noteFile(root, ws, note), text);
+}
+
+export function removeNoteFile(root: string, ws: string, note: string): void {
+  rmSync(noteFile(root, ws, note), { force: true });
+}
+
+function atomicWrite(file: string, data: string): void {
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(CanvasFile.parse(canvas), null, 2) + '\n');
+  writeFileSync(tmp, data);
   renameSync(tmp, file);
 }

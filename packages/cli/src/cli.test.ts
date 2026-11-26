@@ -146,6 +146,33 @@ describe('regente (agentes)', () => {
   });
 });
 
+describe('regente note (L6)', () => {
+  it('agente só vê, lê e escreve notas ligadas a ele; o humano vê todas', async () => {
+    const plano = daemon.notes.add({ title: 'Plano', text: '- tarefa 1' });
+    daemon.notes.add({ title: 'Segredo do QA', text: 'x' });
+    daemon.connect(tokens['Dev']!.node, plano.id);
+
+    expect((await cli(['note'], agentEnv('Dev'))).out).toBe('Plano\t10 chars\t-\n');
+    expect((await cli(['note', 'list'], agentEnv('Líder'))).out).toBe('no connected notes\n');
+    expect((await cli(['note', 'list', '--json'], humanEnv())).out).toContain('Segredo do QA');
+
+    const read = await cli(['note', 'read', 'plano'], agentEnv('Dev'));
+    expect(read).toMatchObject({ code: ExitCode.OK, out: '- tarefa 1\n' });
+    const hidden = await cli(['note', 'read', 'Segredo do QA'], agentEnv('Dev'));
+    expect(hidden.code).toBe(ExitCode.TARGET_NOT_FOUND);
+    expect(hidden.err).toMatch(/não ligada/);
+
+    expect(await cli(['note', 'append', 'Plano', '--stdin'], agentEnv('Dev'), '- tarefa 2')).toMatchObject({ code: ExitCode.OK });
+    expect(daemon.notes.find('Plano')).toMatchObject({ text: '- tarefa 1\n- tarefa 2', updatedBy: 'Dev' });
+    expect(await cli(['note', 'write', 'Plano', 'tudo', 'feito'], agentEnv('Dev'))).toMatchObject({ code: ExitCode.OK, err: 'wrote Plano (10 chars)\n' });
+    expect(daemon.notes.find('Plano')?.text).toBe('tudo feito');
+    // Item de lista ("- ...") é texto, não opção.
+    expect(await cli(['note', 'append', 'Plano', '- item novo'], agentEnv('Dev'))).toMatchObject({ code: ExitCode.OK });
+    expect(daemon.notes.find('Plano')?.text).toBe('tudo feito\n- item novo');
+    expect((await cli(['note', 'write', 'Plano', 'x'], agentEnv('Líder'))).code).toBe(ExitCode.TARGET_NOT_FOUND);
+  });
+});
+
 describe('códigos de saída e erros', () => {
   it.each<[string, string[], ExitCode]>([
     ['alvo inexistente', ['ask', 'Ninguém', 'x', '--no-wait'], ExitCode.TARGET_NOT_FOUND],

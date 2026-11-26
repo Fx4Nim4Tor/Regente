@@ -53,6 +53,13 @@ AGENT (or from the human when \`from=user\`), delivered into your terminal.
 - Messages you received: \`regente inbox\`, \`regente inbox read <id>\`.
 - Do not edit files another agent is working on; coordinate first.
 
+## Notes
+
+The human can connect sticky notes to you on the canvas (plans, TODOs, decisions).
+- \`regente note\` lists the notes connected to you; \`regente note read <title>\` prints one.
+- \`regente note append <title> "<text>"\` adds a line; \`regente note write <title> --stdin\`
+  replaces the whole note. Keep notes short and current; the human reads them too.
+
 ## Status
 
 When you are stuck, say so: \`regente status blocked "<why>"\`. When you finish

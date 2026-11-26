@@ -1,0 +1,25 @@
+/** Ferramenta ativa do canvas (L6). Esc volta para "selecionar". */
+import { useSyncExternalStore } from 'react';
+
+export type Tool = 'select' | 'pen' | 'arrow' | 'rect' | 'text';
+
+let current: Tool = 'select';
+const listeners = new Set<() => void>();
+
+export function setTool(tool: Tool): void {
+  if (tool === current) return;
+  current = tool;
+  for (const fn of listeners) fn();
+}
+
+export function useTool(): Tool {
+  return useSyncExternalStore(
+    (fn) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    () => current,
+  );
+}
+
+export const isDrawTool = (t: Tool) => t === 'pen' || t === 'arrow' || t === 'rect';

@@ -3,7 +3,7 @@
  * workspace no canto superior esquerdo, ações no direito e zoom no canto inferior direito.
  * As conversas ficam num painel que desliza sobre o canvas.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import {
   Background,
   BackgroundVariant,
@@ -17,9 +17,14 @@ import {
   type Edge,
   type NodeChange,
 } from '@xyflow/react';
+import type { UiDrawing } from '@regente/protocol';
 import { activePairs, pairKey } from '../shared/model.ts';
 import { ChatPanel, type PairFilter } from './ChatPanel.tsx';
 import { Composer } from './Composer.tsx';
+import { DrawCapture, DrawingLayer } from './Drawings.tsx';
+import { NoteNode, type NoteFlowNode } from './NoteNode.tsx';
+import { useTool } from './tool-store.ts';
+import { pickDrawing } from '../shared/drawing.ts';
 import { Icon } from './Icon.tsx';
 import { NODE_H, NODE_W } from './canvas-layout.ts';
 import { TerminalLayer, TerminalNode, type TermFlowNode } from './TerminalNode.tsx';
@@ -27,7 +32,11 @@ import { Toolbar } from './Toolbar.tsx';
 import { session, useSession } from './session.ts';
 import { useTheme } from './theme.ts';
 
-const nodeTypes = { terminal: TerminalNode };
+const nodeTypes = { terminal: TerminalNode, note: NoteNode };
+
+type CanvasNode = TermFlowNode | NoteFlowNode;
+const NOTE_W = 280;
+const NOTE_H = 240;
 
 /** Espera o arrasto/zoom parar antes de mandar o layout ao daemon. */
 const LAYOUT_DEBOUNCE_MS = 400;
@@ -47,24 +56,71 @@ function Shell() {
   const s = useSession();
   const [theme, toggleTheme] = useTheme();
   const [chat, setChat] = useState(false);
-  const [flowNodes, setFlowNodes] = useState<TermFlowNode[]>([]);
+  const [flowNodes, setFlowNodes] = useState<CanvasNode[]>([]);
   const rf = useReactFlow();
   const known = useRef(0);
 
-  // Os nós do daemon viram nós do canvas: no lugar salvo (L4) ou, se novos, na próxima vaga.
+  // Agentes e notas do daemon viram nós do canvas: no lugar salvo (L4) ou, se novos, numa vaga
+  // (agente) ou no meio da tela (nota, onde o botão "Nova nota" a pediu).
   useEffect(() => {
     setFlowNodes((prev) => {
       const old = new Map(prev.map((n) => [n.id, n]));
-      return s.nodes.map((node, i): TermFlowNode => {
+      const terms = s.nodes.map((node, i): TermFlowNode => {
         const was = old.get(node.id);
-        if (was) return { ...was, data: { node } };
+        if (was?.type === 'terminal') return { ...was, data: { node } };
         const r = s.layout?.nodes[node.id];
         return r
           ? { id: node.id, type: 'terminal', position: { x: r.x, y: r.y }, width: r.w, height: r.h, data: { node } }
           : { id: node.id, type: 'terminal', position: slot(i), width: NODE_W, height: NODE_H, data: { node } };
       });
+      const notes = s.notes.map((note): NoteFlowNode => {
+        const was = old.get(note.id);
+        if (was?.type === 'note') return { ...was, data: { note } };
+        const r = s.layout?.nodes[note.id];
+        if (r) return { id: note.id, type: 'note', position: { x: r.x, y: r.y }, width: r.w, height: r.h, data: { note } };
+        const c = rf.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
+        return { id: note.id, type: 'note', position: { x: Math.round(c.x - NOTE_W / 2), y: Math.round(c.y - NOTE_H / 2) }, width: NOTE_W, height: NOTE_H, data: { note } };
+      });
+      return [...terms, ...notes];
     });
-  }, [s.nodes, s.layout]);
+  }, [s.nodes, s.notes, s.layout, rf]);
+
+  // Desenhos: a janela é a dona (o daemon só guarda); vão ao daemon quando param de mudar.
+  const [drawings, setDrawings] = useState<UiDrawing[]>([]);
+  const [draft, setDraft] = useState<UiDrawing | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
+  const fromSession = useRef(true);
+  useEffect(() => {
+    fromSession.current = true;
+    setDrawings(s.drawings);
+  }, [s.drawings]);
+  useEffect(() => {
+    if (fromSession.current) {
+      fromSession.current = false;
+      return undefined;
+    }
+    const t = setTimeout(() => session.request('drawings.set', { drawings }).catch((e: Error) => session.say(`não consegui salvar o desenho: ${e.message}`)), LAYOUT_DEBOUNCE_MS);
+    return () => clearTimeout(t);
+  }, [drawings]);
+  const tool = useTool();
+  const pickAt = useCallback(
+    (e: ReactMouseEvent) => {
+      const f = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+      setPicked(pickDrawing(drawings, f.x, f.y, 8 / rf.getZoom()));
+    },
+    [rf, drawings],
+  );
+  // Delete/Backspace apaga o desenho escolhido (fora de campos de texto e terminais).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!picked || (e.key !== 'Delete' && e.key !== 'Backspace')) return;
+      if ((e.target as Element).closest?.('input, textarea, [contenteditable="true"], .xterm')) return;
+      setDrawings((list) => list.filter((d) => d.id !== picked));
+      setPicked(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [picked]);
 
   // Ao abrir: volta ao enquadramento salvo. Depois, quando chega um agente, enquadra todos (até 100%).
   useEffect(() => {
@@ -94,7 +150,7 @@ function Shell() {
     if (geometry) saveLayout();
   }, [geometry, saveLayout]);
 
-  const onNodesChange = useCallback((changes: NodeChange<TermFlowNode>[]) => setFlowNodes((ns) => applyNodeChanges(changes, ns)), []);
+  const onNodesChange = useCallback((changes: NodeChange<CanvasNode>[]) => setFlowNodes((ns) => applyNodeChanges(changes, ns)), []);
   const focus = useCallback((id: string) => setFlowNodes((ns) => ns.map((n) => (n.selected === (n.id === id) ? n : { ...n, selected: n.id === id }))), []);
 
   // Ligações: o daemon é a fonte; a aresta sai do nó da esquerda para o da direita (sem laço).
@@ -126,6 +182,7 @@ function Shell() {
   return (
     <div className="app" data-platform={window.regente.platform}>
       <div className="canvas">
+        <DrawingLayer drawings={drawings} draft={draft} selected={picked} />
         <ReactFlow
           nodes={flowNodes}
           edges={edges}
@@ -133,6 +190,8 @@ function Shell() {
           onNodesChange={onNodesChange}
           onConnect={onConnect}
           onEdgeClick={openPair}
+          onPaneClick={pickAt}
+          panOnDrag={tool === 'select'}
           onMoveEnd={saveLayout}
           connectionMode={ConnectionMode.Loose}
           connectionRadius={36}
@@ -146,6 +205,13 @@ function Shell() {
         </ReactFlow>
         <TerminalLayer onFocus={focus} />
         <Composer />
+        <DrawCapture
+          onDraft={setDraft}
+          onCommit={(d) => {
+            setDrawings((list) => [...list, d]);
+            setPicked(null);
+          }}
+        />
         {s.nodes.length === 0 && (
           <p id="empty" className="empty">
             Nenhum agente ainda. Clique em <Icon name="terminal" size={15} /> na barra para criar um.

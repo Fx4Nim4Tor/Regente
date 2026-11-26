@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MessageKind, MessageStatus, ReplyStatus } from './envelope.ts';
-import { MessageId, NodeId, NodeName, ThreadId } from './ids.ts';
+import { MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, ThreadId } from './ids.ts';
 import { NodeState } from './states.ts';
 
 /**
@@ -27,6 +27,31 @@ export const UiPreset = z.strictObject({
 });
 export type UiPreset = z.infer<typeof UiPreset>;
 
+/**
+ * Desenho no canvas (L6), em coordenadas do canvas. `points` é plano (x0, y0, x1, y1…):
+ * traço livre = todos os pontos; seta e retângulo = início e fim; texto = posição.
+ */
+export const UiDrawing = z.strictObject({
+  id: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/),
+  kind: z.enum(['pen', 'arrow', 'rect', 'text']),
+  points: z.array(z.number().finite()).min(2).max(8000),
+  text: z.string().max(500).optional(),
+});
+export type UiDrawing = z.infer<typeof UiDrawing>;
+export const MAX_DRAWINGS = 2000;
+
+/** Nota como a UI a vê (o texto vai inteiro: notas são pequenas). */
+export interface UiNote {
+  id: string;
+  title: string;
+  text: string;
+  updatedAt: string;
+  /** Quem escreveu por último (nome do agente ou do humano). */
+  updatedBy: string | null;
+}
+
+const LayoutTarget = z.union([NodeId, NoteId]);
+
 export const UiParams = {
   'ui.hello': z.strictObject({ token: UI_TOKEN }),
   'ui.subscribe': z.strictObject({}),
@@ -44,13 +69,19 @@ export const UiParams = {
   }),
   'node.stop': z.strictObject({ node: NodeId }),
   /** Liga/desliga dois nós (sem direção). Com conexões obrigatórias, só ligados conversam. */
-  'connection.add': z.strictObject({ a: NodeId, b: NodeId }),
-  'connection.remove': z.strictObject({ a: NodeId, b: NodeId }),
+  'connection.add': z.strictObject({ a: LayoutTarget, b: LayoutTarget }),
+  'connection.remove': z.strictObject({ a: LayoutTarget, b: LayoutTarget }),
   /** Posição/tamanho dos nós e enquadramento, quando param de mudar; o daemon guarda para reabrir. */
   'layout.set': z.strictObject({
-    nodes: z.array(z.strictObject({ node: NodeId, x: z.number().finite(), y: z.number().finite(), w: z.number().finite().positive(), h: z.number().finite().positive() })).max(500),
+    nodes: z.array(z.strictObject({ node: LayoutTarget, x: z.number().finite(), y: z.number().finite(), w: z.number().finite().positive(), h: z.number().finite().positive() })).max(500),
     viewport: z.strictObject({ x: z.number().finite(), y: z.number().finite(), zoom: z.number().finite().positive() }).nullable(),
   }),
+  /** Nota nova na posição dada do canvas. */
+  'note.add': z.strictObject({ title: NoteTitle.optional(), x: z.number().finite(), y: z.number().finite() }),
+  'note.update': z.strictObject({ note: NoteId, title: NoteTitle.optional(), text: NoteText.optional() }),
+  'note.remove': z.strictObject({ note: NoteId }),
+  /** Todos os desenhos do canvas (substitui a lista). */
+  'drawings.set': z.strictObject({ drawings: z.array(UiDrawing).max(MAX_DRAWINGS) }),
 } as const;
 export type UiMethod = keyof typeof UiParams;
 export const UI_METHODS = Object.keys(UiParams) as UiMethod[];
@@ -121,6 +152,8 @@ export interface UiSubscribeResult {
   messages: UiMessage[];
   connections: UiConnection[];
   layout: UiLayout;
+  notes: UiNote[];
+  drawings: UiDrawing[];
 }
 
 /** Notificações do daemon para a UI. */
@@ -133,7 +166,9 @@ export type UiNotification =
   | { method: 'pty.exit'; params: { node: string; exitCode: number } }
   | { method: 'message'; params: { message: UiMessage } }
   /** Lista inteira a cada mudança (são poucas). */
-  | { method: 'connections'; params: { connections: UiConnection[] } };
+  | { method: 'connections'; params: { connections: UiConnection[] } }
+  | { method: 'note'; params: { note: UiNote } }
+  | { method: 'note.removed'; params: { id: string } };
 
 export type UiParamsOf<M extends UiMethod> = z.infer<(typeof UiParams)[M]>;
 

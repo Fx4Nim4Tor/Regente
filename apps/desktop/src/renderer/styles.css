@@ -104,9 +104,14 @@ button.primary {
   inset: 0;
 }
 
-.react-flow {
-  --xy-background-color: var(--canvas);
+/* O fundo fica no .canvas: os desenhos (L6) ficam entre ele e o xyflow. */
+.canvas {
   background: var(--canvas);
+}
+
+.react-flow {
+  --xy-background-color: transparent;
+  background: transparent;
 }
 
 .react-flow__node:focus-visible {
@@ -805,4 +810,159 @@ button.primary {
   background: transparent;
   font-variant-numeric: tabular-nums;
   padding: 0 2px;
+}
+
+/* ───────── nota (L6): segue o tema, branca no claro e preta no escuro */
+
+.note {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.react-flow__node.selected .note {
+  outline: 2px dashed var(--accent);
+  outline-offset: 3px;
+}
+
+.note-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 6px 2px 12px;
+  cursor: grab;
+}
+
+.note-title {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  font: 700 12px/1.3 'Cascadia Mono', Consolas, monospace;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.note-title:focus {
+  outline: none;
+  text-transform: none;
+}
+
+.note-remove {
+  width: 22px;
+  height: 22px;
+}
+
+.note-text {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 4px 12px 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  resize: none;
+  outline: none;
+  font: 13px/1.5 'Cascadia Mono', Consolas, monospace;
+}
+
+.note-text::placeholder {
+  color: var(--muted);
+}
+
+.note-foot {
+  padding: 0 12px 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* ───────── desenhos (L6) */
+
+.drawings {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.ink {
+  --ink: var(--text);
+}
+
+.ink.fill {
+  fill: var(--ink);
+}
+
+.ink.line {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ink.selected {
+  --ink: var(--accent);
+}
+
+text.ink {
+  font-family: 'Segoe Print', 'Comic Sans MS', var(--ui-font);
+  font-weight: 600;
+}
+
+.draw-capture {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  cursor: crosshair;
+}
+
+.draw-capture[data-tool='text'] {
+  cursor: text;
+}
+
+.draw-text {
+  position: absolute;
+  min-width: 160px;
+  padding: 0 4px;
+  border: 1px dashed var(--accent);
+  border-radius: 4px;
+  background: transparent;
+  font-family: 'Segoe Print', 'Comic Sans MS', var(--ui-font);
+  font-weight: 600;
+}
+
+.subtools {
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+  width: fit-content;
+  margin: 6px auto 0;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-float);
+}
+
+.subtool {
+  padding: 3px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font-size: 12px;
+}
+
+.subtool.active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
 }

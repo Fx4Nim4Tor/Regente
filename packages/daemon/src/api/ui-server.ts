@@ -253,6 +253,8 @@ class UiConnection {
           messages: d.bus.all().slice(-SUBSCRIBE_MESSAGES).map(toUiMessage),
           connections: toUiConnections(d.connections()),
           layout: d.layout(),
+          notes: d.notes.all(),
+          drawings: d.drawings(),
         };
         // Escutas antes de responder: nada que aconteça daqui em diante se perde.
         this.#offs.push(
@@ -267,6 +269,9 @@ class UiConnection {
             this.#notify({ method: 'message', params: { message: toUiMessage(current) } });
           }),
           d.onConnectionsChanged((list) => this.#notify({ method: 'connections', params: { connections: toUiConnections(list) } })),
+          d.notes.onChange((e) =>
+            this.#notify(e.type === 'note' ? { method: 'note', params: { note: e.note } } : { method: 'note.removed', params: { id: e.id } }),
+          ),
         );
         for (const n of d.nodes()) this.#watchNode(n);
         return result;
@@ -301,6 +306,21 @@ class UiConnection {
       case 'connection.remove': {
         const { a, b } = params as { a: string; b: string };
         return { connections: toUiConnections(d.disconnect(a, b)) };
+      }
+      case 'note.add':
+        return d.addNote(params as UiParamsOf<'note.add'>);
+      case 'note.update': {
+        const { note, title, text } = params as UiParamsOf<'note.update'>;
+        if (!d.notes.has(note)) throw new UiFailure(RpcErrorCode.NOT_FOUND, `nota inexistente: ${note}`);
+        return d.notes.update(note, { ...(title !== undefined && { title }), ...(text !== undefined && { text }) }, d.humanName);
+      }
+      case 'note.remove': {
+        const { note } = params as UiParamsOf<'note.remove'>;
+        return { ok: d.notes.remove(note) };
+      }
+      case 'drawings.set': {
+        d.setDrawings((params as UiParamsOf<'drawings.set'>).drawings);
+        return { ok: true };
       }
       case 'layout.set': {
         const { nodes, viewport } = params as UiParamsOf<'layout.set'>;

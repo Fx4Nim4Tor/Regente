@@ -217,6 +217,83 @@ describe('janela do Regente', () => {
     expect(await page.locator('#composer-input').innerText()).toBe('rascunho');
   });
 
+  it('notas e desenho: agente lê e escreve a nota ligada pela CLI; desenhos e nota voltam ao reabrir', async () => {
+    let page = await launch();
+    await addNode(page, 'Sh', 'shell');
+    await term(page, 'Sh').locator('.xterm-rows', { hasText: 'PS ' }).waitFor({ timeout: 30_000 });
+
+    // Nota nova (branca/preta conforme o tema), arrastada para o lado do terminal.
+    await page.click('button[aria-label="Nova nota"]');
+    const note = page.locator('.note');
+    await note.waitFor();
+    const head = (await note.locator('.note-head').boundingBox())!;
+    await page.mouse.move(head.x + 20, head.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(head.x + 520, head.y + 8, { steps: 10 });
+    await page.mouse.up();
+    await note.locator('.note-title').dblclick();
+    await note.locator('input.note-title').fill('Plano');
+    await note.locator('input.note-title').press('Enter');
+    await expect.poll(() => note.locator('.note-title').innerText()).toMatch(/^plano$/i);
+    await note.locator('.note-text').fill('- revisar o login');
+    expect(await note.evaluate((e) => getComputedStyle(e).backgroundColor)).toMatch(/^rgb\((255, 255, 255|27, 28, 32)\)$/);
+
+    // Liga o terminal à nota.
+    const a = (await panel(page, 'Sh').locator('xpath=..').locator('.react-flow__handle-right').boundingBox())!;
+    const b = (await note.locator('.react-flow__handle-left').boundingBox())!;
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 12 });
+    await page.mouse.up();
+    await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);
+    await page.waitForTimeout(600); // texto da nota vai ao daemon 400 ms depois
+
+    // O agente (PowerShell com a CLI de verdade) lê e acrescenta.
+    await term(page, 'Sh').click();
+    await page.keyboard.insertText('regente note read Plano; regente note append Plano "- feito pelo agente"');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => term(page, 'Sh').locator('.xterm-rows').innerText(), { timeout: 15_000 }).toMatch(/^- revisar o login$/m);
+    await expect.poll(() => note.locator('.note-text').inputValue(), { timeout: 15_000 }).toBe('- revisar o login\n- feito pelo agente');
+    expect(await note.locator('.note-foot').innerText()).toBe('editada por Sh');
+
+    // Desenho: traço livre, seta e texto numa área vazia; escolher e apagar um.
+    const box = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    const y0 = box.height - 170;
+    await page.click('button[aria-label="Desenhar"]');
+    await page.mouse.move(80, y0);
+    await page.mouse.down();
+    for (let i = 1; i <= 12; i++) await page.mouse.move(80 + i * 10, y0 + Math.sin(i / 2) * 20);
+    await page.mouse.up();
+    await page.click('.subtool:has-text("Seta")');
+    await page.mouse.move(260, y0);
+    await page.mouse.down();
+    await page.mouse.move(380, y0 - 40, { steps: 6 });
+    await page.mouse.up();
+    await page.click('button[aria-label="Texto"]');
+    await page.mouse.click(420, y0);
+    await page.keyboard.type('ideia');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => page.locator('.drawings [data-drawing]').count()).toBe(3);
+    expect(await page.locator('.drawings text').innerHTML()).toBe('ideia');
+    await page.click('button[aria-label="Selecionar"]');
+    await page.mouse.click(320, y0 - 20); // em cima da seta
+    await page.locator('.drawings .ink.selected').waitFor();
+    await page.keyboard.press('Delete');
+    await expect.poll(() => page.locator('.drawings [data-drawing]').count()).toBe(2);
+    await shot(page, 'notas-desenho');
+    await page.waitForTimeout(1200);
+
+    await app!.close();
+    app = undefined;
+    page = await launch(true);
+    await page.locator('.note').waitFor({ timeout: 20_000 });
+    expect(await page.locator('.note .note-text').inputValue()).toBe('- revisar o login\n- feito pelo agente');
+    expect(await page.locator('.note .note-title').getAttribute('title')).toBe('Duplo clique para renomear');
+    expect(await page.locator('.note .note-title').textContent()).toBe('Plano');
+    await expect.poll(() => page.locator('.drawings [data-drawing]').count()).toBe(2);
+    await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);
+  });
+
   it('reabrir o app devolve o mesmo canvas: agentes, ligação, posições, tamanho e zoom', async () => {
     let page = await launch();
     await addNode(page, 'Líder', 'fakeagent');

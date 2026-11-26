@@ -17,6 +17,12 @@ export {
 export {
   CANVAS_SCHEMA_VERSION,
   CanvasFile,
+  SavedNote,
+  noteFile,
+  readNoteText,
+  removeNoteFile,
+  writeNoteText,
+  type CanvasFileInput,
   SavedNode,
   SavedRect,
   SavedViewport,

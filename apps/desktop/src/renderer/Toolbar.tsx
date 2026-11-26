@@ -1,18 +1,40 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useReactFlow } from '@xyflow/react';
 import { Icon, type IconName } from './Icon.tsx';
 import { session, useSession } from './session.ts';
+import { isDrawTool, setTool, useTool } from './tool-store.ts';
 
 const SOON = 'Em breve';
 
-/** Barra flutuante do topo: ferramentas do canvas. Só "terminal" funciona na L1. */
+/** Barra flutuante do topo: ferramentas do canvas. Anexo e portal ainda não existem. */
 export function Toolbar() {
   const [adding, setAdding] = useState(false);
+  const current = useTool();
+  const rf = useReactFlow();
+  const drawing = isDrawTool(current);
+
+  // Esc volta a "selecionar" (fora de campos de texto, onde Esc tem outro uso).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !(e.target as Element).closest?.('input, textarea, [contenteditable="true"], .xterm')) setTool('select');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const addNote = () => {
+    setTool('select');
+    const c = rf.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
+    session.request('note.add', { x: Math.round(c.x - 140), y: Math.round(c.y - 120) }).catch((e: Error) => session.say(`não consegui criar a nota: ${e.message}`));
+  };
+
   const tool = (icon: IconName, title: string, extra: { active?: boolean; onClick?: () => void; label?: string } = {}) => (
     <button
       className={`tool${extra.active ? ' active' : ''}`}
       title={extra.onClick ? title : `${title} (${SOON})`}
       aria-label={title}
-      disabled={!extra.onClick && !extra.active}
+      aria-pressed={extra.onClick ? !!extra.active : undefined}
+      disabled={!extra.onClick}
       onClick={extra.onClick}
     >
       {extra.label ? <span className="tool-label">{extra.label}</span> : <Icon name={icon} />}
@@ -21,14 +43,29 @@ export function Toolbar() {
   return (
     <div className="toolbar-wrap no-drag">
       <div className="toolbar" role="toolbar" aria-label="Ferramentas">
-        {tool('select', 'Selecionar', { active: true })}
+        {tool('select', 'Selecionar', { active: current === 'select', onClick: () => setTool('select') })}
         {tool('terminal', 'Novo terminal', { onClick: () => setAdding((v) => !v), active: adding })}
-        {tool('note', 'Nova nota')}
+        {tool('note', 'Nova nota', { onClick: addNote })}
         {tool('clip', 'Anexar')}
-        {tool('select', 'Texto', { label: 'Aa' })}
-        {tool('pencil', 'Desenhar')}
+        {tool('select', 'Texto', { label: 'Aa', active: current === 'text', onClick: () => setTool('text') })}
+        {tool('pencil', 'Desenhar', { active: drawing, onClick: () => setTool(drawing ? 'select' : 'pen') })}
         {tool('globe', 'Novo portal')}
       </div>
+      {drawing && (
+        <div className="subtools" role="toolbar" aria-label="Forma">
+          {(
+            [
+              ['pen', 'Livre'],
+              ['arrow', 'Seta'],
+              ['rect', 'Retângulo'],
+            ] as const
+          ).map(([t, label]) => (
+            <button key={t} className={`subtool${current === t ? ' active' : ''}`} aria-pressed={current === t} onClick={() => setTool(t)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
       {adding && <AddPopover onClose={() => setAdding(false)} />}
     </div>
   );

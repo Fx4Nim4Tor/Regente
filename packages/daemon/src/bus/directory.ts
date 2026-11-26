@@ -18,6 +18,8 @@ export interface NodeDirectory {
   reachable(from: Sender): DirectoryNode[];
   /** `target`: id `n_…`, `Nome` (no workspace do remetente) ou `Nome@w_…`. */
   resolve(from: Sender, target: string): Resolution;
+  /** Há ligação entre os dois (nós ou nó e nota)? */
+  connected(a: string, b: string): boolean;
 }
 
 export interface StaticDirectoryOptions {

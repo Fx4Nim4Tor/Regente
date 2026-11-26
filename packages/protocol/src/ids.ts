@@ -10,6 +10,7 @@ export const ID_PREFIXES = {
   connection: 'c_',
   thread: 't_',
   message: 'm_',
+  note: 'o_',
 } as const;
 
 export type IdKind = keyof typeof ID_PREFIXES;
@@ -69,6 +70,14 @@ export const NodeId = idSchema('node');
 export const ConnectionId = idSchema('connection');
 export const ThreadId = idSchema('thread');
 export const MessageId = idSchema('message');
+export const NoteId = idSchema('note');
+
+/** Título de nota: curto, sem caracteres de controle (aparece em `regente note list`). */
+export const NoteTitle = z.string().trim().min(1).max(60).regex(/^[^p{Cc}p{Cf}]+$/u, 'título com caractere proibido');
+
+/** Texto de uma nota (Markdown). */
+export const NOTE_MAX_CHARS = 64 * 1024;
+export const NoteText = z.string().max(NOTE_MAX_CHARS);
 
 /**
  * Nome exibido de um nó. Não pode conter caracteres de controle nem `@ [ ] " =`,

@@ -75,13 +75,15 @@ export function TerminalNode({ data, selected }: NodeProps<TermFlowNode>) {
 }
 
 export function TerminalLayer({ onFocus }: { onFocus: (id: string) => void }) {
-  const nodes = useNodes<TermFlowNode>();
+  const nodes = useNodes();
   const { x, y, zoom } = useViewport();
+  // Notas também tampam terminais que ficam atrás delas.
   const stack = occlusion(nodes, zoom);
+  const terms = nodes.filter((n): n is TermFlowNode => n.type === 'terminal');
   // Ordem do DOM fixa (mover um xterm no DOM tira o foco do teclado); a pilha é por z-index.
   return (
     <div className="term-layer">
-      {nodes.map((n) => (
+      {terms.map((n) => (
         <TermView key={n.id} flow={n} x={x} y={y} zoom={zoom} onFocus={onFocus} stack={stack.get(n.id)} />
       ))}
     </div>

@@ -8,15 +8,18 @@ import {
   type MethodName,
   type NodeRef,
   type NodeState,
+  type NoteInfo,
   type ParsedParamsOf,
   type PeerInfo,
   type ResultOf,
   type RpcResponse,
   type Sender,
+  type UiNote,
 } from '@regente/protocol';
 import type { MessageBus } from '../bus/bus.ts';
 import type { NodeDirectory } from '../bus/directory.ts';
 import { BusError } from '../bus/errors.ts';
+import { NoteError, type NoteStore } from '../notes.ts';
 import type { NodeRuntime } from '../state/runtime.ts';
 import type { Principal, TokenRegistry } from './tokens.ts';
 
@@ -49,10 +52,11 @@ export interface ApiContext {
   node(nodeId: string): NodeInfo | undefined;
   /** Nome do humano no cabeçalho do painel (nos terminais aparece como `user`). */
   humanName: string;
+  notes: NoteStore;
 }
 
 /** Capacidade exigida por método; os ausentes são livres para qualquer identidade autenticada. */
-const REQUIRES: Partial<Record<MethodName, Capability>> = { ask: 'ask', say: 'say', reply: 'reply' };
+const REQUIRES: Partial<Record<MethodName, Capability>> = { ask: 'ask', say: 'say', reply: 'reply', 'note.write': 'note.write' };
 
 /** Métodos que só fazem sentido para um nó (o humano não tem terminal nem hooks). */
 const NODE_ONLY = new Set<MethodName>(['reply', 'hook', 'status.set']);
@@ -149,7 +153,42 @@ const HANDLERS: { [M in MethodName]: Handler<M> } = {
     c.info?.runtime?.hook(p.event, p.payload);
     return { ok: true as const };
   },
+
+  // Notas (L6): o agente só vê e escreve as ligadas a ele no canvas; o humano, todas.
+  'note.list': (ctx, c) => ({ notes: ctx.notes.all().filter((n) => canUseNote(ctx, c, n.id)).map(noteInfo) }),
+
+  'note.read': (ctx, c, p) => {
+    const n = noteFor(ctx, c, p.note);
+    return { note: noteInfo(n), text: n.text };
+  },
+
+  'note.write': (ctx, c, p) => {
+    const n = noteFor(ctx, c, p.note);
+    const by = c.sender.name;
+    try {
+      const updated = p.mode === 'append' ? ctx.notes.append(n.id, p.text, by) : ctx.notes.update(n.id, { text: p.text }, by);
+      return { note: noteInfo(updated) };
+    } catch (e) {
+      if (e instanceof NoteError) throw new RpcFailure(e.reason === 'too_long' ? RpcErrorCode.REJECTED : RpcErrorCode.NOT_FOUND, e.message);
+      throw e;
+    }
+  },
 };
+
+function canUseNote(ctx: ApiContext, c: Caller, note: string): boolean {
+  return c.principal.kind === 'human' || ctx.directory.connected(c.principal.node, note);
+}
+
+/** Nota pelo título ou id; inexistente e não ligada dão o mesmo erro (não revela o que não é seu). */
+function noteFor(ctx: ApiContext, c: Caller, ref: string): UiNote {
+  const n = ctx.notes.find(ref);
+  if (!n || !canUseNote(ctx, c, n.id)) throw new RpcFailure(RpcErrorCode.NOT_FOUND, `nota inexistente ou não ligada a você: ${ref}`);
+  return n;
+}
+
+function noteInfo(n: UiNote): NoteInfo {
+  return { id: n.id, title: n.title, chars: n.text.length, updated_at: n.updatedAt, updated_by: n.updatedBy };
+}
 
 function stateOf(info: NodeInfo | undefined, alive: boolean): NodeState {
   if (!alive) return 'exited';
@@ -175,7 +214,6 @@ const ALL_CAPABILITIES: readonly Capability[] = [
   'connect',
   'keys',
   'interrupt',
-  'note.write',
 ];
 
 function callerFor(ctx: ApiContext, principal: Principal): Caller | null {
