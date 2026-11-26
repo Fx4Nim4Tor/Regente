@@ -93,6 +93,8 @@ export const UiParams = {
     model: z.string().max(128).optional(),
   }),
   'node.stop': z.strictObject({ node: NodeId }),
+  /** Encerra (se vivo) e tira o nó do canvas; as conversas ficam no disco. */
+  'node.remove': z.strictObject({ node: NodeId }),
   /** Liga/desliga dois nós (sem direção). Com conexões obrigatórias, só ligados conversam. */
   'connection.add': z.strictObject({ a: LayoutTarget, b: LayoutTarget }),
   'connection.remove': z.strictObject({ a: LayoutTarget, b: LayoutTarget }),
@@ -214,6 +216,7 @@ export interface UiSubscribeResult {
 export type UiNotification =
   | { method: 'node.added'; params: { node: UiNode } }
   | { method: 'node.state'; params: { node: UiNode } }
+  | { method: 'node.removed'; params: { id: string } }
   /** Tela inteira serializada (ao assinar); bytes de `pty.data` seguem a partir dela, sem buraco nem repetição. */
   | { method: 'pty.snapshot'; params: { node: string; data: string; cols: number; rows: number } }
   | { method: 'pty.data'; params: { node: string; data: string } }

@@ -118,6 +118,29 @@ describe('canvas salvo e recriado ao reabrir', () => {
   });
 });
 
+describe('remover agente (C1)', () => {
+  it('tira do canvas, das ligações e do arquivo, mesmo com o processo preso', { timeout: 15_000 }, async () => {
+    root = mkdtempSync(join(tmpdir(), 'regente-rm-'));
+    const first = await open();
+    const d = first.daemon;
+    const a = d.addFromPreset({ preset: 'fake', name: 'Preso' }).ref;
+    const b = d.addFromPreset({ preset: 'fake', name: 'Dev' }).ref;
+    d.connect(a.node, b.node);
+    first.spawned[0]!.stuck = true;
+    const removed: string[] = [];
+    d.onNodeRemoved((id) => removed.push(id));
+    await d.removeNode(a.node);
+    expect(removed).toEqual([a.node]);
+    expect(d.nodes().map((n) => n.ref.name)).toEqual(['Dev']);
+    expect(d.connections()).toEqual([]);
+    expect(d.layout().nodes[a.node]).toBeUndefined();
+    // O nome fica livre de novo.
+    expect(d.addFromPreset({ preset: 'fake', name: 'Preso' }).ref.node).not.toBe(a.node);
+    await close(d);
+    expect(readCanvas(root, ws).canvas!.nodes.map((n) => n.id)).not.toContain(a.node);
+  });
+});
+
 describe('workspaces (L7)', () => {
   it('cada workspace tem seus nós, notas, desenhos e enquadramento; tudo volta ao reabrir, no workspace aberto', async () => {
     root = mkdtempSync(join(tmpdir(), 'regente-ws-'));

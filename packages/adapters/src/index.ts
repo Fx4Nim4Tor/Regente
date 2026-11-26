@@ -7,8 +7,10 @@ export {
   claudeArgs,
   claudeEnv,
   claudeSettings,
+  claudeProjectKey,
   cliCommand,
   findClaude,
+  trustClaudeFolder,
   type ClaudeArgsOptions,
   type ClaudeSettingsOptions,
 } from './claude-code.ts';

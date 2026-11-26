@@ -176,6 +176,11 @@ class Session {
         this.#nodes.set(n.params.node.id, n.params.node);
         this.#set({ nodes: this.#terminalNodes() });
         break;
+      case 'node.removed':
+        this.#nodes.delete(n.params.id);
+        this.#queued.delete(n.params.id);
+        this.#set({ nodes: this.#terminalNodes() });
+        break;
       case 'pty.snapshot':
         this.#deliver(n.params.node, 'snapshot', n.params.data);
         break;

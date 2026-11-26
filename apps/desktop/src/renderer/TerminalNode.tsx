@@ -30,9 +30,10 @@ export function TerminalNode({ data, selected }: NodeProps<TermFlowNode>) {
   const look = STATE_LOOK[n.state];
   const preset = presets.find((p) => p.id === n.preset)?.label ?? n.preset;
 
-  const stop = () => {
-    if (!confirm(`Encerrar ${n.name}? O processo do agente será finalizado.`)) return;
-    session.request('node.stop', { node: n.id }).catch((e: Error) => session.say(`não consegui parar ${n.name}: ${e.message}`));
+  const remove = () => {
+    const alive = n.state !== 'exited';
+    if (!confirm(alive ? `Remover ${n.name}? O processo do agente será encerrado.` : `Remover ${n.name} do canvas?`)) return;
+    session.request('node.remove', { node: n.id }).catch((e: Error) => session.say(`não consegui remover ${n.name}: ${e.message}`));
   };
 
   return (
@@ -53,7 +54,7 @@ export function TerminalNode({ data, selected }: NodeProps<TermFlowNode>) {
           >
             <Icon name="compose" size={14} />
           </button>
-          <button className="icon-btn panel-stop nodrag" title="Encerrar o processo deste agente" disabled={n.state === 'exited'} onClick={stop}>
+          <button className="icon-btn panel-stop nodrag" title="Remover este agente do canvas" aria-label={`Remover ${n.name}`} onClick={remove}>
             <Icon name="close" size={14} />
           </button>
         </div>

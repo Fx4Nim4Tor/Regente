@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { ScreenMirror } from '../mirror/screen-mirror.ts';
 
 /** O mínimo de um PTY que o daemon usa (node-pty implementa isto). */
@@ -23,6 +24,19 @@ export class PtyGoneError extends Error {
 }
 
 type Listener<T> = (value: T) => void;
+
+/** Mata o processo e os filhos dele à força (último recurso do `kill`). */
+function forceKill(proc: PtyProcess): void {
+  try {
+    if (process.platform === 'win32' && proc.pid > 0) {
+      execFile('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { windowsHide: true }, () => {});
+    } else {
+      proc.kill('SIGKILL');
+    }
+  } catch {
+    // já saiu
+  }
+}
 
 /**
  * Um nó vivo: processo no PTY + espelho de tela alimentado com os mesmos bytes.
@@ -152,7 +166,11 @@ export class PtySession {
     });
   }
 
-  /** Encerra o processo e espera ele sair. */
+  /**
+   * Encerra o processo e espera ele sair. Se não sair na primeira metade do prazo (um TUI preso
+   * num diálogo, um filho segurando o console), força: no Windows `taskkill /T /F` na árvore
+   * inteira; nos outros, SIGKILL.
+   */
   async kill(timeoutMs = 5000): Promise<PtyExitInfo> {
     if (this.#exit) return this.#exit;
     try {
@@ -160,15 +178,17 @@ export class PtySession {
     } catch {
       // pode ter saído entre a checagem e o kill
     }
+    const exited = await this.#waitExit(timeoutMs / 2);
+    if (exited) return exited;
+    forceKill(this.#proc);
+    const late = await this.#waitExit(timeoutMs / 2);
+    if (late) return late;
+    throw new Error(`o nó ${this.id} não saiu em ${timeoutMs} ms`);
+  }
+
+  #waitExit(ms: number): Promise<PtyExitInfo | null> {
     let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`o nó ${this.id} não saiu em ${timeoutMs} ms`)), timeoutMs);
-    });
-    try {
-      return await Promise.race([this.#exitPromise, timeout]);
-    } finally {
-      clearTimeout(timer);
-    }
+    return Promise.race([this.#exitPromise, new Promise<null>((r) => (timer = setTimeout(() => r(null), ms)))]).finally(() => clearTimeout(timer));
   }
 
   /** Solta listeners e o espelho. Só depois que o processo saiu. */

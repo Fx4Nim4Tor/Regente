@@ -1,0 +1,168 @@
+# Plano: correções do canvas, portais, anexos, exportar e compartilhar
+
+## Contexto
+
+Depois da L7 (workspaces e andares) e do app empacotado, você listou o que falta para o uso real:
+confiança do Claude Code pedida à toa, terminal que não some ao apagar, ligações só pelas laterais e
+limitadas, criar terminal sem escolher o lugar, falta de navegador/celular/anexos, seleção múltipla,
+exportar um modelo de canvas e compartilhar o canvas ao vivo com outra pessoa (inclusive ligando os
+Claudes dos dois).
+
+As perguntas sobre compartilhamento, celular e anexos ficaram sem resposta; o plano usa as opções
+recomendadas (marcadas **[padrão]**). Dá para trocar qualquer uma antes da etapa correspondente.
+
+Ordem: primeiro o que incomoda no uso diário (C1, C2), depois exportar (C3), portais (C4), anexos (C5)
+e, por último, o compartilhamento ao vivo (C6), que é o maior e o de mais risco. Cada etapa termina com
+commit num branch `canvas-cN`, como nas anteriores.
+
+## C1. Terminais: confiança e apagar
+
+**Confiança automática.** Hoje o adaptador só *detecta* o diálogo "Do you trust the files in this
+folder?" (`packages/adapters/src/claude-code.ts:25`, tratado em `packages/daemon/src/state/runtime.ts:293`)
+e o nó fica "esperando você".
+- Ao criar um nó Claude Code pela UI (`Daemon.addClaudeCodeNode`, `packages/daemon/src/daemon.ts`),
+  marcar a pasta como confiável na config do Claude Code antes de lançar: `<CLAUDE_CONFIG_DIR ou ~>/.claude.json`,
+  `projects["<pasta>"].hasTrustDialogAccepted = true`, mexendo só nessa chave (ler, alterar, gravar
+  por temporário + rename; se o arquivo não existir ou não for JSON válido, não tocar).
+- Rede de segurança: nova regra de diálogo com `autoAnswer` no perfil (`packages/adapters/src/profile.ts`)
+  só para o diálogo de confiança de nós criados pela UI: o runtime manda Enter (opção "Yes, proceed").
+- **A verificar no início:** o nome exato da chave e o formato da pasta (barra, maiúsculas) no Claude Code
+  instalado; testar com o Claude real.
+
+**Apagar de verdade.** Hoje o × só encerra o processo e o nó fica cinza (`stopNode` marca `dismissed`).
+- × vira **Remover**: encerra (se vivo) e tira o nó do canvas. Novo `node.remove` no protocolo da UI
+  (`packages/protocol/src/ui.ts`), `Daemon.removeNode` (tira de `#nodes` e do layout, desfaz ligações,
+  `directory.setAlive(false)`; as conversas continuam no disco) e notificação `node.removed`
+  (`apps/desktop/src/renderer/session.ts`).
+- Investigar por que o processo não morre com o diálogo de confiança aberto (`PtySession.kill` no
+  Windows/conpty): matar a árvore de processos e esperar a saída com prazo; se não sair, remover mesmo assim.
+
+## C2. Canvas: ligar de qualquer lado, várias ligações, criar no lugar, seleção múltipla
+
+**Ligações.**
+- Bolinhas nos quatro lados de terminais e notas (`TerminalNode.tsx`, `NoteNode.tsx`), e soltar em
+  qualquer parte do nó liga (alvo = o nó todo).
+- Aresta "flutuante" (tipo de aresta próprio): sai e chega pelo lado mais próximo entre os dois nós, em
+  vez de sempre direita→esquerda (`App.tsx`, `edges`).
+- **Várias ligações no mesmo item:** reproduzir primeiro num e2e (nota ligada a 3 agentes; agente a 2
+  notas e 2 agentes). Suspeitas: a camada dos terminais (fora do xyflow) cobrindo as bolinhas, e
+  `connectionRadius`. O daemon já aceita várias (`StaticDirectory.connect`).
+
+**Criar no lugar escolhido.** Botão de terminal entra no modo "posicionar" (cursor de mira, Esc
+cancela): clique = tamanho padrão, arrastar = retângulo. Aí abre o formulário (nome, tipo, pasta,
+modelo) ancorado ali. `node.add` ganha `layout` opcional (`x, y, w, h`) e o daemon grava no layout
+antes de avisar a UI. Mesmo modo para nota e, depois, portal e anexo (`Toolbar.tsx`, `tool-store.ts`).
+
+**Seleção múltipla.**
+- Arrastar no fundo com Shift (ou com a ferramenta Selecionar e Ctrl) desenha um retângulo; Ctrl+clique
+  soma/tira. Arrastar um selecionado move o grupo. Hoje clicar no terminal força seleção única
+  (`focus` em `App.tsx`): respeitar Ctrl/Shift.
+- Delete/Backspace remove o que estiver selecionado (agentes com confirmação, notas, desenhos), usando
+  `node.remove`, `note.remove` e a lista de desenhos.
+
+## C3. Exportar e importar um modelo
+
+- "Exportar workspace" no menu do workspace (`Workspaces.tsx`) gera um arquivo `.regente.json`:
+  nome, cor, agentes (nome, tipo, modelo, papel, posição/tamanho), notas (título e texto), ligações,
+  desenhos, portais (URL e aparelho) e anexos pequenos embutidos.
+- **Sem nada pessoal:** sem pasta, sessão do Claude, conversas, tokens ou caminhos.
+- "Importar" (no "+" do trilho): escolhe o arquivo, pergunta a pasta do projeto e cria um workspace
+  novo com agentes novos, usando o Claude Code de quem importa (`Daemon.addWorkspace` + `addFromPreset`).
+- Esquema com versão e zod em `packages/storage` (como `canvas-file.ts`); ids novos na importação.
+
+## C4. Portal: navegador e modo celular **[padrão: navegador em modo celular]**
+
+- Novo tipo de nó `portal` com barra de endereço, voltar/avançar/recarregar. Usa a tag `<webview>` do
+  Electron na camada de tela, como os terminais (assim a sobreposição e o recorte da L2 continuam valendo).
+  Sessão própria (`partition: persist:portal`), sem Node, sem preload. Liberar só esse caso em
+  `will-attach-webview` (`apps/desktop/src/main/main.ts`), que hoje recusa tudo.
+- Modo celular: aparelhos prontos (iPhone, Pixel, iPad) com moldura, tamanho de tela, user agent e toque;
+  girar retrato/paisagem.
+- Agentes ligados ao portal o controlam pela CLI: `regente portal <nome> open <url> | read | screenshot |
+  click | type`. Caminho: daemon → ponte da UI → processo principal, que usa o `webContents` da webview.
+  Só para agentes ligados (a regra da L3).
+- Guardado no `workspace.json` (URL, aparelho); entra na exportação.
+- Emulador Android de verdade fica fora desta etapa.
+
+## C5. Anexos **[padrão: arquivos e páginas]**
+
+- Botão Anexar (hoje desabilitado) e arrastar arquivos para o canvas criam um nó `anexo`: imagem,
+  PDF (visualizador do Chromium), Markdown/texto/código com prévia. O arquivo é copiado para
+  `workspaces/<ws>/attachments/`.
+- Colar uma URL no canvas cria um portal com a página.
+- Agentes ligados leem com `regente attach list | read <nome>` (texto, ou o caminho do arquivo).
+
+## C6. Compartilhar ao vivo **[padrão: conexão direta com convite]**
+
+É a maior etapa; antes dela escrevo um ADR curto (`docs/ADR-002-compartilhar.md`) com protocolo e
+riscos.
+
+- **Anfitrião:** "Compartilhar workspace" gera um convite (endereço, porta, token e impressão do
+  certificado). O app abre um servidor WebSocket com TLS (certificado próprio, conferido pela impressão
+  no convite). Funciona na mesma rede ou por VPN (Tailscale/ZeroTier). Sem servidor na nuvem.
+- **Convidado:** "Entrar com convite" no trilho; o workspace remoto aparece no trilho com marca de remoto.
+- **Papéis:** *ver* (só assina) ou *editar* (mexe em canvas, notas, ligações e desenhos).
+  **[padrão]** Digitar nos terminais do anfitrião exige liberar terminal por terminal, porque isso
+  executa comandos no computador dele.
+- **Protocolo:** o mesmo JSON-RPC da ponte da UI, filtrado por papel e limitado ao workspace
+  compartilhado. Telas dos terminais pelo mesmo `pty.snapshot`/`pty.data`. Presença: quem está conectado
+  e o cursor de cada um.
+- **Ligar os Claudes:** o editor pode pôr o próprio Claude (rodando no computador dele) no canvas do
+  anfitrião. Ele vira um nó externo no barramento do anfitrião (`Daemon.addExternalNode` já existe), e as
+  mensagens vão e voltam pela conexão. A regra de ligação vale igual.
+- **Segurança:** o token expira; dá para revogar e expulsar; aviso visível enquanto compartilha; nada
+  sai sem o anfitrião ligar o compartilhamento.
+
+## Arquivos principais
+
+- Protocolo: `packages/protocol/src/ui.ts` (`node.add.layout`, `node.remove`, portal, anexo, compartilhar)
+- Daemon: `packages/daemon/src/daemon.ts`, `api/ui-server.ts`, `state/runtime.ts`; novos `portals.ts`,
+  `attachments.ts`, `share/`
+- Adaptador: `packages/adapters/src/claude-code.ts`, `profile.ts`
+- Storage: `canvas-file.ts` (portais, anexos), novo `template-file.ts`
+- CLI: `packages/cli/src/commands.ts` (`portal`, `attach`); skill: `packages/skills/src/regente-skill.ts`
+- UI: `App.tsx`, `TerminalNode.tsx`, `NoteNode.tsx`, `Toolbar.tsx`, `Workspaces.tsx`; novos
+  `PortalNode.tsx`, `AttachmentNode.tsx`, `FloatingEdge.tsx`
+- Electron: `apps/desktop/src/main/main.ts` (webview, controle do portal, servidor de compartilhamento)
+
+## Verificação
+
+- Cada etapa: `pnpm check` e `pnpm test:e2e` com testes novos.
+  - **C1:** criar Claude real numa pasta nova não pede confiança (`REGENTE_REAL_CLAUDE=1`); remover tira
+    o nó mesmo com diálogo aberto.
+  - **C2:** ligar por cima, por baixo e soltando no meio; uma nota ligada a 3 agentes; criar arrastando
+    um retângulo; selecionar 3 itens com retângulo, mover e apagar.
+  - **C3:** exportar, importar em outra pasta de dados, conferir que não há caminho nem sessão no arquivo.
+  - **C4:** portal abre uma página local, modo iPhone muda o tamanho e o user agent; agente ligado lê o
+    texto pela CLI.
+  - **C5:** anexar imagem e PDF; agente lê o texto.
+  - **C6:** duas instâncias na mesma máquina (`REGENTE_HOME` diferentes): convidado vê, edita a nota, é
+    recusado ao digitar sem liberação, liga o próprio agente e troca mensagem com um agente do anfitrião;
+    revogar derruba.
+- Depois de cada etapa, reempacotar (`pnpm package`) e abrir o `.exe`.
+- Registro do resultado de cada etapa em `docs/PLANO-LAYOUT-CANVAS.md`, como nas anteriores.
+
+## Resultados
+
+### C1 (2026-11-26) [F]
+
+Feita.
+
+- **Confiança:** ao criar um agente Claude Code pelo app, a pasta é marcada como confiável em
+  `~/.claude.json` (ou `$CLAUDE_CONFIG_DIR/.claude.json`), em `projects["C:/…"].hasTrustDialogAccepted`,
+  o mesmo que o diálogo grava. Só essa chave muda; arquivo ausente ou inválido não é tocado; pasta já
+  confiável (ou dentro de uma) não é regravada. Só o app faz isso (`trustClaudeFolders` em `regented`);
+  os testes não tocam no seu arquivo.
+- **Desvio do plano:** não há resposta automática ao diálogo (a "rede de segurança"). Os diálogos do
+  adaptador continuam nunca sendo aceitos sozinhos; se a marca falhar, o Claude pergunta como antes.
+- **Remover:** o × agora remove o agente do canvas (encerra, desfaz ligações, esquece a posição, libera o
+  nome; as conversas ficam no disco). Novo `node.remove` e notificação `node.removed`.
+- **Por que ficava cinza:** o encerramento esperava o processo sair e desistia em 5 s (o Claude preso no
+  diálogo não saía). Agora, se não sair na metade do prazo, força com `taskkill /T /F` na árvore (SIGKILL
+  fora do Windows); e o nó sai da lista mesmo se o processo resistir.
+
+Verificado: `pnpm check` e `pnpm test:e2e` (8 passaram; numa rodada anterior, logo depois do teste com o
+Claude real, o compositor e o andar falharam uma vez e não se repetiram). Testes novos: confiança
+(grava só a chave, não regrava, não cria arquivo, formato da chave), remover com processo preso, e no e2e
+o × tirando agente e ligação. **Com o Claude Code real (2.1.301):** pasta nova pediu confiança; pasta
+marcada não pediu. As entradas das pastas temporárias foram apagadas do seu `~/.claude.json` depois.

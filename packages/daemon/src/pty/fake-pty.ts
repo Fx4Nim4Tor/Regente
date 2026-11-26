@@ -3,7 +3,8 @@ import type { PtyProcess } from './session.ts';
 
 /** PTY de mentira: registra o que o daemon escreve e deixa o teste emitir saída e saída do processo. */
 export class FakePty implements PtyProcess {
-  readonly pid = 4242;
+  /** Nunca um pid real: o `kill` forçado (taskkill) ignora pid ≤ 0. */
+  readonly pid = -1;
   written: string[] = [];
   size: [number, number];
   killed = false;
@@ -30,8 +31,11 @@ export class FakePty implements PtyProcess {
   resize(c: number, r: number) {
     this.size = [c, r];
   }
-  kill() {
+  /** Simula um processo preso (ex.: TUI num diálogo): ignora o kill comum; só SIGKILL o derruba. */
+  stuck = false;
+  kill(signal?: string) {
     this.killed = true;
+    if (this.stuck && signal !== 'SIGKILL') return;
     queueMicrotask(() => this.emitExit(1));
   }
   emit(d: string) {

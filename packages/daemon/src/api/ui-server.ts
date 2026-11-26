@@ -275,6 +275,7 @@ class UiConnection {
           d.notes.onChange((e) =>
             this.#notify(e.type === 'note' ? { method: 'note', params: { note: e.note } } : { method: 'note.removed', params: { id: e.id } }),
           ),
+          d.onNodeRemoved((id) => this.#notify({ method: 'node.removed', params: { id } })),
           d.onWorkspacesChanged((workspaces, active) => this.#notify({ method: 'workspaces', params: { workspaces, active } })),
         );
         for (const n of d.nodes()) this.#watchNode(n);
@@ -301,6 +302,12 @@ class UiConnection {
       case 'node.stop': {
         const { node } = params as { node: string };
         await d.stopNode(node);
+        return { ok: true };
+      }
+      case 'node.remove': {
+        const { node } = params as UiParamsOf<'node.remove'>;
+        if (!d.node(node)) throw new UiFailure(RpcErrorCode.NOT_FOUND, `nó inexistente: ${node}`);
+        await d.removeNode(node);
         return { ok: true };
       }
       case 'connection.add': {

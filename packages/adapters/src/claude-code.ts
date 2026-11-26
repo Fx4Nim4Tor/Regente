@@ -1,6 +1,6 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import type { HookEvent } from '@regente/protocol';
 import type { AgentProfile } from './profile.ts';
 
@@ -117,6 +117,46 @@ export function claudeEnv(base: Record<string, string | undefined>, configDir?: 
   }
   if (configDir) out['CLAUDE_CONFIG_DIR'] = configDir;
   return out;
+}
+
+/** Chave de pasta em `projects` do `.claude.json`: absoluta, com `/` e a letra do drive em maiúscula (como o Claude Code grava). */
+export function claudeProjectKey(dir: string): string {
+  const abs = resolve(dir).replace(/\\/g, '/').replace(/\/+$/, '');
+  return /^[a-z]:/.test(abs) ? abs[0]!.toUpperCase() + abs.slice(1) : abs;
+}
+
+/**
+ * Marca a pasta como confiável no Claude Code, como o diálogo "Do you trust the files in this
+ * folder?" faria: `projects["<pasta>"].hasTrustDialogAccepted = true` em `<config>/.claude.json`
+ * (`CLAUDE_CONFIG_DIR`) ou `~/.claude.json`. Quem cria o agente numa pasta já está confiando nela.
+ *
+ * Mexe só nessa chave e grava por arquivo temporário + rename. Não toca no arquivo se ele não
+ * existir, não for JSON válido, ou se a pasta (ou uma pasta acima) já for confiável.
+ * Devolve se gravou.
+ */
+export function trustClaudeFolder(dir: string, configDir?: string): boolean {
+  const file = configDir ? join(configDir, '.claude.json') : join(homedir(), '.claude.json');
+  let config: { projects?: Record<string, { hasTrustDialogAccepted?: boolean } & Record<string, unknown>> } & Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return false;
+    config = parsed as typeof config;
+  } catch {
+    return false;
+  }
+  const key = claudeProjectKey(dir);
+  const projects = config.projects && typeof config.projects === 'object' ? config.projects : {};
+  const lower = key.toLowerCase();
+  const trusted = Object.entries(projects).some(([k, v]) => {
+    const p = k.toLowerCase();
+    return v?.hasTrustDialogAccepted === true && (p === lower || lower.startsWith(p.endsWith('/') ? p : `${p}/`));
+  });
+  if (trusted) return false;
+  config.projects = { ...projects, [key]: { ...projects[key], hasTrustDialogAccepted: true } };
+  const tmp = `${file}.regente-${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(config, null, 2));
+  renameSync(tmp, file);
+  return true;
 }
 
 /** Acha o executável do Claude Code: PATH, depois o instalador nativo (`~/.local/bin`). */

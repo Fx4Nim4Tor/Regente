@@ -190,6 +190,16 @@ describe('janela do Regente', () => {
     await page.locator('#pair-filter .pair-off').waitFor();
     await page.click('#pair-filter .icon-btn');
     await page.locator('.msg', { hasText: 'só para o Dev' }).first().waitFor();
+
+    // C1: × remove o agente do canvas (não fica cinza), com a ligação junto.
+    await page.click('#toggle-chat');
+    await link(page, 'Líder', 'Dev');
+    page.once('dialog', (d) => void d.accept());
+    await panel(page, 'Dev').locator('.panel-stop').click();
+    await expect.poll(() => panel(page, 'Dev').count(), { timeout: 15_000 }).toBe(0);
+    expect(await term(page, 'Dev').count()).toBe(0);
+    expect(await edge.count()).toBe(0);
+    expect(await panel(page, 'Líder').count()).toBe(1);
   });
 
   it('compositor: @ vira chip, envia ao terminal, liga o mencionado; Ctrl+K e rascunho por terminal', async () => {

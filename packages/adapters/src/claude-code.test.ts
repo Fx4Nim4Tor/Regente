@@ -1,5 +1,8 @@
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CLAUDE_CODE_PROFILE, claudeArgs, claudeEnv, claudeSettings, cliCommand } from './claude-code.ts';
+import { CLAUDE_CODE_PROFILE, claudeArgs, claudeEnv, claudeProjectKey, claudeSettings, cliCommand, trustClaudeFolder } from './claude-code.ts';
 
 describe('adaptador Claude Code', () => {
   it('monta a linha de comando de sessão nova e de retomada', () => {
@@ -58,5 +61,49 @@ describe('adaptador Claude Code', () => {
     expect(reasons('Do you trust the files in this folder?')).toEqual(['Claude Code: confiar nesta pasta?']);
     expect(reasons('Select login method:')).toEqual(['Claude Code: login necessário']);
     expect(reasons('❯ Try "create a util logging.py"')).toEqual([]);
+  });
+});
+
+describe('confiar na pasta do agente (C1)', () => {
+  const tmp = () => mkdtempSync(join(tmpdir(), 'regente-trust-'));
+
+  it('grava só hasTrustDialogAccepted da pasta, mantendo o resto do arquivo', () => {
+    const dir = tmp();
+    try {
+      const file = join(dir, '.claude.json');
+      writeFileSync(file, JSON.stringify({ numStartups: 3, projects: { 'C:/outro': { allowedTools: ['x'] } } }));
+      const proj = join(dir, 'Projeto');
+      expect(trustClaudeFolder(proj + sep, dir)).toBe(true);
+      const saved = JSON.parse(readFileSync(file, 'utf8'));
+      expect(saved).toEqual({
+        numStartups: 3,
+        projects: { 'C:/outro': { allowedTools: ['x'] }, [claudeProjectKey(proj)]: { hasTrustDialogAccepted: true } },
+      });
+      // Já confiável (ela ou uma pasta acima): não grava de novo.
+      expect(trustClaudeFolder(proj, dir)).toBe(false);
+      expect(trustClaudeFolder(join(proj, 'sub'), dir)).toBe(false);
+      expect(trustClaudeFolder(proj + '-outro', dir)).toBe(true); // prefixo do nome não é pasta acima
+      expect(readdirSync(dir)).toEqual(['.claude.json']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('não cria nem estraga um arquivo que não existe ou não é JSON', () => {
+    const dir = tmp();
+    try {
+      expect(trustClaudeFolder('C:/x', dir)).toBe(false);
+      expect(readdirSync(dir)).toEqual([]);
+      writeFileSync(join(dir, '.claude.json'), '{quebrado');
+      expect(trustClaudeFolder('C:/x', dir)).toBe(false);
+      expect(readFileSync(join(dir, '.claude.json'), 'utf8')).toBe('{quebrado');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('chave como o Claude Code grava: barras normais, drive maiúsculo, sem barra final', () => {
+    if (process.platform === 'win32') expect(claudeProjectKey('c:\\Users\\Eu\\')).toBe('C:/Users/Eu');
+    else expect(claudeProjectKey('/home/eu/')).toBe('/home/eu');
   });
 });

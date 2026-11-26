@@ -9,6 +9,7 @@ import {
   claudeEnv,
   claudeSettings,
   findClaude,
+  trustClaudeFolder,
   type AgentProfile,
 } from '@regente/adapters';
 import { writeClaudePlugin } from '@regente/skills';
@@ -86,6 +87,11 @@ export interface DaemonOptions {
    * (o app liga; testes e a demonstração da CLI não).
    */
   persistCanvas?: boolean;
+  /**
+   * Marca a pasta de cada agente Claude Code como confiável no `.claude.json` do usuário antes
+   * de lançá-lo (C1): criar o agente na pasta já é confiar nela. Só o app liga; testes não.
+   */
+  trustClaudeFolders?: boolean;
 }
 
 /** Espera as mudanças pararem antes de gravar o canvas (arrastar um nó gera dezenas). */
@@ -153,6 +159,7 @@ export class Daemon {
   #server: RpcServer | null = null;
   #nodes = new Map<string, NodeInfo>();
   #nodeListeners = new Set<(info: NodeInfo) => void>();
+  #nodeRemovedListeners = new Set<(id: string) => void>();
   #connectionListeners = new Set<(connections: Array<[string, string]>) => void>();
   #layout = new Map<string, SavedRect>();
   /** Por workspace (L7): enquadramento e desenhos. */
@@ -641,6 +648,37 @@ export class Daemon {
     await s.kill();
   }
 
+  /**
+   * Tira o nó do canvas (C1): encerra o processo se ainda vivo (forçando, se preciso), desfaz as
+   * ligações e esquece a posição. As conversas com ele continuam no disco. Mesmo que o processo
+   * não saia, o nó sai da lista.
+   */
+  async removeNode(nodeId: string): Promise<void> {
+    const info = this.#nodes.get(nodeId);
+    if (!info) throw new Error(`nó inexistente: ${nodeId}`);
+    info.dismissed = true;
+    try {
+      await this.manager.get(nodeId)?.kill();
+    } catch (e) {
+      console.error(`regented: ${info.ref.name} não saiu; removido mesmo assim:`, e);
+    }
+    await this.manager.remove(nodeId);
+    this.directory.setAlive(nodeId, false);
+    this.tokens.revoke(nodeId);
+    const gone = this.directory.connections().filter(([a, b]) => a === nodeId || b === nodeId);
+    for (const [a, b] of gone) this.directory.disconnect(a, b);
+    if (gone.length) this.#emitConnections();
+    this.#layout.delete(nodeId);
+    this.#nodes.delete(nodeId);
+    for (const l of this.#nodeRemovedListeners) l(nodeId);
+    this.#scheduleSave();
+  }
+
+  onNodeRemoved(listener: (id: string) => void): () => void {
+    this.#nodeRemovedListeners.add(listener);
+    return () => this.#nodeRemovedListeners.delete(listener);
+  }
+
   /** Atende um pedido do barramento como o humano local (a UI usa isto). */
   callAsHuman(id: string | number, method: string, params: unknown): Promise<RpcResponse> {
     if (!this.#ctx) throw new Error('daemon não iniciado');
@@ -673,6 +711,14 @@ export class Daemon {
     const pluginDir = writeClaudePlugin(join(this.root, 'runtime', 'claude-plugin'));
     const sessionId = input.resumeSessionId ?? randomUUID();
     const settings = claudeSettings({ cliPath: this.#opts.cliPath });
+    if (this.#opts.trustClaudeFolders) {
+      try {
+        trustClaudeFolder(input.cwd, input.configDir ?? process.env['CLAUDE_CONFIG_DIR']);
+      } catch (e) {
+        // Sem confiança gravada o Claude só pergunta, como antes.
+        console.error('regented: não consegui marcar a pasta como confiável no Claude Code:', e);
+      }
+    }
     return this.addNode({
       ...(input.id && { id: input.id }),
       ...(input.model && { model: input.model }),
