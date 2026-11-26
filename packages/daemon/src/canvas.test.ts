@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GENERIC_PROFILE } from '@regente/adapters';
 import { newId } from '@regente/protocol';
-import { readCanvas } from '@regente/storage';
+import { parseTemplate, readCanvas } from '@regente/storage';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Daemon, claudeSessionExists } from './daemon.ts';
 import { FakePty } from './pty/fake-pty.ts';
@@ -138,6 +138,62 @@ describe('remover agente (C1)', () => {
     expect(d.addFromPreset({ preset: 'fake', name: 'Preso' }).ref.node).not.toBe(a.node);
     await close(d);
     expect(readCanvas(root, ws).canvas!.nodes.map((n) => n.id)).not.toContain(a.node);
+  });
+});
+
+describe('modelo de workspace (C3)', () => {
+  it('exporta sem nada pessoal e importa com agentes novos na pasta de quem importa', async () => {
+    root = mkdtempSync(join(tmpdir(), 'regente-tpl-'));
+    const { daemon: d } = await open();
+    const api = d.addWorkspace({ name: 'API', folder: join(root, 'meu-projeto') });
+    d.updateWorkspace(api.id, { color: 4 });
+    const lider = d.addFromPreset({ ws: api.id, preset: 'fake', name: 'Líder', cwd: join(root, 'segredo') });
+    const dev = d.addFromPreset({ ws: api.id, preset: 'fake', name: 'Dev' });
+    const note = d.addNote({ ws: api.id, x: 5, y: 6, title: 'Plano' });
+    d.notes.update(note.id, { text: '- revisar login' }, 'Você');
+    d.connect(lider.ref.node, dev.ref.node);
+    d.connect(dev.ref.node, note.id);
+    d.setLayout([{ node: lider.ref.node, x: 10, y: 20, w: 600, h: 400 }], { x: 1, y: 2, zoom: 0.5 }, api.id);
+    d.setDrawings([{ id: 'r1', kind: 'rect', points: [0, 0, 5, 5] }], api.id);
+
+    const t = d.exportWorkspace(api.id);
+    const text = JSON.stringify(t);
+    expect(text).not.toContain(root.replace(/\\/g, '\\\\'));
+    expect(text).not.toMatch(/"[nwo]_[0-9A-Z]{26}"/); // nenhum id de nó, workspace ou nota
+    expect(t).toMatchObject({ kind: 'regente-workspace', v: 1, name: 'API', color: 4, viewport: { x: 1, y: 2, zoom: 0.5 } });
+    expect(t.agents).toEqual([
+      { ref: 'a1', name: 'Líder', preset: 'fake', layout: { x: 10, y: 20, w: 600, h: 400 } },
+      { ref: 'a2', name: 'Dev', preset: 'fake' },
+    ]);
+    expect(t.notes).toEqual([{ ref: 'n1', title: 'Plano', text: '- revisar login', layout: { x: 5, y: 6, w: 280, h: 240 } }]);
+    expect(t.connections.map((c) => [...c].sort())).toEqual([['a1', 'a2'], ['a2', 'n1']]);
+
+    // Outra pessoa importa: outra pasta, um tipo de agente que ela não tem vira aviso.
+    const other = { ...t, agents: [...t.agents, { ref: 'a3', name: 'Codex', preset: 'nao-instalado' }] };
+    const folder = join(root, 'pasta-dela');
+    const { workspace, warnings } = d.importWorkspace(other, { folder });
+    expect(warnings).toEqual([expect.stringMatching(/não criei Codex/)]);
+    expect(workspace).toMatchObject({ name: 'API', color: 4, folder, parent: null });
+    const mine = d.nodes().filter((n) => n.ref.ws === workspace.id);
+    expect(mine.map((n) => [n.ref.name, n.cwd])).toEqual([
+      ['Líder', folder],
+      ['Dev', folder],
+    ]);
+    expect(mine.map((n) => n.ref.node)).not.toContain(lider.ref.node);
+    const newNote = d.notes.of(workspace.id)[0]!;
+    expect(newNote).toMatchObject({ text: '- revisar login', updatedBy: null });
+    const pairs = d.connections().filter(([a]) => mine.some((n) => n.ref.node === a) || a === newNote.id);
+    expect(pairs).toHaveLength(2);
+    expect(d.drawings()[workspace.id]).toEqual([{ id: 'r1', kind: 'rect', points: [0, 0, 5, 5] }]);
+    expect(d.layout().nodes[mine[0]!.ref.node]).toEqual({ x: 10, y: 20, w: 600, h: 400 });
+  });
+
+  it('recusa arquivo que não é modelo, com mensagem legível', () => {
+    expect(() => parseTemplate('{"a":1}')).toThrow(/não é um modelo de workspace/);
+    expect(() => parseTemplate('nada')).toThrow(/não é JSON/);
+    const base = { kind: 'regente-workspace', v: 1, name: 'X', color: 0, agents: [], notes: [], drawings: [], viewport: null };
+    expect(() => parseTemplate(JSON.stringify({ ...base, connections: [['a1', 'n9']] }))).toThrow(/ligação para item inexistente/);
+    expect(parseTemplate(JSON.stringify({ ...base, connections: [] })).name).toBe('X');
   });
 });
 

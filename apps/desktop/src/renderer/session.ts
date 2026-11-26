@@ -18,6 +18,8 @@ declare global {
       connection(): Promise<Connection>;
       pickFolder(): Promise<string | null>;
       setTheme(theme: 'light' | 'dark'): void;
+      saveTemplate(name: string, text: string): Promise<string | null>;
+      openTemplate(): Promise<{ name: string; text: string } | null>;
     };
   }
 }

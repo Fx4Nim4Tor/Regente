@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -33,9 +33,9 @@ afterEach(async () => {
 });
 
 /** Abre o app; com `reuse`, na mesma raiz de dados de antes (para testar reabrir). */
-async function launch(reuse = false): Promise<Page> {
+async function launch(reuse = false, extraEnv: Record<string, string> = {}): Promise<Page> {
   if (!reuse || !root) root = mkdtempSync(join(tmpdir(), 'regente-e2e-'));
-  const env = { ...process.env, REGENTE_HOME: root, REGENTE_DEV: '1' } as Record<string, string>;
+  const env = { ...process.env, REGENTE_HOME: root, REGENTE_DEV: '1', ...extraEnv } as Record<string, string>;
   delete env['ELECTRON_RUN_AS_NODE'];
   app = await electron.launch({ executablePath: ELECTRON, args: [APP], env });
   const page = await app.firstWindow();
@@ -521,6 +521,49 @@ describe('janela do Regente', () => {
     await expect.poll(() => page.locator('.panel').count()).toBe(2);
     await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);
     await shot(page, 'workspaces-reaberto');
+  });
+
+  it('C3: exportar o workspace como modelo e importar com agentes novos', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'regente-modelo-'));
+    const file = join(dir, 'modelo.regente.json');
+    try {
+      const page = await launch(false, { REGENTE_TEST_DIALOG_FILE: file });
+      await addNode(page, 'Líder', 'fakeagent');
+      await addNode(page, 'Dev', 'fakeagent');
+      await expect.poll(() => panel(page, 'Dev').getAttribute('data-state'), { timeout: 20_000 }).toBe('idle');
+      await link(page, 'Líder', 'Dev');
+      await page.click('button[aria-label="Nova nota"]');
+      await page.locator('.place-capture').click({ position: { x: 1200, y: 700 } });
+      await page.locator('.note .note-text').fill('- combinar a API');
+      await page.waitForTimeout(600);
+
+      await page.click('#ws-switch');
+      await page.click('#ws-export');
+      await expect.poll(() => page.locator('#notice').textContent()).toContain('exportado em');
+      const text = readFileSync(file, 'utf8');
+      expect(text).toContain('"kind": "regente-workspace"');
+      expect(text).toContain('- combinar a API');
+      expect(text).not.toContain(root!.replace(/\\/g, '\\\\'));
+      expect(text).not.toMatch(/"[nwo]_[0-9A-Z]{26}"/);
+
+      // Importar: o "+" do trilho, arquivo, resumo, Importar.
+      await page.keyboard.press('Escape');
+      await page.click('#rail-new');
+      await page.click('#ws-import');
+      await expect.poll(() => page.locator('#ws-import-summary').innerText()).toContain('2 agentes, 1 nota');
+      expect(await page.inputValue('#ws-new-name')).toBe('Regente');
+      await page.fill('#ws-new-name', 'Cópia');
+      await page.click('#ws-new-submit');
+      await expect.poll(() => page.innerText('#ws-switch .ws-name')).toBe('Cópia');
+      await expect.poll(() => page.locator('.panel').count(), { timeout: 20_000 }).toBe(2);
+      await expect.poll(() => page.locator('.note .note-text').inputValue()).toBe('- combinar a API');
+      await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);
+      await expect.poll(() => panel(page, 'Dev').getAttribute('data-state'), { timeout: 20_000 }).toBe('idle');
+      expect(await page.locator('#rail .rail-item[data-ws]').count()).toBe(2);
+      await shot(page, 'c3-importado');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it.runIf(hasGit())('andar: worktree do git num branch novo; agentes nascem nele; remover apaga o worktree e mantém o branch', async () => {

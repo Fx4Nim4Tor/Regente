@@ -337,6 +337,19 @@ button.primary {
   align-self: flex-start;
 }
 
+.ws-import {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+#ws-import {
+  align-self: flex-start;
+}
+
 button.danger {
   color: var(--danger);
 }

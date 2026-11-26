@@ -103,28 +103,66 @@ function FolderField({ id, value, onChange, onCommit }: { id: string; value: str
   );
 }
 
+/** Modelo lido de um arquivo (C3), com um resumo para mostrar antes de importar. */
+interface PickedTemplate {
+  file: string;
+  template: unknown;
+  agents: number;
+  notes: number;
+}
+
 export function NewWorkspace({ onClose }: { onClose: () => void }) {
   const ref = usePopover(onClose);
   const [name, setName] = useState('');
   const [folder, setFolder] = useState('');
   const [busy, setBusy] = useState(false);
+  const [picked, setPicked] = useState<PickedTemplate | null>(null);
+
+  const pick = () =>
+    void window.regente
+      .openTemplate()
+      .then((f) => {
+        if (!f) return;
+        const t = JSON.parse(f.text) as { name?: unknown; agents?: unknown; notes?: unknown };
+        setPicked({ file: f.name, template: t, agents: Array.isArray(t.agents) ? t.agents.length : 0, notes: Array.isArray(t.notes) ? t.notes.length : 0 });
+        if (typeof t.name === 'string') setName(t.name);
+      })
+      .catch((err: Error) => session.say(`não consegui ler o arquivo: ${err.message}`));
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    session
-      .request('workspace.add', { name: name.trim(), ...(folder.trim() && { folder: folder.trim() }) })
-      .then(onClose)
-      .catch((err: Error) => session.say(`não consegui criar o workspace: ${err.message}`))
+    const base = { name: name.trim(), ...(folder.trim() && { folder: folder.trim() }) };
+    const req = picked ? session.request('workspace.import', { ...base, template: picked.template }) : session.request('workspace.add', base);
+    req
+      .then((r) => {
+        const warnings = (r as { warnings?: string[] }).warnings ?? [];
+        session.say(warnings.length ? `importado, com avisos: ${warnings.join('; ')}` : '');
+        onClose();
+      })
+      .catch((err: Error) => session.say(`não consegui ${picked ? 'importar' : 'criar'} o workspace: ${err.message}`))
       .finally(() => setBusy(false));
   };
   return (
     <form id="ws-new" ref={ref} className="popover ws-pop" autoComplete="off" onSubmit={submit}>
+      {picked ? (
+        <div id="ws-import-summary" className="ws-import">
+          <span>
+            Importar <b>{picked.file}</b>: {picked.agents} {picked.agents === 1 ? 'agente' : 'agentes'}, {picked.notes} {picked.notes === 1 ? 'nota' : 'notas'}.
+          </span>
+          <span className="ws-label">Os agentes nascem novos, com o seu Claude Code, na pasta abaixo.</span>
+        </div>
+      ) : (
+        <button type="button" id="ws-import" onClick={pick}>
+          Importar de um arquivo…
+        </button>
+      )}
       <label>
         Nome do workspace
         <input id="ws-new-name" autoFocus required maxLength={60} placeholder="ex.: Backend" value={name} onChange={(e) => setName(e.target.value)} />
       </label>
       <label>
-        Pasta do projeto (opcional)
+        Pasta do projeto {picked ? '(onde os agentes vão trabalhar)' : '(opcional)'}
         <FolderField id="ws-new-folder" value={folder} onChange={setFolder} />
       </label>
       <div className="row end">
@@ -132,7 +170,7 @@ export function NewWorkspace({ onClose }: { onClose: () => void }) {
           Cancelar
         </button>
         <button type="submit" id="ws-new-submit" className="primary" disabled={busy || !name.trim()}>
-          Criar
+          {picked ? 'Importar' : 'Criar'}
         </button>
       </div>
     </form>
@@ -270,6 +308,20 @@ export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
           </form>
         ))}
       <div className="row end">
+        <button
+          type="button"
+          id="ws-export"
+          title="Gera um arquivo com agentes, notas, ligações e desenhos (sem pastas, conversas nem contas) para outra pessoa importar"
+          onClick={() =>
+            void session
+              .request('workspace.export', { ws: w.id })
+              .then((t) => window.regente.saveTemplate(w.name, JSON.stringify(t, null, 2)))
+              .then((file) => file && session.say(`exportado em ${file}`))
+              .catch((err: Error) => session.say(`não consegui exportar: ${err.message}`))
+          }
+        >
+          Exportar…
+        </button>
         <button type="button" id="ws-remove" className="danger" disabled={busy || workspaces.length === 1} onClick={remove}>
           {w.parent ? 'Remover andar' : 'Remover workspace'}
         </button>

@@ -19,6 +19,7 @@ import {
   type UiParamsOf,
   type UiSubscribeResult,
 } from '@regente/protocol';
+import { TEMPLATE_MAX_BYTES, parseTemplate } from '@regente/storage';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { Daemon } from '../daemon.ts';
 import type { NodeInfo } from './dispatch.ts';
@@ -105,7 +106,8 @@ export class UiServer {
       const wss = new WebSocketServer({
         host: '127.0.0.1',
         port: 0,
-        maxPayload: 1024 * 1024,
+        // Um modelo importado (C3) vai inteiro num pedido.
+        maxPayload: TEMPLATE_MAX_BYTES + 1024 * 1024,
         verifyClient: (info: { origin: string; req: IncomingMessage }) => isAllowedOrigin(info.req.headers.origin),
       });
       wss.once('error', reject);
@@ -350,6 +352,14 @@ class UiConnection {
       case 'workspace.open':
         d.openWorkspace((params as UiParamsOf<'workspace.open'>).ws);
         return { ok: true };
+      case 'workspace.export':
+        return d.exportWorkspace((params as UiParamsOf<'workspace.export'>).ws);
+      case 'workspace.import': {
+        const { template, name, folder } = params as UiParamsOf<'workspace.import'>;
+        // parseTemplate dá mensagens legíveis ("não é um modelo do Regente").
+        const t = parseTemplate(JSON.stringify(template ?? null));
+        return d.importWorkspace(t, { name, folder });
+      }
     }
   }
 

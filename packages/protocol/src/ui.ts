@@ -135,6 +135,14 @@ export const UiParams = {
   'workspace.remove': z.strictObject({ ws: WorkspaceId }),
   /** O workspace aberto na janela (volta aberto ao reabrir o app). */
   'workspace.open': z.strictObject({ ws: WorkspaceId }),
+  /** Modelo do workspace (C3), sem nada pessoal; a janela grava no arquivo que você escolher. */
+  'workspace.export': z.strictObject({ ws: WorkspaceId }),
+  /** Workspace novo a partir de um modelo; o daemon valida o conteúdo (`@regente/storage`). */
+  'workspace.import': z.strictObject({
+    template: z.unknown(),
+    name: UiWorkspace.shape.name.optional(),
+    folder: z.string().max(4096).optional(),
+  }),
 } as const;
 export type UiMethod = keyof typeof UiParams;
 export const UI_METHODS = Object.keys(UiParams) as UiMethod[];

@@ -198,3 +198,24 @@ saindo de cima, de baixo e da esquerda e soltando no meio do outro; nota criada 
 três; terminal criado arrastando com posição e tamanho conferidos; Ctrl+clique, arrastar o grupo, Delete;
 retângulo de seleção; a janela não rola). **Não verificado:** com mouse de verdade e trackpad (só o
 Playwright), e a seleção de desenhos pelo retângulo (desenho continua um por vez).
+
+### C3 (2026-11-26) [F]
+
+Feita.
+
+- **Exportar** (menu do workspace): gera `<nome>.regente.json` com nome, cor, agentes (nome, tipo, modelo,
+  lugar), notas com o texto, ligações, desenhos e enquadramento. Sem pastas, sessões do Claude, conversas,
+  tokens ou ids; as ligações usam referências do próprio arquivo (`a1`, `n1`). Agentes parados ficam de fora.
+- **Importar** (o "+" do trilho → "Importar de um arquivo…"): mostra o resumo, pede nome e pasta do projeto e
+  cria um workspace novo com agentes novos, rodando com o Claude Code de quem importa, na pasta escolhida.
+  Tipo de agente que não existe aqui (ex.: Claude Code não instalado) vira aviso; o resto entra.
+- Formato versionado e validado (`packages/storage/src/template-file.ts`); arquivo que não é modelo dá erro
+  legível. Limite de 5 MB. A janela não toca no disco: o processo principal abre o diálogo e grava/lê só o
+  arquivo escolhido.
+- "Anexos pequenos embutidos" e portais, que o plano citava, entram no modelo quando existirem (C4, C5).
+
+Verificado: `pnpm check` (308 testes; novos: exportar sem caminho nem id, importar em outra pasta com aviso
+para tipo desconhecido, ids novos, ligações, nota, desenho e lugar; arquivo inválido) e `pnpm test:e2e`
+(10 passaram; novo: exportar pelo menu, conferir o arquivo, importar pelo "+" e ver os dois agentes vivos,
+a nota e a ligação no workspace novo). **Não verificado:** os diálogos nativos de salvar/abrir (o e2e usa o
+caminho do ambiente, só em desenvolvimento) e importar no computador de outra pessoa.

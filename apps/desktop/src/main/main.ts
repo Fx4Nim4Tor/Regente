@@ -7,9 +7,10 @@
  * ficam em `<raiz>/electron`, junto com o resto do Regente.
  */
 import { existsSync } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { readFile, stat, writeFile } from 'node:fs/promises';
+import { basename, delimiter, join } from 'node:path';
 import { BrowserWindow, app, dialog, ipcMain, session, type IpcMainInvokeEvent } from 'electron';
-import { regenteHome } from '@regente/storage';
+import { TEMPLATE_MAX_BYTES, regenteHome } from '@regente/storage';
 import { DaemonSupervisor } from './daemon-process.ts';
 
 const OUT = __dirname;
@@ -111,6 +112,43 @@ if (!app.requestSingleInstanceLock()) {
       if (!fromApp(e) || !win) return null;
       const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Pasta de trabalho do agente' });
       return r.canceled ? null : (r.filePaths[0] ?? null);
+    });
+
+    // Modelo de workspace (C3): a janela não toca no disco; o processo principal pergunta onde
+    // salvar/de onde abrir e grava/lê só o arquivo escolhido.
+    // Testes (só em desenvolvimento): o caminho vem do ambiente em vez do diálogo nativo.
+    const testFile = process.env['REGENTE_DEV'] === '1' ? process.env['REGENTE_TEST_DIALOG_FILE'] : undefined;
+    ipcMain.handle('regente:save-template', async (e, name: unknown, text: unknown) => {
+      if (!fromApp(e) || !win || typeof name !== 'string' || typeof text !== 'string' || text.length > TEMPLATE_MAX_BYTES) return null;
+      // Nome de arquivo seguro: tira os caracteres proibidos no Windows e os de controle.
+      const safe = [...name].filter((c) => c >= ' ' && !'<>:"/\\|?*'.includes(c)).join('').trim() || 'workspace';
+      const file =
+        testFile ??
+        (
+          await dialog.showSaveDialog(win, {
+            title: 'Exportar workspace',
+            defaultPath: `${safe}.regente.json`,
+            filters: [{ name: 'Modelo do Regente', extensions: ['json'] }],
+          })
+        ).filePath;
+      if (!file) return null;
+      await writeFile(file, text, 'utf8');
+      return file;
+    });
+    ipcMain.handle('regente:open-template', async (e) => {
+      if (!fromApp(e) || !win) return null;
+      const file =
+        testFile ??
+        (
+          await dialog.showOpenDialog(win, {
+            title: 'Importar workspace',
+            properties: ['openFile'],
+            filters: [{ name: 'Modelo do Regente', extensions: ['json'] }],
+          })
+        ).filePaths[0];
+      if (!file) return null;
+      if ((await stat(file)).size > TEMPLATE_MAX_BYTES) throw new Error('arquivo grande demais para um modelo');
+      return { name: basename(file), text: await readFile(file, 'utf8') };
     });
 
     ipcMain.on('regente:theme', (e, theme: unknown) => {

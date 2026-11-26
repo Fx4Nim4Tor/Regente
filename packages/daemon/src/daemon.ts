@@ -30,6 +30,9 @@ import {
 } from '@regente/protocol';
 import {
   CANVAS_SCHEMA_VERSION,
+  TEMPLATE_KIND,
+  TEMPLATE_VERSION,
+  TemplateFile,
   daemonInfoFile,
   readCanvas,
   readWorkspaceIndex,
@@ -445,6 +448,83 @@ export class Daemon {
       }
     }
     return {};
+  }
+
+  // ───────────────────────────── modelo de workspace (C3)
+
+  /**
+   * O workspace como modelo para outra pessoa: agentes (nome, tipo, modelo, lugar), notas com o
+   * texto, ligações, desenhos e enquadramento. Sem pastas, sessões, conversas, tokens ou ids.
+   * Agentes parados ou externos (sem terminal) ficam de fora.
+   */
+  exportWorkspace(ws: string): TemplateFile {
+    const w = this.#workspace(ws);
+    const refs = new Map<string, string>();
+    const agents = this.nodes()
+      .filter((n) => n.ref.ws === w.id && n.runtime && !n.dismissed)
+      .map((n, i) => {
+        const ref = `a${i + 1}`;
+        refs.set(n.ref.node, ref);
+        const layout = this.#layout.get(n.ref.node);
+        return { ref, name: n.ref.name, preset: n.preset, ...(n.model && { model: n.model }), ...(layout && { layout }) };
+      });
+    const notes = this.notes.of(w.id).map((n, i) => {
+      const ref = `n${i + 1}`;
+      refs.set(n.id, ref);
+      const layout = this.#layout.get(n.id);
+      return { ref, title: n.title, text: n.text, ...(layout && { layout }) };
+    });
+    const connections = this.directory
+      .connections()
+      .filter(([a, b]) => refs.has(a) && refs.has(b))
+      .map(([a, b]) => [refs.get(a)!, refs.get(b)!] as [string, string]);
+    return {
+      kind: TEMPLATE_KIND,
+      v: TEMPLATE_VERSION,
+      name: w.name,
+      color: w.color,
+      agents,
+      notes,
+      connections,
+      drawings: this.#drawings.get(w.id) ?? [],
+      viewport: this.#viewports.get(w.id) ?? null,
+    };
+  }
+
+  /**
+   * Cria um workspace novo a partir de um modelo: agentes novos (com o Claude Code e a pasta de
+   * quem importa), notas, ligações, desenhos e enquadramento. Agente de um tipo que não existe
+   * aqui (ex.: Claude Code não instalado) vira aviso, e o resto entra.
+   */
+  importWorkspace(template: TemplateFile, opts: { name?: string | undefined; folder?: string | undefined } = {}): { workspace: UiWorkspace; warnings: string[] } {
+    const t = TemplateFile.parse(template);
+    const w = this.addWorkspace({ name: opts.name?.trim() || t.name, ...(opts.folder?.trim() && { folder: opts.folder.trim() }) });
+    const ws = this.updateWorkspace(w.id, { color: t.color });
+    const ids = new Map<string, string>();
+    const warnings: string[] = [];
+    for (const a of t.agents) {
+      try {
+        const info = this.addFromPreset({ ws: ws.id, preset: a.preset, name: a.name, ...(a.model && { model: a.model }) });
+        ids.set(a.ref, info.ref.node);
+        if (a.layout) this.#layout.set(info.ref.node, a.layout);
+      } catch (e) {
+        warnings.push(`não criei ${a.name}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    for (const n of t.notes) {
+      const note = this.notes.add({ ws: ws.id, title: n.title, text: n.text, by: null });
+      ids.set(n.ref, note.id);
+      if (n.layout) this.#layout.set(note.id, n.layout);
+    }
+    for (const [a, b] of t.connections) {
+      const [x, y] = [ids.get(a), ids.get(b)];
+      if (x && y && x !== y) this.directory.connect(x, y);
+    }
+    this.#emitConnections();
+    if (t.drawings.length) this.#drawings.set(ws.id, t.drawings);
+    if (t.viewport) this.#viewports.set(ws.id, t.viewport);
+    this.#scheduleSave();
+    return { workspace: ws, warnings };
   }
 
   #workspace(ws: string | undefined): UiWorkspace {
