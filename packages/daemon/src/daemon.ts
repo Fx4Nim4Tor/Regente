@@ -61,6 +61,8 @@ import { PortalBroker, PortalStore, type PortalReply } from './portals.ts';
 import { AttachmentStore } from './attachments.ts';
 import { PtyManager, type PtySpawner, type SpawnSpec } from './pty/manager.ts';
 import type { PtySession } from './pty/session.ts';
+import { ShareHost } from './share/host.ts';
+import { RemoteShares } from './share/guest.ts';
 import { NodeRuntime, type RuntimeTimings } from './state/runtime.ts';
 
 /**
@@ -176,6 +178,10 @@ export class Daemon {
   readonly attachments: AttachmentStore;
   readonly tokens = new TokenRegistry();
   readonly manager: PtyManager;
+  /** Compartilhar workspaces seus (C6). */
+  readonly shareHost: ShareHost;
+  /** Workspaces de outras pessoas em que você entrou (C6). */
+  readonly remotes: RemoteShares;
   #opts: DaemonOptions;
   #bus: MessageBus | null = null;
   #server: RpcServer | null = null;
@@ -188,6 +194,10 @@ export class Daemon {
   #viewports = new Map<string, SavedViewport>();
   #drawings = new Map<string, UiDrawing[]>();
   #workspaces = new Map<string, UiWorkspace>();
+  /** Workspaces remotos (C6): lugar do seu Claude no canvas de outra pessoa; não são listados nem gravados. */
+  #foreign = new Map<string, UiWorkspace>();
+  #layoutListeners = new Set<(rects: Record<string, SavedRect>, origin: unknown) => void>();
+  #drawingListeners = new Set<(ws: string, list: UiDrawing[], origin: unknown) => void>();
   #active: string;
   #workspaceListeners = new Set<(list: UiWorkspace[], active: string) => void>();
   #saveTimer: NodeJS.Timeout | null = null;
@@ -213,6 +223,8 @@ export class Daemon {
     this.notes = new NoteStore(opts.persistCanvas ? opts.root : null, () => this.#active);
     this.portals = new PortalStore(() => this.#active);
     this.attachments = new AttachmentStore(opts.root, () => this.#active);
+    this.shareHost = new ShareHost(this);
+    this.remotes = new RemoteShares(this);
     this.attachments.onChange((e) => {
       if (e.type === 'removed') {
         const gone = this.directory.connections().filter(([a, b]) => a === e.id || b === e.id);
@@ -410,17 +422,54 @@ export class Daemon {
     return Object.fromEntries(this.#drawings);
   }
 
-  /** A UI manda a lista inteira de desenhos de um workspace quando ela para de mudar. */
-  setDrawings(list: UiDrawing[], ws?: string): void {
-    this.#drawings.set(this.#workspace(ws).id, list);
+  /**
+   * A UI manda a lista inteira de desenhos de um workspace quando ela para de mudar. Quem mandou
+   * (`origin`) não recebe o aviso de volta; os outros (outra janela, convidados) recebem.
+   */
+  setDrawings(list: UiDrawing[], ws?: string, origin?: unknown): void {
+    const id = this.#workspace(ws).id;
+    this.#drawings.set(id, list);
+    for (const l of this.#drawingListeners) l(id, list, origin);
     this.#scheduleSave();
   }
 
-  /** A UI manda o layout quando ele para de mudar. Ids desconhecidos são ignorados. */
-  setLayout(nodes: ReadonlyArray<{ node: string } & SavedRect>, viewport: SavedViewport | null, ws?: string): void {
-    for (const n of nodes) if (this.#nodes.has(n.node) || this.notes.has(n.node) || this.portals.has(n.node) || this.attachments.has(n.node)) this.#layout.set(n.node, { x: n.x, y: n.y, w: n.w, h: n.h });
+  onDrawingsChanged(listener: (ws: string, list: UiDrawing[], origin: unknown) => void): () => void {
+    this.#drawingListeners.add(listener);
+    return () => this.#drawingListeners.delete(listener);
+  }
+
+  /**
+   * A UI manda o layout quando ele para de mudar. Ids desconhecidos são ignorados. Os que mudaram
+   * de fato são avisados a quem escuta (menos `origin`): é o canvas ao vivo do compartilhamento (C6).
+   */
+  setLayout(nodes: ReadonlyArray<{ node: string } & SavedRect>, viewport: SavedViewport | null, ws?: string, origin?: unknown): void {
+    const changed: Record<string, SavedRect> = {};
+    for (const n of nodes) {
+      if (!this.#nodes.has(n.node) && !this.notes.has(n.node) && !this.portals.has(n.node) && !this.attachments.has(n.node)) continue;
+      const old = this.#layout.get(n.node);
+      if (old && old.x === n.x && old.y === n.y && old.w === n.w && old.h === n.h) continue;
+      const r = { x: n.x, y: n.y, w: n.w, h: n.h };
+      this.#layout.set(n.node, r);
+      changed[n.node] = r;
+    }
     if (viewport) this.#viewports.set(this.#workspace(ws).id, viewport);
+    if (Object.keys(changed).length) for (const l of this.#layoutListeners) l(changed, origin);
     this.#scheduleSave();
+  }
+
+  onLayoutChanged(listener: (rects: Record<string, SavedRect>, origin: unknown) => void): () => void {
+    this.#layoutListeners.add(listener);
+    return () => this.#layoutListeners.delete(listener);
+  }
+
+  /** Posição salva de um item. */
+  rectOf(id: string): SavedRect | undefined {
+    return this.#layout.get(id);
+  }
+
+  /** Guarda a posição de um item sem avisar ninguém (cópia local do canvas remoto, C6). */
+  setRect(id: string, r: SavedRect): void {
+    this.#layout.set(id, r);
   }
 
   // ───────────────────────────── workspaces e andares (docs/PLANO-LAYOUT-CANVAS.md, L7)
@@ -640,9 +689,35 @@ export class Daemon {
   }
 
   #workspace(ws: string | undefined): UiWorkspace {
-    const w = this.#workspaces.get(ws ?? this.#active);
+    const w = this.#workspaces.get(ws ?? this.#active) ?? (ws ? this.#foreign.get(ws) : undefined);
     if (!w) throw new Error(`workspace inexistente: ${ws}`);
     return w;
+  }
+
+  /** Workspace (por id) entre os seus e os remotos. */
+  workspaceOf(ws: string): UiWorkspace | undefined {
+    return this.#workspaces.get(ws) ?? this.#foreign.get(ws);
+  }
+
+  /** Workspace remoto (C6): aceita o seu Claude e posições, mas não aparece na lista nem é gravado. */
+  addForeignWorkspace(w: UiWorkspace): void {
+    if (this.#workspaces.has(w.id)) throw new Error('esse workspace já é seu (o convite é deste próprio Regente)');
+    this.#foreign.set(w.id, w);
+  }
+
+  removeForeignWorkspace(ws: string): void {
+    this.#foreign.delete(ws);
+    this.#viewports.delete(ws);
+    this.#drawings.delete(ws);
+  }
+
+  isForeign(ws: string): boolean {
+    return this.#foreign.has(ws);
+  }
+
+  /** Workspace de um nó, nota, portal ou anexo. */
+  wsOf(id: string): string | undefined {
+    return this.#wsOf(id);
   }
 
   /** Workspace de um nó ou nota. */
@@ -967,9 +1042,10 @@ export class Daemon {
    * Nó externo, sem terminal (base do `regente attach`, UC4): recebe por pull
    * (`inbox`). Devolve o token, que quem registrou entrega à sessão externa.
    */
-  addExternalNode(input: Omit<AddNodeInput, 'profile' | 'spawn'>): { info: NodeInfo; token: string } {
+  addExternalNode(input: Omit<AddNodeInput, 'profile' | 'spawn'> & { owner?: string; proxy?: boolean }): { info: NodeInfo; token: string } {
     this.#checkName(input.name, input.ws);
-    const ref: NodeRef = { kind: 'node', node: newId('node'), name: input.name, ws: input.ws };
+    if (input.id && this.#nodes.has(input.id)) throw new Error(`nó já existe: ${input.id}`);
+    const ref: NodeRef = { kind: 'node', node: input.id ?? newId('node'), name: input.name, ws: input.ws };
     this.directory.add(ref);
     const token = this.tokens.issue(ref.node);
     const info: NodeInfo = {
@@ -977,6 +1053,8 @@ export class Daemon {
       preset: input.preset,
       role: input.role ?? null,
       capabilities: input.capabilities ?? DEFAULT_CAPABILITIES,
+      ...(input.owner && { owner: input.owner }),
+      ...(input.proxy && { proxy: true }),
     };
     this.#nodes.set(ref.node, info);
     for (const l of this.#nodeListeners) l(info);
@@ -993,6 +1071,8 @@ export class Daemon {
       this.#saveNow();
     }
     this.#stopping = true;
+    this.remotes.closeAll('o Regente foi fechado');
+    await this.shareHost.close();
     await this.#ui?.close();
     await this.#server?.close();
     await this.manager.shutdown();

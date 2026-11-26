@@ -286,3 +286,51 @@ seguidas; novo: anexar texto e imagem, prévia carregada, PowerShell ligado list
 endereço abre navegador, remover apaga a cópia e mantém o original). **Não verificado:** PDF (a prévia
 depende do visualizador do Chromium; não houve PDF no teste) e arrastar arquivos do Explorer de verdade (o
 Playwright não arrasta arquivos do sistema; o caminho é o mesmo do botão).
+
+### C6 (2026-11-26) [F]
+
+Feita, nas quatro etapas do ADR-002 (S1 ver, S2 editar e cursores, S3 digitar com liberação, S4 o Claude do
+convidado). Mudança em relação ao ADR: no lugar de certificado + impressão, **TLS-PSK** (a chave do convite
+é a chave do TLS; quem não tem a chave não completa o handshake, e não há certificado para conferir).
+
+- **Compartilhar:** menu do workspace → "Compartilhar ao vivo" → "Pode ver" ou "Pode editar" → "Gerar
+  convite" → "Copiar convite". O convite é um texto `regente:…` com os endereços da rede local (e
+  127.0.0.1), a porta, a identidade e a chave; vale 8 horas. O servidor só abre com o primeiro convite e
+  fecha quando nada mais é compartilhado. Até 5 pessoas por workspace.
+- **Faixa** no topo enquanto compartilha ("Compartilhando com Bia (editar)"), com "Gerenciar": quem está,
+  "Tirar" e "Parar de compartilhar" (revoga os convites e derruba todos).
+- **Entrar:** "+" do trilho → "Entrar com convite…" → colar o convite e o seu nome. O workspace remoto
+  aparece no trilho com contorno tracejado e uma bolinha verde, e uma faixa diz de quem é e o que você pode.
+  "Opções" → "Sair".
+- **Ver:** agentes com a tela ao vivo (no tamanho de cols × linhas do anfitrião), notas, portais (a página
+  abre no navegador de quem vê), anexos (copiados para a pasta de dados de quem vê enquanto estiver
+  conectado; até 20 MB cada), desenhos, ligações e as conversas entre os agentes daquele workspace. Pasta de
+  trabalho só pelo nome. Quem só vê não arrasta, não liga, não cria e não digita (a barra fica desabilitada).
+- **Editar (S2):** mover e redimensionar, ligar e desligar, notas, desenhos, portais e anexos (enviados pela
+  conexão), ao vivo nos dois sentidos. A janela agora manda ao daemon só as posições que mudaram, para uma
+  posição antiga não desfazer a de outra pessoa. Cursores com nome de quem está no mesmo canvas.
+- **Digitar (S3):** ícone de teclado no título de cada terminal seu enquanto compartilha; liberado fica
+  verde. No convidado, o mesmo ícone aparece apagado (só ver) ou verde (pode digitar). O anfitrião confere
+  de novo cada tecla.
+- **O Claude do convidado (S4):** quem edita cria um terminal no workspace remoto como sempre; ele roda **no
+  computador de quem criou** (pasta e conta dessa pessoa). No canvas do anfitrião ele aparece "de Bia", sem
+  tela. Ligado a um agente do anfitrião, os dois conversam (`regente ask`, respostas, nos dois sentidos)
+  pela conexão. Ao sair, o agente sai do canvas do anfitrião e é encerrado no convidado. Mensagem do
+  próprio convidado (pelo painel) direto para um agente do anfitrião volta recusada, com o motivo.
+- **Segurança:** nada abre sem o anfitrião gerar um convite; cada pedido do convidado é conferido no
+  anfitrião (papel, workspace do convite, terminal liberado); os tokens nunca passam; limite de pedidos por
+  segundo e de tamanho de mensagem; registro de quem entrou, saiu e o que editou em `run/share.log`.
+- Funciona na mesma rede ou por VPN (Tailscale, ZeroTier); não atravessa a internet sozinho. Na primeira
+  vez, o Firewall do Windows deve perguntar se o Regente pode aceitar conexões: precisa permitir em "redes
+  privadas" para outra máquina entrar.
+
+Verificado: `pnpm check` (322 testes; novos: dois daemons no mesmo processo — entrar e ver, pasta só pelo
+nome, tela ao vivo; quem só vê não edita nem digita; chave errada e convite revogado não conectam; parar
+derruba e limpa; nota, posição e desenho nos dois sentidos; nada de outro workspace vaza; digitar só com
+liberação; o agente do convidado entra, conversa com um agente do anfitrião nos dois sentidos e sai junto;
+o convidado digita no próprio agente sem liberação; pergunta direta do convidado volta recusada) e
+`pnpm test:e2e` (13 passaram; novo: **duas janelas do app** com pastas de dados diferentes, convite pelo
+127.0.0.1 — o convidado vê a tela e a nota, edita a nota, o cursor dele aparece para o anfitrião, digita
+só depois da liberação, traz o próprio agente, que aparece "de Bia"; parar de compartilhar tira tudo). O
+`.exe` foi reempacotado e abre. **Não verificado:** duas máquinas de verdade na rede (Firewall, endereços
+da rede local) e dois Claude Code reais conversando pela ponte (o teste usa o agente simulado).

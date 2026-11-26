@@ -35,7 +35,8 @@ import { PlaceCapture } from './Placement.tsx';
 import { attachFiles, expectPortal, takeAttachment, takeNote, takePortal, takeTerminal } from './placement-store.ts';
 import { AttachmentNode, type AttachmentFlowNode } from './AttachmentNode.tsx';
 import { PORTAL_H, PORTAL_W, PortalNode, type PortalFlowNode } from './PortalNode.tsx';
-import { useTool } from './tool-store.ts';
+import { setTool, useTool } from './tool-store.ts';
+import { Cursors, ShareBanner, usePresenceSender } from './Share.tsx';
 import { pickDrawing } from '../shared/drawing.ts';
 import { Icon } from './Icon.tsx';
 import { NODE_H, NODE_W } from './canvas-layout.ts';
@@ -104,6 +105,15 @@ function Shell() {
   const active = s.active;
   const activeRef = useRef(active);
   activeRef.current = active;
+  // Workspace de outra pessoa (C6): quem só vê não mexe no canvas.
+  const remote = s.workspaces.find((w) => w.id === active)?.remote;
+  const readOnly = remote?.role === 'view';
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
+  useEffect(() => {
+    if (readOnly) setTool('select');
+  }, [readOnly]);
+  const wsById = useMemo(() => new Map(s.workspaces.map((w) => [w.id, w])), [s.workspaces]);
 
   // Agentes e notas do daemon viram nós do canvas: no lugar salvo (L4) ou, se novos, numa vaga
   // (agente) ou no meio da tela (nota, onde o botão "Nova nota" a pediu). Os de outros
@@ -117,12 +127,21 @@ function Shell() {
         const i = perWs.get(node.ws) ?? 0;
         perWs.set(node.ws, i + 1);
         const was = old.get(node.id);
-        if (was?.type === 'terminal') return { ...was, hidden, selected: !hidden && !!was.selected, data: { node } };
+        // Terminal remoto (C6): digita só com liberação; terminal seu compartilhado: botão de liberar.
+        const r0 = wsById.get(node.ws)?.remote;
+        const share = s.shares[node.ws];
+        const data = {
+          node,
+          remote: !!r0 && !node.local,
+          canType: !r0 || !!node.local || r0.grants.includes(node.id),
+          ...(share && node.terminal && { granted: share.grants.includes(node.id) }),
+        };
+        if (was?.type === 'terminal') return { ...was, hidden, selected: !hidden && !!was.selected, data };
         // Lugar escolhido no modo "posicionar" (C2), senão o salvo, senão a próxima vaga.
         const r = takeTerminal(node.ws, node.name) ?? s.layout?.nodes[node.id];
         return r
-          ? { id: node.id, type: 'terminal', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data: { node } }
-          : { id: node.id, type: 'terminal', hidden, position: slot(i), width: NODE_W, height: NODE_H, data: { node } };
+          ? { id: node.id, type: 'terminal', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data }
+          : { id: node.id, type: 'terminal', hidden, position: slot(i), width: NODE_W, height: NODE_H, data };
       });
       const notes = s.notes.map((note): NoteFlowNode => {
         const hidden = note.ws !== active;
@@ -150,11 +169,27 @@ function Shell() {
       });
       return [...terms, ...notes, ...portals, ...files];
     });
-  }, [s.nodes, s.notes, s.portals, s.attachments, s.layout, active, rf]);
+  }, [s.nodes, s.notes, s.portals, s.attachments, s.layout, s.shares, wsById, active, rf]);
+
+  // Posições mudadas por outra pessoa (C6): aplica, menos no que você está arrastando agora.
+  const sent = useRef(new Map<string, string>());
+  useEffect(() => {
+    const m = s.moves;
+    if (!m.seq) return;
+    setFlowNodes((ns) =>
+      ns.map((n) => {
+        const r = m.nodes[n.id];
+        if (!r || n.dragging) return n;
+        sent.current.set(n.id, `${r.x},${r.y},${r.w},${r.h}`);
+        return { ...n, position: { x: r.x, y: r.y }, width: r.w, height: r.h };
+      }),
+    );
+  }, [s.moves]);
 
   // Arrastar arquivos para o canvas anexa (C5); arrastar ou colar um endereço abre um navegador.
   const onDrop = useCallback(
     (e: ReactDragEvent) => {
+      if (readOnlyRef.current) return;
       const files = [...e.dataTransfer.files];
       const url = e.dataTransfer.getData('text/uri-list').split('\n')[0]?.trim() || e.dataTransfer.getData('text/plain').trim();
       if (!files.length && !/^https?:\/\//i.test(url)) return;
@@ -171,7 +206,7 @@ function Shell() {
   );
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      if ((e.target as Element).closest?.('input, textarea, select, [contenteditable="true"], .xterm')) return;
+      if ((e.target as Element).closest?.('input, textarea, select, [contenteditable="true"], .xterm') || readOnlyRef.current) return;
       const text = e.clipboardData?.getData('text/plain').trim() ?? '';
       if (!/^https?:\/\/\S+$/i.test(text)) return;
       e.preventDefault();
@@ -192,6 +227,13 @@ function Shell() {
     dirty.current.clear();
     setByWs(s.drawings);
   }, [s.drawings]);
+  // Desenhos de outra pessoa substituem os deste workspace.
+  useEffect(() => {
+    const d = s.drawn;
+    if (!d) return;
+    dirty.current.delete(d.ws);
+    setByWs((m) => ({ ...m, [d.ws]: d.drawings }));
+  }, [s.drawn]);
   const drawings = (active && byWs[active]) || NO_DRAWINGS;
   const setDrawings = useCallback((fn: (list: UiDrawing[]) => UiDrawing[]) => {
     const ws = activeRef.current;
@@ -224,7 +266,7 @@ function Shell() {
   // agentes e notas (com uma confirmação para o grupo) e o desenho escolhido.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.key !== 'Delete' && e.key !== 'Backspace') || typing(e)) return;
+      if ((e.key !== 'Delete' && e.key !== 'Backspace') || typing(e) || readOnlyRef.current) return;
       const chosen = rf.getNodes().filter((n) => n.selected && !n.hidden) as CanvasNode[];
       if (chosen.length) {
         const terms = chosen.filter((n): n is TermFlowNode => n.type === 'terminal');
@@ -259,7 +301,16 @@ function Shell() {
   const viewports = useRef<Record<string, Viewport>>({});
   const sendLayout = useCallback(
     (ws: string | null, viewport: Viewport | null) => {
-      const nodes = rf.getNodes().map((n) => ({ node: n.id, x: n.position.x, y: n.position.y, w: n.width ?? NODE_W, h: n.height ?? NODE_H }));
+      // Só o que mudou desde o último envio (assim uma posição velha não desfaz a de outra pessoa).
+      const nodes = rf
+        .getNodes()
+        .map((n) => ({ node: n.id, x: n.position.x, y: n.position.y, w: n.width ?? NODE_W, h: n.height ?? NODE_H }))
+        .filter((n) => {
+          const key = `${n.x},${n.y},${n.w},${n.h}`;
+          if (sent.current.get(n.node) === key) return false;
+          sent.current.set(n.node, key);
+          return true;
+        });
       session.request('layout.set', { nodes, viewport, ...(ws && { ws }) }).catch(() => {});
     },
     [rf],
@@ -392,11 +443,13 @@ function Shell() {
   const [pop, setPop] = useState<'menu' | 'new' | null>(null);
   const closePop = useCallback(() => setPop(null), []);
 
+  const sendPresence = usePresenceSender();
+
   const status = s.status === 'open' ? 'conectado' : s.status === 'connecting' ? 'conectando…' : 'sem daemon, tentando de novo…';
 
   return (
     <div className="app" data-platform={window.regente.platform} data-rail={rail}>
-      <div className="canvas" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
+      <div className="canvas" onDragOver={(e) => e.preventDefault()} onDrop={onDrop} onPointerMove={sendPresence}>
         <DrawingLayer drawings={drawings} draft={draft} selected={picked} />
         <ReactFlow
           nodes={flowNodes}
@@ -405,6 +458,8 @@ function Shell() {
           edgeTypes={edgeTypes}
           onNodesChange={onNodesChange}
           onConnect={onConnect}
+          nodesDraggable={!readOnly}
+          nodesConnectable={!readOnly}
           onEdgeClick={openPair}
           onPaneClick={pickAt}
           // Arrastar no fundo desenha um retângulo de seleção; o canvas anda com o botão do meio,
@@ -425,6 +480,7 @@ function Shell() {
           <Background variant={BackgroundVariant.Dots} gap={22} size={1.6} color="var(--dot)" />
         </ReactFlow>
         <TerminalLayer onFocus={focus} />
+        <Cursors />
         <Composer />
         <PlaceCapture />
         <DrawCapture
@@ -466,6 +522,7 @@ function Shell() {
           </span>
         </div>
       </header>
+      <ShareBanner onManage={() => setPop('menu')} />
       {pop === 'menu' && <WorkspaceMenu onClose={closePop} />}
       {pop === 'new' && <NewWorkspace onClose={closePop} />}
       {rail && <WorkspaceRail onNew={() => setPop((p) => (p === 'new' ? null : 'new'))} />}

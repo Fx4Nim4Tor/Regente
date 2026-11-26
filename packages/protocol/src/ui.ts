@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { MessageKind, MessageStatus, ReplyStatus } from './envelope.ts';
 import { AttachmentId, MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, PortalId, ThreadId, WorkspaceId } from './ids.ts';
 import type { PortalCommand } from './rpc.ts';
+import { ShareRole, type PresenceView, type ShareStatus } from './share.ts';
 import { NodeState } from './states.ts';
 
 /**
@@ -59,6 +60,10 @@ export const UiWorkspace = z.strictObject({
   branch: z.string().max(200).nullable(),
   /** Raiz do worktree do andar (para removê-lo). */
   worktree: z.string().max(4096).nullable(),
+  /** Workspace de outra pessoa em que você entrou com um convite (C6); nunca é gravado. */
+  remote: z
+    .strictObject({ host: z.string().max(80), role: ShareRole, grants: z.array(NodeId).max(1000) })
+    .optional(),
 });
 export type UiWorkspace = z.infer<typeof UiWorkspace>;
 
@@ -239,6 +244,18 @@ export const UiParams = {
     y: z.number().finite(),
   }),
   'attachment.remove': z.strictObject({ attachment: AttachmentId }),
+  /** Compartilhar (C6): convite novo para o workspace (abre o servidor na primeira vez). */
+  'share.invite': z.strictObject({ ws: WorkspaceId, role: ShareRole }),
+  /** Para de compartilhar: fecha a porta e derruba todos os convidados. */
+  'share.stop': z.strictObject({ ws: WorkspaceId }),
+  'share.kick': z.strictObject({ ws: WorkspaceId, guest: z.string().max(40) }),
+  /** Libera (ou tira) a digitação dos editores num terminal seu. */
+  'share.grant': z.strictObject({ node: NodeId, enabled: z.boolean() }),
+  /** Entra no workspace de outra pessoa com o convite que ela mandou. */
+  'share.join': z.strictObject({ invite: z.string().min(10).max(4096), name: z.string().trim().min(1).max(40) }),
+  'share.leave': z.strictObject({ ws: WorkspaceId }),
+  /** Seu cursor no canvas de um workspace compartilhado (nulo: saiu do canvas). */
+  presence: z.strictObject({ ws: WorkspaceId, x: z.number().finite(), y: z.number().finite() }),
   /** Resposta da janela a um `portal.command` (o navegador vive na janela). */
   'portal.result': z.strictObject({
     req: z.string().max(40),
@@ -268,6 +285,10 @@ export const UiNode = z.strictObject({
   /** Terminal próprio (nós externos não têm). */
   terminal: z.boolean(),
   cwd: z.string().nullable(),
+  /** Claude de um convidado (C6): roda no computador dessa pessoa; aqui não há tela. */
+  owner: z.string().nullable().optional(),
+  /** Seu agente num workspace de outra pessoa (C6): roda neste computador, com tela e teclado seus. */
+  local: z.boolean().optional(),
 });
 export type UiNode = z.infer<typeof UiNode>;
 
@@ -336,6 +357,10 @@ export interface UiSubscribeResult {
   workspaces: UiWorkspace[];
   /** O workspace aberto. */
   active: string;
+  /** Workspaces seus sendo compartilhados agora (C6). */
+  shares?: ShareStatus[];
+  /** Cursores de quem está nos workspaces remotos. */
+  presence?: PresenceView[];
 }
 
 /** Notificações do daemon para a UI. */
@@ -362,7 +387,17 @@ export type UiNotification =
    */
   | { method: 'portal.command'; params: { req: string; portal: string; command: PortalCommand } }
   /** Lista inteira a cada mudança (criar, renomear, remover, abrir). */
-  | { method: 'workspaces'; params: { workspaces: UiWorkspace[]; active: string } };
+  | { method: 'workspaces'; params: { workspaces: UiWorkspace[]; active: string } }
+  /** Posição/tamanho mudados por outra pessoa (C6) ou por outra janela; só os que mudaram. */
+  | { method: 'layout'; params: { nodes: Record<string, UiRect> } }
+  /** Desenhos de um workspace mudados por outra pessoa (lista inteira). */
+  | { method: 'drawings'; params: { ws: string; drawings: UiDrawing[] } }
+  /** Estado do compartilhamento de um workspace seu (convidados, convites, liberações). */
+  | { method: 'share.status'; params: { status: ShareStatus } }
+  /** Cursor de alguém (nulo em `x`: saiu). */
+  | { method: 'presence'; params: PresenceView }
+  /** O workspace remoto saiu (você saiu, o anfitrião parou ou expulsou, a conexão caiu). */
+  | { method: 'share.left'; params: { ws: string; reason: string } };
 
 export type UiParamsOf<M extends UiMethod> = z.infer<(typeof UiParams)[M]>;
 

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type R
 import { WORKSPACE_COLORS, type UiNode, type UiWorkspace } from '@regente/protocol';
 import { Icon } from './Icon.tsx';
 import { session, useSession } from './session.ts';
+import { JoinForm, RemotePanel, SharePanel } from './Share.tsx';
 
 const wsColor = (w: Pick<UiWorkspace, 'color'>) => ({ '--ws': `var(--ws-${w.color})` }) as CSSProperties;
 
@@ -42,10 +43,10 @@ export function WorkspaceRail({ onNew }: { onNew: () => void }) {
         return (
           <button
             key={w.id}
-            className={`rail-item${w.parent ? ' floor' : ''}${w.id === active ? ' active' : ''}`}
+            className={`rail-item${w.parent ? ' floor' : ''}${w.remote ? ' remote' : ''}${w.id === active ? ' active' : ''}`}
             style={wsColor(w)}
             data-ws={w.id}
-            title={`${w.parent ? 'Andar ' : ''}${w.name}${w.branch ? ` (${w.branch})` : ''} · ${count} ${count === 1 ? 'agente' : 'agentes'}`}
+            title={`${w.parent ? 'Andar ' : ''}${w.name}${w.branch ? ` (${w.branch})` : ''}${w.remote ? ` · de ${w.remote.host} (${w.remote.role === 'edit' ? 'editar' : 'ver'})` : ''} · ${count} ${count === 1 ? 'agente' : 'agentes'}`}
             aria-label={w.name}
             aria-current={w.id === active}
             onClick={() => session.open(w.id)}
@@ -117,6 +118,7 @@ export function NewWorkspace({ onClose }: { onClose: () => void }) {
   const [folder, setFolder] = useState('');
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState<PickedTemplate | null>(null);
+  const [joining, setJoining] = useState(false);
 
   const pick = () =>
     void window.regente
@@ -143,8 +145,20 @@ export function NewWorkspace({ onClose }: { onClose: () => void }) {
       .catch((err: Error) => session.say(`não consegui ${picked ? 'importar' : 'criar'} o workspace: ${err.message}`))
       .finally(() => setBusy(false));
   };
+  if (joining) {
+    return (
+      <div id="ws-new" ref={ref} className="popover ws-pop">
+        <JoinForm onClose={onClose} onCancel={() => setJoining(false)} />
+      </div>
+    );
+  }
   return (
     <form id="ws-new" ref={ref} className="popover ws-pop" autoComplete="off" onSubmit={submit}>
+      {!picked && (
+        <button type="button" id="ws-join" onClick={() => setJoining(true)} title="Entrar no workspace que outra pessoa compartilhou com você">
+          <Icon name="share" size={14} /> Entrar com convite…
+        </button>
+      )}
       {picked ? (
         <div id="ws-import-summary" className="ws-import">
           <span>
@@ -211,6 +225,14 @@ export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
     setFolder(w?.folder ?? '');
   }, [w?.id, w?.name, w?.folder]);
   if (!w) return null;
+  if (w.remote) {
+    return (
+      <div id="ws-menu" ref={ref} className="popover ws-pop" role="dialog" aria-label="Workspace">
+        <span className="ws-name-static">{w.name}</span>
+        <RemotePanel ws={w} onClose={onClose} />
+      </div>
+    );
+  }
 
   const update = (patch: Record<string, unknown>) =>
     session.request('workspace.update', { ws: w.id, ...patch }).catch((e: Error) => session.say(`não consegui mudar o workspace: ${e.message}`));
@@ -307,6 +329,7 @@ export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
             </button>
           </form>
         ))}
+      <SharePanel ws={w} />
       <div className="row end">
         <button
           type="button"
@@ -322,7 +345,7 @@ export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
         >
           Exportar…
         </button>
-        <button type="button" id="ws-remove" className="danger" disabled={busy || workspaces.length === 1} onClick={remove}>
+        <button type="button" id="ws-remove" className="danger" disabled={busy || workspaces.filter((x) => !x.remote).length === 1} onClick={remove}>
           {w.parent ? 'Remover andar' : 'Remover workspace'}
         </button>
       </div>

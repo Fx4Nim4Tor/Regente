@@ -11,3 +11,4 @@ export * from './framing.ts';
 export * from './delivery.ts';
 export * from './daemon-info.ts';
 export * from './ui.ts';
+export * from './share.ts';

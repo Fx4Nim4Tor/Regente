@@ -27,6 +27,9 @@ const PATHS = {
   forward: 'M9 6l6 6-6 6',
   reload: 'M20 12a8 8 0 11-2.3-5.7M20 4v5h-5',
   rotate: 'M7 4h7a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V6a2 2 0 012-2zM20 9a6 6 0 01-1 7M20 9l-2.5.5M20 9l.5 2.5',
+  share: 'M5 12a2.5 2.5 0 105 0 2.5 2.5 0 10-5 0M15 6a2.5 2.5 0 105 0 2.5 2.5 0 10-5 0M15 18a2.5 2.5 0 105 0 2.5 2.5 0 10-5 0M9.7 10.8l5.6-3.2M9.7 13.2l5.6 3.2',
+  keyboard: 'M3 7h18v10H3zM7 10.5h1M11 10.5h1M15 10.5h1M7.5 14h9',
+  exit: 'M10 4H5v16h5M14 8l4 4-4 4M18 12H9',
 } as const;
 
 export type IconName = keyof typeof PATHS;

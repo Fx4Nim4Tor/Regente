@@ -50,6 +50,10 @@ export interface NodeInfo {
   model?: string;
   /** Parado pelo humano: não é recriado ao reabrir o app. */
   dismissed?: boolean;
+  /** Claude de um convidado no canvas do anfitrião (C6): nome de quem o trouxe. */
+  owner?: string;
+  /** No convidado: representante local de um agente do anfitrião (a ponte entrega por ele). */
+  proxy?: boolean;
 }
 
 export interface ApiContext {

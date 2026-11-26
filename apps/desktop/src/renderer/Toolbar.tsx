@@ -12,6 +12,9 @@ export function Toolbar() {
   const current = useTool();
   const placing = useTerminalPlacement();
   const drawing = isDrawTool(current);
+  const { workspaces, active } = useSession();
+  // No workspace de outra pessoa em que você só vê, só "selecionar" (C6).
+  const readOnly = workspaces.find((w) => w.id === active)?.remote?.role === 'view';
 
   // Esc volta a "selecionar" (fora de campos de texto, onde Esc tem outro uso).
   useEffect(() => {
@@ -31,10 +34,10 @@ export function Toolbar() {
   const tool = (icon: IconName, title: string, extra: { active?: boolean; onClick?: () => void; label?: string } = {}) => (
     <button
       className={`tool${extra.active ? ' active' : ''}`}
-      title={extra.onClick ? title : `${title} (${SOON})`}
+      title={readOnly && (icon !== 'select' || extra.label) ? `${title} (você entrou só para ver)` : extra.onClick ? title : `${title} (${SOON})`}
       aria-label={title}
       aria-pressed={extra.onClick ? !!extra.active : undefined}
-      disabled={!extra.onClick}
+      disabled={!extra.onClick || (readOnly && icon !== 'select') || (readOnly && !!extra.label)}
       onClick={extra.onClick}
     >
       {extra.label ? <span className="tool-label">{extra.label}</span> : <Icon name={icon} />}
@@ -76,6 +79,7 @@ function AddPopover({ placement, onClose }: { placement: TerminalPlacement; onCl
   const { presets, defaultCwd, workspaces, active } = useSession();
   // Pasta sugerida: a do projeto do workspace aberto (num andar, o worktree dele).
   const wsFolder = workspaces.find((w) => w.id === active)?.folder;
+  const remoteHost = workspaces.find((w) => w.id === active)?.remote?.host;
   const [name, setName] = useState('');
   const [preset, setPreset] = useState('');
   const [cwd, setCwd] = useState('');
@@ -123,6 +127,7 @@ function AddPopover({ placement, onClose }: { placement: TerminalPlacement; onCl
   };
   return (
     <form id="add" className="popover placed" style={style} autoComplete="off" onSubmit={submit}>
+      {remoteHost && <span className="ws-label">Este agente roda no seu computador e aparece no canvas de {remoteHost}.</span>}
       <label>
         Nome
         <input id="add-name" ref={nameRef} placeholder="ex.: Líder" required maxLength={64} value={name} onChange={(e) => setName(e.target.value)} />

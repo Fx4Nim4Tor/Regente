@@ -18,6 +18,8 @@ import {
   type UiNotification,
   type UiParamsOf,
   type UiSubscribeResult,
+  type UiDrawing,
+  type UiWorkspace,
 } from '@regente/protocol';
 import { TEMPLATE_MAX_BYTES, parseTemplate } from '@regente/storage';
 import { WebSocketServer, type WebSocket } from 'ws';
@@ -61,6 +63,8 @@ export function toUiNode(daemon: Daemon, info: NodeInfo): UiNode {
     humanDraft: s?.humanDraft ?? false,
     terminal: info.runtime !== undefined,
     cwd: info.cwd ?? null,
+    ...(info.owner && { owner: info.owner }),
+    ...(info.runtime && daemon.isForeign(info.ref.ws) && { local: true }),
   };
 }
 
@@ -137,8 +141,12 @@ export class UiServer {
 
 type Json = Record<string, unknown>;
 
+/** `#route` não tratou: o pedido é local. */
+const LOCAL = Symbol('local');
+
 class UiConnection {
   #ws: WebSocket;
+  #remoteActive: string | null = null;
   #daemon: Daemon;
   #token: Buffer;
   #authed = false;
@@ -227,8 +235,174 @@ class UiConnection {
     reply(errorResponse(id, RpcErrorCode.METHOD_NOT_FOUND, `método desconhecido: ${method}`));
   }
 
+  /**
+   * Entre o seu agente e o representante de um agente remoto: a cópia do anfitrião já mostra essa
+   * conversa. (Mensagens suas para um representante aparecem, com a recusa.)
+   */
+  #viaProxy(m: Envelope): boolean {
+    const d = this.#daemon;
+    if (m.from.kind !== 'node' || m.to.kind !== 'node') return false;
+    return d.node(m.from.node)?.proxy === true || d.node(m.to.node)?.proxy === true;
+  }
+
+  /** Ligações locais (sem as do workspace remoto, que vêm do anfitrião) mais as remotas. */
+  #connections(): UiLink[] {
+    const d = this.#daemon;
+    const foreign = (id: string) => {
+      const ws = d.wsOf(id);
+      return ws !== undefined && d.isForeign(ws);
+    };
+    return [...toUiConnections(d.connections().filter(([a, b]) => !foreign(a) && !foreign(b))), ...d.remotes.connections()];
+  }
+
+  #workspaces(): UiWorkspace[] {
+    return [...this.#daemon.workspaces(), ...this.#daemon.remotes.workspaces()];
+  }
+
+  /** Workspace aberto: um remoto fica só nesta conexão (não é gravado). */
+  #active(): string {
+    if (this.#remoteActive && this.#daemon.remotes.has(this.#remoteActive)) return this.#remoteActive;
+    this.#remoteActive = null;
+    return this.#daemon.workspace;
+  }
+
+  /**
+   * Pedidos sobre um workspace remoto (C6) vão para o anfitrião, conferindo o papel; o resto é local.
+   * Quem só vê pode mexer na própria tela (posição, enquadramento): isso é ignorado em silêncio.
+   */
+  async #route(method: UiMethod, params: unknown): Promise<unknown> {
+    const d = this.#daemon;
+    const r = d.remotes;
+    const p = params as Record<string, unknown>;
+    const wsLink = (ws: unknown) => (typeof ws === 'string' ? r.link(ws) : undefined);
+    const idLink = (id: unknown) => (typeof id === 'string' ? r.linkFor(id) : undefined);
+    const notYours = (link: { info: { host: string } }) => new UiFailure(RpcErrorCode.FORBIDDEN, `isso roda no computador de ${link.info.host}`);
+    switch (method) {
+      case 'pty.input': {
+        const link = r.linkOf(p['node'] as string);
+        if (!link) return LOCAL;
+        if (!link.info.grants.includes(p['node'] as string)) throw new UiFailure(RpcErrorCode.FORBIDDEN, `${link.info.host} não liberou a digitação neste terminal`);
+        return link.forward('pty.input', params);
+      }
+      case 'pty.resize':
+        return r.linkOf(p['node'] as string) ? { ok: true } : LOCAL;
+      case 'node.add': {
+        const link = wsLink(p['ws']);
+        if (!link) return LOCAL;
+        return toUiNode(d, await link.addAgent(params as UiParamsOf<'node.add'>));
+      }
+      case 'node.stop':
+      case 'node.remove': {
+        const id = p['node'] as string;
+        const link = idLink(id);
+        if (!link) return LOCAL;
+        if (!link.agents.has(id)) throw notYours(link);
+        if (method === 'node.stop') return LOCAL;
+        await link.removeAgent(id);
+        return { ok: true };
+      }
+      case 'connection.add':
+      case 'connection.remove': {
+        const link = idLink(p['a']) ?? idLink(p['b']);
+        if (!link) return LOCAL;
+        return link.forward(method, params);
+      }
+      case 'layout.set': {
+        const { nodes, viewport, ws } = params as UiParamsOf<'layout.set'>;
+        const groups = new Map<NonNullable<ReturnType<typeof r.linkFor>>, typeof nodes>();
+        const local: typeof nodes = [];
+        for (const n of nodes) {
+          const link = r.linkFor(n.node);
+          if (!link) {
+            local.push(n);
+            continue;
+          }
+          const rect = { x: n.x, y: n.y, w: n.w, h: n.h };
+          const old = link.layout.get(n.node);
+          if (old && old.x === rect.x && old.y === rect.y && old.w === rect.w && old.h === rect.h) continue;
+          if (link.role !== 'edit') continue;
+          link.layout.set(n.node, rect);
+          if (link.agents.has(n.node)) local.push(n);
+          groups.set(link, [...(groups.get(link) ?? []), n]);
+        }
+        for (const [link, list] of groups) void link.forward('layout.set', { nodes: list, viewport: null }).catch(() => {});
+        d.setLayout(local, viewport, ws, this);
+        return { ok: true };
+      }
+      case 'drawings.set': {
+        const link = wsLink(p['ws']);
+        if (!link) return LOCAL;
+        if (link.role !== 'edit') return { ok: true };
+        link.drawings = p['drawings'] as UiDrawing[];
+        return link.forward('drawings.set', { drawings: p['drawings'] });
+      }
+      case 'note.add':
+      case 'portal.add': {
+        const link = wsLink(p['ws']);
+        if (!link) return LOCAL;
+        const { ws: _ws, ...rest } = p;
+        return link.forward(method, rest);
+      }
+      case 'note.update':
+      case 'note.remove': {
+        const link = idLink(p['note']);
+        return link ? link.forward(method, params) : LOCAL;
+      }
+      case 'portal.update': {
+        const link = idLink(p['portal']);
+        if (!link) return LOCAL;
+        // A página do portal anda sozinha na sua tela; quem só vê não muda a do anfitrião.
+        if (link.role !== 'edit') return link.portals.get(p['portal'] as string) ?? { ok: true };
+        return link.forward(method, params);
+      }
+      case 'portal.remove': {
+        const link = idLink(p['portal']);
+        return link ? link.forward(method, params) : LOCAL;
+      }
+      case 'attachment.add': {
+        const link = wsLink(p['ws']);
+        if (!link) return LOCAL;
+        if (link.role !== 'edit') throw new UiFailure(RpcErrorCode.FORBIDDEN, 'você entrou só para ver');
+        return link.upload(params as { path: string; x: number; y: number });
+      }
+      case 'attachment.remove': {
+        const link = idLink(p['attachment']);
+        return link ? link.forward(method, params) : LOCAL;
+      }
+      case 'workspace.open': {
+        const ws = p['ws'] as string;
+        if (r.has(ws)) {
+          this.#remoteActive = ws;
+          return { ok: true };
+        }
+        this.#remoteActive = null;
+        return LOCAL;
+      }
+      case 'workspace.update':
+      case 'workspace.remove':
+      case 'workspace.export': {
+        const link = wsLink(p['ws']);
+        if (!link) return LOCAL;
+        throw new UiFailure(RpcErrorCode.FORBIDDEN, method === 'workspace.remove' ? 'use "Sair" para deixar um workspace de outra pessoa' : `o workspace é de ${link.info.host}`);
+      }
+      case 'presence': {
+        const { ws, x, y } = params as UiParamsOf<'presence'>;
+        const link = r.link(ws);
+        if (link) void link.request('presence', { x, y }).catch(() => {});
+        else if (d.shareHost.isShared(ws)) d.shareHost.hostPresence(ws, x, y);
+        return { ok: true };
+      }
+      default:
+        return LOCAL;
+    }
+  }
+
   async #ui(method: UiMethod, params: unknown): Promise<unknown> {
     const d = this.#daemon;
+    if (method !== 'ui.hello' && method !== 'ui.subscribe') {
+      const routed = await this.#route(method, params);
+      if (routed !== LOCAL) return routed;
+    }
     switch (method) {
       case 'ui.hello': {
         const { token } = params as { token: string };
@@ -251,21 +425,26 @@ class UiConnection {
       case 'ui.subscribe': {
         if (this.#subscribed) throw new UiFailure(RpcErrorCode.REJECTED, 'já assinado');
         this.#subscribed = true;
+        const r = d.remotes;
+        const local = d.layout();
         const result: UiSubscribeResult = {
-          nodes: d.nodes().map((n) => toUiNode(d, n)),
-          messages: d.bus.all().slice(-SUBSCRIBE_MESSAGES).map(toUiMessage),
-          connections: toUiConnections(d.connections()),
-          layout: d.layout(),
-          notes: d.notes.all(),
-          portals: d.portals.all(),
-          attachments: d.attachments.all(),
-          drawings: d.drawings(),
-          workspaces: d.workspaces(),
-          active: d.workspace,
+          nodes: [...d.nodes().filter((n) => !n.proxy).map((n) => toUiNode(d, n)), ...r.nodes()],
+          messages: [...d.bus.all().filter((m) => !this.#viaProxy(m)).map(toUiMessage), ...r.messages()].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).slice(-SUBSCRIBE_MESSAGES),
+          connections: this.#connections(),
+          layout: { nodes: { ...local.nodes, ...r.layout() }, viewports: local.viewports },
+          notes: [...d.notes.all(), ...r.notes()],
+          portals: [...d.portals.all(), ...r.portals()],
+          attachments: [...d.attachments.all(), ...r.attachments()],
+          drawings: { ...d.drawings(), ...r.drawings() },
+          workspaces: this.#workspaces(),
+          active: this.#active(),
+          shares: d.shareHost.statuses(),
+          presence: r.presence(),
         };
         // Escutas antes de responder: nada que aconteça daqui em diante se perde.
         this.#offs.push(
           d.onNodeAdded((info) => {
+            if (info.proxy) return;
             this.#notify({ method: 'node.added', params: { node: toUiNode(d, info) } });
             this.#watchNode(info);
             void this.#attach(info);
@@ -273,9 +452,23 @@ class UiConnection {
           d.bus.onEvent((e) => {
             if (e.type !== 'message' && e.type !== 'status') return;
             const current = d.bus.get(e.message.id) ?? e.message;
+            if (this.#viaProxy(current)) return;
             this.#notify({ method: 'message', params: { message: toUiMessage(current) } });
           }),
-          d.onConnectionsChanged((list) => this.#notify({ method: 'connections', params: { connections: toUiConnections(list) } })),
+          d.onConnectionsChanged(() => this.#notify({ method: 'connections', params: { connections: this.#connections() } })),
+          d.onLayoutChanged((rects, origin) => {
+            if (origin !== this) this.#notify({ method: 'layout', params: { nodes: rects } });
+          }),
+          d.onDrawingsChanged((ws, drawings, origin) => {
+            if (origin !== this) this.#notify({ method: 'drawings', params: { ws, drawings } });
+          }),
+          d.shareHost.onStatus((status) => this.#notify({ method: 'share.status', params: { status } })),
+          d.shareHost.onPresence((p) => this.#notify({ method: 'presence', params: p })),
+          r.onEvent((n) => {
+            if (n.method === 'connections') return this.#notify({ method: 'connections', params: { connections: this.#connections() } });
+            if (n.method === 'workspaces') return this.#notify({ method: 'workspaces', params: { workspaces: this.#workspaces(), active: this.#active() } });
+            this.#notify(n);
+          }),
           d.notes.onChange((e) =>
             this.#notify(e.type === 'note' ? { method: 'note', params: { note: e.note } } : { method: 'note.removed', params: { id: e.id } }),
           ),
@@ -290,7 +483,7 @@ class UiConnection {
             ),
           ),
           d.onNodeRemoved((id) => this.#notify({ method: 'node.removed', params: { id } })),
-          d.onWorkspacesChanged((workspaces, active) => this.#notify({ method: 'workspaces', params: { workspaces, active } })),
+          d.onWorkspacesChanged(() => this.#notify({ method: 'workspaces', params: { workspaces: this.#workspaces(), active: this.#active() } })),
         );
         for (const n of d.nodes()) this.#watchNode(n);
         return result;
@@ -345,14 +538,12 @@ class UiConnection {
       }
       case 'drawings.set': {
         const { drawings, ws } = params as UiParamsOf<'drawings.set'>;
-        d.setDrawings(drawings, ws);
+        d.setDrawings(drawings, ws, this);
         return { ok: true };
       }
-      case 'layout.set': {
-        const { nodes, viewport, ws } = params as UiParamsOf<'layout.set'>;
-        d.setLayout(nodes, viewport, ws);
+      case 'layout.set':
+      case 'presence':
         return { ok: true };
-      }
       case 'workspace.add':
         return d.addWorkspace(params as UiParamsOf<'workspace.add'>);
       case 'workspace.update': {
@@ -388,6 +579,32 @@ class UiConnection {
         // parseTemplate dá mensagens legíveis ("não é um modelo do Regente").
         const t = parseTemplate(JSON.stringify(template ?? null));
         return d.importWorkspace(t, { name, folder });
+      }
+      case 'share.invite': {
+        const { ws, role } = params as UiParamsOf<'share.invite'>;
+        return d.shareHost.invite(ws, role);
+      }
+      case 'share.stop':
+        await d.shareHost.stop((params as UiParamsOf<'share.stop'>).ws);
+        return { ok: true };
+      case 'share.kick': {
+        const { ws, guest } = params as UiParamsOf<'share.kick'>;
+        return { ok: d.shareHost.kick(ws, guest) };
+      }
+      case 'share.grant': {
+        const { node, enabled } = params as UiParamsOf<'share.grant'>;
+        return { grants: d.shareHost.grant(node, enabled) };
+      }
+      case 'share.join': {
+        const { invite, name } = params as UiParamsOf<'share.join'>;
+        const workspace = await d.remotes.join(invite, name);
+        this.#remoteActive = workspace.id;
+        this.#notify({ method: 'workspaces', params: { workspaces: this.#workspaces(), active: this.#active() } });
+        return workspace;
+      }
+      case 'share.leave': {
+        const { ws } = params as UiParamsOf<'share.leave'>;
+        return { ok: d.remotes.leave(ws) };
       }
     }
   }

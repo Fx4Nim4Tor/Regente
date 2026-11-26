@@ -1,6 +1,10 @@
 # ADR-002: compartilhar um workspace ao vivo (C6)
 
-Data: 2026-11-26. Estado: **proposta, esperando sua confirmação** dos pontos marcados com ❓.
+Data: 2026-11-26. Estado: **aceito e construído (C6)**. Os pontos ❓ ficaram como propostos, com uma
+mudança: no lugar de certificado autoassinado + impressão no convite, **TLS-PSK** (a chave do convite é a
+chave do TLS, com troca de chaves efêmera ECDHE-PSK). O efeito é o mesmo (sem a chave não conecta, sem
+"aceitar certificado"), com menos peças. O convite é `regente:<base64url>`. Resultado em
+`docs/PLANO-CORRECOES.md`, seção C6.
 
 ## Contexto
 

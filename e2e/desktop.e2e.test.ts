@@ -814,3 +814,91 @@ describe('janela do Regente', () => {
     300_000,
   );
 });
+
+describe('C6: compartilhar ao vivo (duas janelas, mesma máquina)', () => {
+  it('convite para editar: o convidado vê, edita a nota, digita com liberação, traz o próprio agente; parar derruba', async () => {
+    const host = await launch();
+    await addNode(host, 'Líder', 'fakeagent');
+    await expect.poll(() => panel(host, 'Líder').getAttribute('data-state'), { timeout: 20_000 }).toBe('idle');
+    await host.click('button[aria-label="Nova nota"]');
+    await host.locator('.place-capture').click({ position: { x: 1150, y: 650 } });
+    await host.locator('.note .note-text').fill('- combinar a API');
+    await host.waitForTimeout(600);
+
+    // Anfitrião: menu do workspace → Compartilhar (pode editar) → convite.
+    await host.click('#ws-switch');
+    await host.selectOption('#share-role', 'edit');
+    await host.click('#share-invite');
+    const invite = await host.locator('#share-invite-text').inputValue();
+    expect(invite).toMatch(/^regente:/);
+    await host.keyboard.press('Escape');
+    await expect.poll(() => host.locator('#share-banner').innerText()).toContain('esperando');
+
+    // Convidado: outra instância do app, outra pasta de dados. O convite vai pelo 127.0.0.1.
+    const { decodeInvite, encodeInvite } = await import('@regente/protocol');
+    const local = encodeInvite({ ...decodeInvite(invite), addrs: ['127.0.0.1'] });
+    const guestRoot = mkdtempSync(join(tmpdir(), 'regente-e2e-convidado-'));
+    const env = { ...process.env, REGENTE_HOME: guestRoot, REGENTE_DEV: '1' } as Record<string, string>;
+    delete env['ELECTRON_RUN_AS_NODE'];
+    const guestApp = await electron.launch({ executablePath: ELECTRON, args: [APP], env });
+    try {
+      const guest = await guestApp.firstWindow();
+      await guest.locator('#conn[data-status="open"]').waitFor({ timeout: 30_000 });
+      await guest.click('#rail-new');
+      await guest.click('#ws-join');
+      await guest.fill('#share-join-invite', local);
+      await guest.fill('#share-join-name', 'Bia');
+      await guest.click('#share-join-submit');
+      await guest.locator('#rail .rail-item.remote.active').waitFor({ timeout: 15_000 });
+      await expect.poll(() => guest.locator('#share-banner').innerText()).toContain('você pode editar');
+
+      // Vê o agente (tela ao vivo, no tamanho do anfitrião) e a nota.
+      await panel(guest, 'Líder').waitFor();
+      await expect.poll(() => term(guest, 'Líder').locator('.xterm-rows').innerText(), { timeout: 15_000 }).toContain('fakeagent');
+      await expect.poll(() => guest.locator('.note .note-text').inputValue()).toBe('- combinar a API');
+      await expect.poll(() => host.locator('#share-banner').innerText()).toContain('Bia (editar)');
+
+      // Edita a nota; o anfitrião vê.
+      await guest.locator('.note .note-text').fill('- combinar a API\n- Bia: feito');
+      await expect.poll(() => host.locator('.note .note-text').inputValue(), { timeout: 10_000 }).toContain('Bia: feito');
+
+      // Cursor do convidado aparece para o anfitrião.
+      await guest.mouse.move(700, 500);
+      await guest.mouse.move(720, 520, { steps: 4 });
+      await host.locator('.cursor[data-who="Bia"]').waitFor({ timeout: 10_000 });
+
+      // Digitar: bloqueado até o anfitrião liberar aquele terminal.
+      expect(await panel(guest, 'Líder').locator('.panel-lock.on').count()).toBe(0);
+      await panel(host, 'Líder').locator('.panel-grant').click();
+      await panel(guest, 'Líder').locator('.panel-lock.on').waitFor({ timeout: 10_000 });
+      await term(guest, 'Líder').click();
+      await guest.keyboard.type('xyz');
+      await expect.poll(() => panel(host, 'Líder').locator('.panel-state').innerText(), { timeout: 10_000 }).toContain('rascunho');
+
+      // O convidado traz o próprio agente (roda na máquina dele); o anfitrião o vê "de Bia".
+      await addNode(guest, 'Ajudante', 'fakeagent');
+      await panel(host, 'Ajudante').waitFor({ timeout: 15_000 });
+      expect(await panel(host, 'Ajudante').locator('.panel-preset').innerText()).toBe('de Bia');
+      // No convidado, o agente é dele: tela e teclado normais.
+      await expect.poll(() => panel(guest, 'Ajudante').getAttribute('data-state'), { timeout: 20_000 }).toBe('idle');
+      expect(await panel(guest, 'Ajudante').locator('.panel-lock').count()).toBe(0);
+      await term(guest, 'Ajudante').click();
+      await guest.keyboard.type('ok');
+      await expect.poll(() => panel(guest, 'Ajudante').locator('.panel-state').innerText(), { timeout: 10_000 }).toContain('rascunho');
+      await shot(host, 'c6-anfitriao');
+      await shot(guest, 'c6-convidado');
+
+      // Parar de compartilhar: o convidado sai, e o agente dele sai do canvas do anfitrião.
+      host.once('dialog', (d) => void d.accept());
+      await host.click('#ws-switch');
+      await host.click('#share-stop');
+      await expect.poll(() => guest.locator('#rail .rail-item.remote').count(), { timeout: 10_000 }).toBe(0);
+      await expect.poll(() => guest.locator('#notice').textContent()).toContain('parou de compartilhar');
+      await expect.poll(() => panel(host, 'Ajudante').count(), { timeout: 10_000 }).toBe(0);
+      expect(await host.locator('#share-banner').count()).toBe(0);
+    } finally {
+      await guestApp.close().catch(() => {});
+      rmSync(guestRoot, { recursive: true, force: true });
+    }
+  }, 180_000);
+});

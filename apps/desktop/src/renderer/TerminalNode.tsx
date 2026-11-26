@@ -20,7 +20,15 @@ import { Icon } from './Icon.tsx';
 import { session, useSession } from './session.ts';
 import { useTheme, xtermTheme } from './theme.ts';
 
-export type TermData = { node: UiNode };
+export type TermData = {
+  node: UiNode;
+  /** Terminal de outra pessoa (C6): mostra a tela dela, no tamanho dela. */
+  remote?: boolean;
+  /** Você pode digitar (num terminal remoto, só com liberação de quem compartilhou). */
+  canType?: boolean;
+  /** Workspace seu compartilhado: digitação liberada para os editores? */
+  granted?: boolean;
+};
 export type TermFlowNode = Node<TermData, 'terminal'>;
 
 const FONT = 13;
@@ -30,6 +38,9 @@ export function TerminalNode({ data, selected }: NodeProps<TermFlowNode>) {
   const n = data.node;
   const look = STATE_LOOK[n.state];
   const preset = presets.find((p) => p.id === n.preset)?.label ?? n.preset;
+
+  const grant = () =>
+    session.request('share.grant', { node: n.id, enabled: !data.granted }).catch((e: Error) => session.say(`não consegui mudar a liberação: ${e.message}`));
 
   const remove = () => {
     const alive = n.state !== 'exited';
@@ -45,17 +56,33 @@ export function TerminalNode({ data, selected }: NodeProps<TermFlowNode>) {
         <div className="panel-head">
           <span className="dot" />
           <span className="panel-name">{n.name}</span>
-          <span className="panel-preset">{preset}</span>
+          <span className="panel-preset">{n.owner ? `de ${n.owner}` : preset}</span>
+          {data.granted !== undefined && (
+            <button
+              className={`icon-btn panel-grant nodrag${data.granted ? ' on' : ''}`}
+              title={data.granted ? 'Digitação liberada para quem edita. Clique para bloquear.' : 'Liberar quem edita para digitar neste terminal (roda comandos no seu computador)'}
+              aria-label={data.granted ? `Bloquear digitação em ${n.name}` : `Liberar digitação em ${n.name}`}
+              aria-pressed={data.granted}
+              onClick={grant}
+            >
+              <Icon name="keyboard" size={14} />
+            </button>
+          )}
+          {data.remote && (
+            <span className={`panel-lock${data.canType ? ' on' : ''}`} title={data.canType ? 'Você pode digitar aqui (liberado por quem compartilhou)' : 'Só ver: quem compartilhou não liberou a digitação'}>
+              <Icon name="keyboard" size={13} />
+            </span>
+          )}
           <button
             className="icon-btn panel-compose nodrag"
             title="Escrever um prompt (Ctrl+K no terminal)"
             aria-label={`Prompt para ${n.name}`}
-            disabled={n.state === 'exited'}
+            disabled={n.state === 'exited' || !n.terminal || data.canType === false}
             onClick={() => openComposer(n.id)}
           >
             <Icon name="compose" size={14} />
           </button>
-          <button className="icon-btn panel-stop nodrag" title="Remover este agente do canvas" aria-label={`Remover ${n.name}`} onClick={remove}>
+          <button className="icon-btn panel-stop nodrag" title="Remover este agente do canvas" aria-label={`Remover ${n.name}`} onClick={remove} disabled={data.remote}>
             <Icon name="close" size={14} />
           </button>
         </div>
@@ -128,11 +155,15 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
   const [rz, setRz] = useState(zoom); // zoom em que a fonte do xterm está desenhada
   const node = flow.data.node;
   const id = node.id;
+  const remote = !!flow.data.remote;
+  const canType = flow.data.canType !== false && node.terminal;
   const w = flow.width ?? NODE_W;
   const bodyH = (flow.height ?? NODE_H) - HEAD_H - FOOT_H;
   // Valores atuais para o código imperativo do xterm, que vive mais que um render.
-  const now = useRef({ zoom, rz, theme, w, bodyH, exited: node.state === 'exited' });
-  now.current = { zoom, rz, theme, w, bodyH, exited: node.state === 'exited' };
+  const now = useRef({ zoom, rz, theme, w, bodyH, exited: node.state === 'exited', remote, canType });
+  now.current = { zoom, rz, theme, w, bodyH, exited: node.state === 'exited', remote, canType };
+  /** Tamanho do terminal de origem, num terminal remoto (a tela dele não cabe em outro tamanho). */
+  const dims = useRef<{ cols: number; rows: number } | null>(null);
 
   useEffect(() => {
     const el = host.current;
@@ -158,7 +189,7 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
       el.style.transform = scale === 1 ? '' : `scale(${scale})`;
     };
     const sendSize = () => {
-      if (!now.current.exited) session.resize(id, term.cols, term.rows);
+      if (!now.current.exited && !now.current.remote) session.resize(id, term.cols, term.rows);
     };
     let timer: ReturnType<typeof setTimeout> | null = null;
     // Mede com fonte e caixa em escala 1 e volta ao zoom atual, tudo antes da próxima pintura;
@@ -167,7 +198,8 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
       const { rz: r, zoom: z } = now.current;
       place(1, 1);
       term.options.fontSize = FONT;
-      fit.fit();
+      if (dims.current) term.resize(dims.current.cols, dims.current.rows);
+      else fit.fit();
       place(r, z / r);
       term.options.fontSize = fontAt(r);
     };
@@ -186,8 +218,12 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
     };
 
     // Teclado do humano vai para o daemon, que controla o rascunho e o PTY.
-    term.onData((d) => session.input(id, d));
-    term.onBinary((d) => session.input(id, d));
+    term.onData((d) => now.current.canType && session.input(id, d));
+    term.onBinary((d) => now.current.canType && session.input(id, d));
+    term.options.disableStdin = !now.current.canType;
+    if (!node.terminal && node.owner) {
+      term.write(`\x1b[2mAgente de ${node.owner}, rodando no computador dessa pessoa.\r\nA tela fica lá; as mensagens dele aparecem nas conversas.\x1b[0m`);
+    }
     // Ctrl+K abre o compositor deste terminal em vez de ir para o agente.
     term.attachCustomKeyEventHandler((e) => {
       if (e.type === 'keydown' && e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
@@ -198,8 +234,12 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
     });
     terminals.set(id, term);
     const detach = session.attach(id, {
-      snapshot: (data) => {
+      snapshot: (data, cols, rows) => {
         term.reset();
+        if (now.current.remote && cols && rows) {
+          dims.current = { cols, rows };
+          fitAtScale1();
+        }
         term.write(data);
         sendSize();
       },
@@ -234,6 +274,10 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
   useEffect(() => {
     if (live.current) live.current.term.options.theme = xtermTheme(theme);
   }, [theme]);
+
+  useEffect(() => {
+    if (live.current) live.current.term.options.disableStdin = !canType;
+  }, [canType]);
 
   const boxStyle: CSSProperties = {
     left: x + flow.position.x * zoom,

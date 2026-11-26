@@ -7,7 +7,7 @@
  * se ligar; sem isso a primeira tela do agente se perderia.
  */
 import { useSyncExternalStore } from 'react';
-import type { PortalCommand, UiAttachment, UiConnection, UiDrawing, UiHelloResult, UiLayout, UiNode, UiNote, UiNotification, UiPortal, UiPreset, UiSubscribeResult, UiWorkspace } from '@regente/protocol';
+import type { PortalCommand, PresenceView, ShareStatus, UiAttachment, UiConnection, UiDrawing, UiHelloResult, UiLayout, UiRect, UiNode, UiNote, UiNotification, UiPortal, UiPreset, UiSubscribeResult, UiWorkspace } from '@regente/protocol';
 import { UiClient, type ClientStatus, type Connection, type SocketLike } from '../shared/client.ts';
 import { MessageLog, type MessageView } from '../shared/model.ts';
 
@@ -52,14 +52,25 @@ export interface SessionState {
   /** O workspace aberto (nulo antes da primeira assinatura). */
   active: string | null;
   notice: string;
+  /** Seu nome (o do daemon), sugerido ao entrar num workspace de outra pessoa. */
+  human: string;
+  /** Workspaces seus sendo compartilhados (C6), por id. */
+  shares: Record<string, ShareStatus>;
+  /** Cursores de outras pessoas, por id. */
+  presence: Record<string, PresenceView>;
+  /** Posições mudadas por outra pessoa; `seq` cresce a cada lote (o canvas aplica uma vez). */
+  moves: { seq: number; nodes: Record<string, UiRect> };
+  /** Desenhos mudados por outra pessoa. */
+  drawn: { seq: number; ws: string; drawings: UiDrawing[] } | null;
 }
 
 export interface PtySink {
-  snapshot(data: string): void;
+  /** Tela inteira; `cols` × `rows` do terminal de origem (num terminal remoto, a janela usa o mesmo tamanho). */
+  snapshot(data: string, cols?: number, rows?: number): void;
   data(data: string): void;
 }
 
-type Queued = ['snapshot' | 'data', string];
+type Queued = ['snapshot' | 'data', string, number | undefined, number | undefined];
 export type PortalRunner = (command: PortalCommand) => Promise<{ ok: boolean; output: string }>;
 const MAX_QUEUED = 512;
 
@@ -81,6 +92,11 @@ class Session {
     workspaces: [],
     active: null,
     notice: '',
+    human: '',
+    shares: {},
+    presence: {},
+    moves: { seq: 0, nodes: {} },
+    drawn: null,
   };
   readonly #listeners = new Set<() => void>();
   readonly #log = new MessageLog();
@@ -135,7 +151,7 @@ class Session {
     const queue = this.#queued.get(node);
     if (queue) {
       this.#queued.delete(node);
-      for (const [kind, data] of queue) sink[kind](data);
+      for (const [kind, data, cols, rows] of queue) sink[kind](data, cols, rows);
     }
     return () => {
       if (this.#sinks.get(node) === sink) this.#sinks.delete(node);
@@ -172,16 +188,17 @@ class Session {
     for (const fn of this.#listeners) fn();
   }
 
+  /** Nós com terminal, e o Claude de um convidado (sem tela aqui, mas no canvas). */
   #terminalNodes(): UiNode[] {
-    return [...this.#nodes.values()].filter((n) => n.terminal);
+    return [...this.#nodes.values()].filter((n) => n.terminal || n.owner);
   }
 
-  #deliver(node: string, kind: 'snapshot' | 'data', data: string): void {
+  #deliver(node: string, kind: 'snapshot' | 'data', data: string, cols?: number, rows?: number): void {
     const sink = this.#sinks.get(node);
-    if (sink) return sink[kind](data);
+    if (sink) return sink[kind](data, cols, rows);
     // A tela inteira substitui o que veio antes; só bytes soltos se acumulam.
     const queue = kind === 'snapshot' ? [] : (this.#queued.get(node) ?? []);
-    if (queue.length < MAX_QUEUED) queue.push([kind, data]);
+    if (queue.length < MAX_QUEUED) queue.push([kind, data, cols, rows]);
     this.#queued.set(node, queue);
   }
 
@@ -205,6 +222,9 @@ class Session {
       drawings: state.drawings,
       workspaces: state.workspaces,
       active: state.active,
+      human: hello.human,
+      shares: Object.fromEntries((state.shares ?? []).map((x) => [x.ws, x])),
+      presence: Object.fromEntries((state.presence ?? []).map((x) => [x.id, x])),
     });
   }
 
@@ -221,7 +241,7 @@ class Session {
         this.#set({ nodes: this.#terminalNodes() });
         break;
       case 'pty.snapshot':
-        this.#deliver(n.params.node, 'snapshot', n.params.data);
+        this.#deliver(n.params.node, 'snapshot', n.params.data, n.params.cols, n.params.rows);
         break;
       case 'pty.data':
         this.#deliver(n.params.node, 'data', n.params.data);
@@ -267,6 +287,31 @@ class Session {
         break;
       case 'workspaces':
         this.#set({ workspaces: n.params.workspaces, active: n.params.active });
+        break;
+      case 'layout': {
+        // Guarda também no layout (um item que chega depois nasce no lugar certo).
+        const layout = this.#state.layout ?? { nodes: {}, viewports: {} };
+        this.#set({
+          layout: { ...layout, nodes: { ...layout.nodes, ...n.params.nodes } },
+          moves: { seq: this.#state.moves.seq + 1, nodes: n.params.nodes },
+        });
+        break;
+      }
+      case 'drawings':
+        this.#set({ drawn: { seq: (this.#state.drawn?.seq ?? 0) + 1, ws: n.params.ws, drawings: n.params.drawings } });
+        break;
+      case 'share.status': {
+        const { [n.params.status.ws]: _old, ...rest } = this.#state.shares;
+        this.#set({ shares: n.params.status.active ? { ...rest, [n.params.status.ws]: n.params.status } : rest });
+        break;
+      }
+      case 'presence': {
+        const { [n.params.id]: _old, ...rest } = this.#state.presence;
+        this.#set({ presence: n.params.x === null ? rest : { ...rest, [n.params.id]: n.params } });
+        break;
+      }
+      case 'share.left':
+        this.say(`saiu do workspace compartilhado: ${n.params.reason}`);
         break;
     }
   }
