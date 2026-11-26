@@ -3,24 +3,36 @@
  * tela dele dentro de um nó. Como o Android Studio faz com o emulador embutido:
  *
  * - liga `emulator -avd <aparelho> -no-window -grpc <porta>` (uma vez por aparelho; vários nós do
- *   mesmo aparelho veem a mesma tela);
+ *   mesmo aparelho veem a mesma tela), ou se conecta a um que já está ligado (E1);
  * - a tela vem por gRPC (`streamScreenshot`, só quando muda), já no tamanho do nó, em RGB;
  * - toque, teclas e texto vão pelo mesmo gRPC; o que precisa do sistema (abrir um endereço, ler
  *   os textos da tela) vai pelo `adb` do SDK.
  *
- * Os emuladores que o app ligou são desligados ao fechar (`adb emu kill`, que guarda o estado
- * para o próximo boot rápido).
+ * Os aparelhos em uso são desligados ao fechar o Regente, e os que nenhum nó usa depois de 2 min,
+ * pelo console do emulador (`kill`, que guarda o estado para o próximo boot rápido).
  */
-import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import * as grpc from '@grpc/grpc-js';
 import * as loader from '@grpc/proto-loader';
+import { alive, consoleCommand, killTree, listAvds, quickBoot, runningEmulators, sdkDir } from './android/emulator.ts';
 
-const BOOT_TIMEOUT_MS = 240_000;
+export { sdkDir };
+
+const BOOT_TIMEOUT_MS = 300_000;
 const EXE = process.platform === 'win32' ? '.exe' : '';
+/**
+ * Modo de vídeo. Sem janela, o `auto` cai no `lavapipe` (desenho por software): boot de 13 s contra
+ * 10 s e a CPU ocupada desenhando. `host` usa a placa de vídeo. Trocar o modo invalida o estado
+ * salvo (o primeiro boot depois da troca leva 1 a 2 min).
+ */
+const GPU = process.env['REGENTE_ANDROID_GPU'] || 'host';
+/** Sem nó no canvas por este tempo, o aparelho é desligado (salvando o estado). */
+const IDLE_SHUTDOWN_MS = 120_000;
+
+export type BootKind = 'running' | 'ready' | 'none' | 'gpu-changed';
 
 export interface AndroidFrame {
   view: string;
@@ -36,18 +48,6 @@ export type AndroidInput =
   | { kind: 'text'; text: string }
   | { kind: 'wheel'; dy: number };
 
-/** Pasta do Android SDK (variáveis de ambiente ou o lugar padrão do Android Studio). */
-export function sdkDir(): string | null {
-  const candidates = [
-    process.env['ANDROID_HOME'],
-    process.env['ANDROID_SDK_ROOT'],
-    process.platform === 'win32' && process.env['LOCALAPPDATA'] ? join(process.env['LOCALAPPDATA'], 'Android', 'Sdk') : undefined,
-    process.platform === 'darwin' ? join(homedir(), 'Library', 'Android', 'sdk') : join(homedir(), 'Android', 'Sdk'),
-  ];
-  for (const c of candidates) if (c && existsSync(join(c, 'emulator', `emulator${EXE}`))) return c;
-  return null;
-}
-
 type Client = grpc.Client & Record<string, (...a: unknown[]) => unknown>;
 
 class Emulator {
@@ -56,16 +56,18 @@ class Emulator {
   readonly grpcPort: number;
   readonly client: Client;
   readonly proc: ChildProcess | null;
+  readonly #meta = new grpc.Metadata();
   /** Tamanho da tela do aparelho (px), para converter o toque. */
   lcd = { width: 1080, height: 2400 };
   ready: Promise<void>;
   exited = false;
 
-  constructor(avd: string, port: number, grpcPort: number, proc: ChildProcess | null, Ctor: grpc.ServiceClientConstructor) {
+  constructor(avd: string, port: number, grpcPort: number, proc: ChildProcess | null, Ctor: grpc.ServiceClientConstructor, token: string | null = null) {
     this.avd = avd;
     this.port = port;
     this.grpcPort = grpcPort;
     this.proc = proc;
+    if (token) this.#meta.set('authorization', `Bearer ${token}`);
     this.client = new Ctor(`127.0.0.1:${grpcPort}`, grpc.credentials.createInsecure(), { 'grpc.max_receive_message_length': 64 * 1024 * 1024 }) as Client;
     proc?.once('exit', () => (this.exited = true));
     this.ready = this.#boot();
@@ -75,11 +77,21 @@ class Emulator {
     return `emulator-${this.port}`;
   }
 
+  /** Processo do emulador (o `qemu`), pelo arquivo que ele anuncia; o `proc` é só o lançador. */
+  get pid(): number | null {
+    return runningEmulators().find((r) => r.port === this.port)?.pid ?? null;
+  }
+
   call<T = unknown>(method: string, arg: unknown, timeoutMs = 10_000): Promise<T> {
     return new Promise((resolve, reject) => {
-      const fn = this.client[method] as (a: unknown, o: grpc.CallOptions, cb: (e: Error | null, r: T) => void) => void;
-      fn.call(this.client, arg, { deadline: Date.now() + timeoutMs }, (e, r) => (e ? reject(e) : resolve(r)));
+      const fn = this.client[method] as (a: unknown, m: grpc.Metadata, o: grpc.CallOptions, cb: (e: Error | null, r: T) => void) => void;
+      fn.call(this.client, arg, this.#meta, { deadline: Date.now() + timeoutMs }, (e, r) => (e ? reject(e) : resolve(r)));
     });
+  }
+
+  /** Fluxo do servidor (tela), com o token quando há. */
+  serverStream<T>(method: string, arg: unknown): grpc.ClientReadableStream<T> {
+    return (this.client[method] as (a: unknown, m: grpc.Metadata) => grpc.ClientReadableStream<T>).call(this.client, arg, this.#meta);
   }
 
   async #boot(): Promise<void> {
@@ -99,7 +111,7 @@ class Emulator {
       } catch {
         // gRPC ainda não abriu
       }
-      await new Promise((r) => setTimeout(r, 1500));
+      await new Promise((r) => setTimeout(r, 300));
     }
   }
 }
@@ -128,20 +140,58 @@ export class AndroidManager {
   #ctor: grpc.ServiceClientConstructor | null = null;
   #emus = new Map<string, Emulator>();
   #streams = new Map<string, grpc.ClientReadableStream<unknown>>();
+  #gpu = GPU;
+  /** Aparelhos que algum nó do canvas usa; os outros desligam depois de um tempo. */
+  #idle = new Map<string, ReturnType<typeof setTimeout>>();
 
   get available(): boolean {
     return this.#sdk !== null;
   }
 
-  /** Aparelhos virtuais (AVDs) criados no Android Studio. */
+  /** Aparelhos virtuais (AVDs) criados no Android Studio, lidos dos arquivos (instantâneo). */
   list(): { sdk: string | null; avds: string[] } {
     if (!this.#sdk) return { sdk: null, avds: [] };
-    const r = spawnSync(join(this.#sdk, 'emulator', `emulator${EXE}`), ['-list-avds'], { encoding: 'utf8', timeout: 15_000, windowsHide: true });
-    const avds = (r.stdout ?? '')
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => l && !/^(INFO|WARNING|ERROR)\b/.test(l) && /^[\w.-]+$/.test(l));
-    return { sdk: this.#sdk, avds };
+    return { sdk: this.#sdk, avds: listAvds().map((a) => a.name) };
+  }
+
+  /**
+   * Como vai ser o boot (para o nó avisar quando vai demorar) e a última tela salva do aparelho
+   * (PNG em base64, mostrada esmaecida enquanto liga).
+   */
+  info(avd: string): { boot: BootKind; poster: string | null } {
+    const emu = this.#emus.get(avd);
+    if ((emu && !emu.exited) || runningEmulators().some((r) => r.avd === avd)) return { boot: 'running', poster: null };
+    const a = listAvds().find((x) => x.name === avd);
+    if (!a) return { boot: 'none', poster: null };
+    let poster: string | null = null;
+    try {
+      poster = readFileSync(join(a.dir, 'snapshots', 'default_boot', 'screenshot.png')).toString('base64');
+    } catch {
+      // sem estado salvo
+    }
+    return { boot: quickBoot(a.dir, this.#gpu), poster };
+  }
+
+  /**
+   * Os aparelhos que os nós do canvas usam agora. Um aparelho ligado que sai da lista desliga depois
+   * de {@link IDLE_SHUTDOWN_MS} (salvando o estado); se voltar antes, continua ligado.
+   */
+  keep(avds: string[]): void {
+    const want = new Set(avds);
+    for (const avd of want) {
+      clearTimeout(this.#idle.get(avd));
+      this.#idle.delete(avd);
+    }
+    for (const avd of this.#emus.keys()) {
+      if (want.has(avd) || this.#idle.has(avd)) continue;
+      this.#idle.set(
+        avd,
+        setTimeout(() => {
+          this.#idle.delete(avd);
+          void this.stop(avd);
+        }, IDLE_SHUTDOWN_MS),
+      );
+    }
   }
 
   #client(): grpc.ServiceClientConstructor {
@@ -157,7 +207,17 @@ export class AndroidManager {
   async start(avd: string): Promise<{ width: number; height: number }> {
     if (!this.#sdk) throw new Error('Android SDK não encontrado (instale o Android Studio e crie um aparelho virtual)');
     if (!/^[\w.-]{1,100}$/.test(avd)) throw new Error('nome de aparelho inválido');
+    clearTimeout(this.#idle.get(avd));
+    this.#idle.delete(avd);
     let emu = this.#emus.get(avd);
+    if (!emu || emu.exited) {
+      // Já ligado (sobrou de uma queda do app, ou outro programa ligou): só conecta.
+      const on = runningEmulators().find((r) => r.avd === avd && r.grpcPort);
+      if (on?.grpcPort) {
+        emu = new Emulator(avd, on.port, on.grpcPort, null, this.#client(), on.grpcToken);
+        this.#emus.set(avd, emu);
+      }
+    }
     if (!emu || emu.exited) {
       let port = 0;
       for (let p = 5560; p < 5680; p += 2) {
@@ -170,7 +230,7 @@ export class AndroidManager {
       const grpcPort = await freePort();
       const proc = spawn(
         join(this.#sdk, 'emulator', `emulator${EXE}`),
-        ['-avd', avd, '-port', String(port), '-grpc', String(grpcPort), '-no-window', '-no-audio', '-no-boot-anim', '-gpu', 'auto'],
+        ['-avd', avd, '-port', String(port), '-grpc', String(grpcPort), '-no-window', '-no-audio', '-no-boot-anim', '-gpu', this.#gpu],
         { stdio: 'ignore', windowsHide: true },
       );
       emu = new Emulator(avd, port, grpcPort, proc, this.#client());
@@ -180,10 +240,49 @@ export class AndroidManager {
       await emu.ready;
     } catch (e) {
       this.#emus.delete(avd);
-      emu.proc?.kill();
+      const pid = emu.pid;
+      if (pid) killTree(pid);
+      else emu.proc?.kill();
+      // A placa de vídeo não aceitou o modo `host` (driver antigo, máquina virtual): tenta o automático.
+      if (emu.proc && emu.exited && this.#gpu === 'host' && !process.env['REGENTE_ANDROID_GPU']) {
+        this.#gpu = 'auto';
+        return this.start(avd);
+      }
       throw e;
     }
     return emu.lcd;
+  }
+
+  /**
+   * Desliga um aparelho salvando o estado (o próximo boot é rápido): pelo console do emulador; se
+   * ele não responder, mata o processo (aí o estado não é salvo). Não espera o emulador terminar de
+   * salvar, só que ele aceite o pedido.
+   */
+  async stop(avd: string): Promise<void> {
+    const emu = this.#emus.get(avd);
+    if (!emu) return;
+    this.#emus.delete(avd);
+    for (const [view, s] of this.#streams) {
+      if ((s as unknown as { avd?: string }).avd === avd) {
+        s.cancel();
+        this.#streams.delete(view);
+      }
+    }
+    emu.client.close();
+    if (emu.exited) return;
+    const pid = emu.pid;
+    try {
+      await consoleCommand(emu.port, 'kill', 4000);
+    } catch {
+      if (pid) killTree(pid);
+      else emu.proc?.kill();
+      return;
+    }
+    // Se em 60 s ainda estiver vivo (travou ao salvar), mata.
+    if (pid) {
+      const t = setTimeout(() => alive(pid) && killTree(pid), 60_000);
+      t.unref();
+    }
   }
 
   /** Começa a mandar a tela do aparelho no tamanho pedido para `send` (troca o fluxo anterior da mesma vista). */
@@ -191,13 +290,14 @@ export class AndroidManager {
     this.unstream(view);
     const emu = this.#emus.get(avd);
     if (!emu) throw new Error(`o aparelho ${avd} não está ligado`);
-    const s = (emu.client['streamScreenshot'] as (a: unknown) => grpc.ClientReadableStream<{ format: { width: number; height: number }; image: Buffer }>).call(emu.client, {
+    const s = emu.serverStream<{ format: { width: number; height: number }; image: Buffer }>('streamScreenshot', {
       format: 'RGB888',
       width: Math.max(64, Math.round(width)),
       height: Math.max(64, Math.round(height)),
     });
     s.on('data', (img) => send({ view, width: img.format.width, height: img.format.height, data: new Uint8Array(img.image.buffer, img.image.byteOffset, img.image.byteLength) }));
     s.on('error', () => {});
+    Object.assign(s, { avd });
     this.#streams.set(view, s as grpc.ClientReadableStream<unknown>);
   }
 
@@ -321,19 +421,13 @@ export class AndroidManager {
     });
   }
 
-  /** Desliga os emuladores que o app ligou (guardando o estado para o próximo boot rápido). */
-  shutdown(): void {
+  /** Ao fechar o Regente: desliga os aparelhos em uso, salvando o estado para o próximo boot rápido. */
+  async shutdown(): Promise<void> {
+    for (const t of this.#idle.values()) clearTimeout(t);
+    this.#idle.clear();
     for (const s of this.#streams.values()) s.cancel();
     this.#streams.clear();
-    for (const emu of this.#emus.values()) {
-      if (emu.exited) continue;
-      try {
-        spawnSync(join(this.#sdk!, 'platform-tools', `adb${EXE}`), ['-s', emu.serial, 'emu', 'kill'], { timeout: 10_000, windowsHide: true });
-      } catch {
-        emu.proc?.kill();
-      }
-    }
-    this.#emus.clear();
+    await Promise.all([...this.#emus.keys()].map((avd) => this.stop(avd).catch(() => {})));
   }
 }
 

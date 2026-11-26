@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { daemonInfoFile } from '@regente/storage';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
 import { afterEach, describe, expect, it } from 'vitest';
+import { runningEmulators } from '../apps/desktop/src/main/android/emulator.ts';
 
 /**
  * E2E da janela (PLANO 8, item 5): o app Electron montado (`pnpm test:e2e`
@@ -963,9 +964,11 @@ describe('D: confirmação, chat, imagens e Android', () => {
       // O Pixel 7 desta máquina tem adb funcionando (o Medium Phone fica "offline"); sem ele, o primeiro.
       const options = await page.locator('.android-avd option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
       if (options.includes('Pixel_7')) await page.selectOption('.android-avd', 'Pixel_7');
+      const t0 = Date.now();
       await page.click('.android-start');
       const screen = page.locator('.android-screen');
-      await expect.poll(() => page.locator('.portal.android').getAttribute('data-status'), { timeout: 240_000, interval: 1000 }).toBe('on');
+      await expect.poll(() => page.locator('.portal.android').getAttribute('data-status'), { timeout: 240_000, interval: 250 }).toBe('on');
+      console.warn(`[android] ligado em ${((Date.now() - t0) / 1000).toFixed(1)} s`);
       // Tela com conteúdo (não preta).
       await expect
         .poll(
@@ -989,6 +992,11 @@ describe('D: confirmação, chat, imagens e Android', () => {
       expect(texts.length).toBeGreaterThan(0);
       expect(Array.isArray(texts)).toBe(true);
       await shot(page, 'd-android');
+      // E1: fechar o Regente desliga o aparelho (salvando o estado); nenhum emulador sobra.
+      expect(runningEmulators().some((r) => r.avd === avd)).toBe(true);
+      await app!.close();
+      app = undefined;
+      await expect.poll(() => runningEmulators().some((r) => r.avd === avd), { timeout: 60_000, interval: 1000 }).toBe(false);
     },
     320_000,
   );

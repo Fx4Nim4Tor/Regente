@@ -1815,8 +1815,26 @@ button.danger-solid:hover:not(:disabled) {
 
 .android-boot {
   position: absolute;
-  color: #cfcfd6;
+  z-index: 1;
+  max-width: 80%;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgb(0 0 0 / 55%);
+  color: #e6e6ee;
   font-size: 13px;
+  text-align: center;
+}
+
+/* Última tela salva do aparelho, esmaecida enquanto ele liga (E1). */
+.android-poster {
+  position: absolute;
+  inset: 6px;
+  width: calc(100% - 12px);
+  height: calc(100% - 12px);
+  border-radius: 16px;
+  object-fit: cover;
+  opacity: 0.35;
+  filter: grayscale(0.4);
 }
 
 .android-pick {

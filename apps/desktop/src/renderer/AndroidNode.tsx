@@ -43,6 +43,7 @@ export function AndroidNode({ data, selected, width, height }: NodeProps<PortalF
   const [avds, setAvds] = useState<string[] | null>(null);
   const [choice, setChoice] = useState('');
   const [lcd, setLcd] = useState({ width: 1080, height: 2400 });
+  const [boot, setBoot] = useState<{ boot: 'running' | 'ready' | 'none' | 'gpu-changed'; poster: string | null } | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const view = useRef(`${p.id}-${Math.random().toString(36).slice(2, 8)}`).current;
 
@@ -66,13 +67,18 @@ export function AndroidNode({ data, selected, width, height }: NodeProps<PortalF
       .catch((e: Error) => setStatus({ kind: 'error', message: e.message }));
   }, [p.avd, remote]);
 
-  // Liga o aparelho escolhido.
+  // Liga o aparelho escolhido. Enquanto liga, mostra a última tela salva e avisa se vai demorar.
   useEffect(() => {
     if (remote || !p.avd) return undefined;
     let alive = true;
+    const avd = p.avd;
     setStatus({ kind: 'booting' });
+    void window.regente.android
+      .info(avd)
+      .then((i) => alive && setBoot(i))
+      .catch(() => {});
     window.regente.android
-      .start(p.avd)
+      .start(avd)
       .then((size) => {
         if (!alive) return;
         setLcd(size);
@@ -198,7 +204,18 @@ export function AndroidNode({ data, selected, width, height }: NodeProps<PortalF
             <p className="android-msg error">{status.message}</p>
           ) : (
             <div className="android-phone" style={{ width: screenW + 12, height: screenH + 12 }}>
-              {status.kind === 'booting' && <span className="android-boot">Ligando o Android…</span>}
+              {status.kind === 'booting' && (
+                <>
+                  {boot?.poster && <img className="android-poster" src={`data:image/png;base64,${boot.poster}`} alt="" />}
+                  <span className="android-boot">
+                    {boot?.boot === 'running'
+                      ? 'Conectando ao Android…'
+                      : boot?.boot === 'none' || boot?.boot === 'gpu-changed'
+                        ? 'Primeira inicialização deste aparelho: pode levar 1 a 2 min. As próximas são rápidas.'
+                        : 'Ligando o Android…'}
+                  </span>
+                </>
+              )}
               <canvas
                 ref={canvas}
                 className="android-screen"

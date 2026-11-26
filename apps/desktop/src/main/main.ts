@@ -209,6 +209,15 @@ if (!app.requestSingleInstanceLock()) {
       if (!fromApp(e)) throw new Error('origem recusada');
       return android.list();
     });
+    ipcMain.handle('regente:android-info', (e, avd: unknown) => {
+      if (!fromApp(e) || typeof avd !== 'string') throw new Error('pedido inválido');
+      return android.info(avd);
+    });
+    ipcMain.handle('regente:android-keep', (e, avds: unknown) => {
+      if (!fromApp(e) || !Array.isArray(avds) || !avds.every((a) => typeof a === 'string')) throw new Error('pedido inválido');
+      android.keep(avds as string[]);
+      return true;
+    });
     ipcMain.handle('regente:android-start', (e, avd: unknown) => {
       if (!fromApp(e) || typeof avd !== 'string') throw new Error('pedido inválido');
       return android.start(avd);
@@ -341,11 +350,11 @@ if (!app.requestSingleInstanceLock()) {
 
   // Encerra o daemon que esta janela lançou (e os agentes dele) antes de sair.
   let stopped = false;
-  app.on('will-quit', () => android.shutdown());
+  // E os aparelhos Android em uso, salvando o estado (só espera o emulador aceitar o pedido).
   app.on('before-quit', (e) => {
-    if (stopped || !supervisor?.child) return;
+    if (stopped) return;
     e.preventDefault();
-    void supervisor.stop().finally(() => {
+    void Promise.allSettled([supervisor?.child ? supervisor.stop() : Promise.resolve(), android.shutdown()]).finally(() => {
       stopped = true;
       app.quit();
     });

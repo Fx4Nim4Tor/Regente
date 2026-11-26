@@ -172,6 +172,12 @@ function Shell() {
     });
   }, [s.nodes, s.notes, s.portals, s.attachments, s.layout, s.shares, wsById, active, rf]);
 
+  // Aparelhos Android em uso (E1): os que nenhum nó usa (em nenhum workspace) desligam sozinhos depois de um tempo.
+  const avdsInUse = [...new Set(s.portals.filter((p) => p.device === 'android' && p.avd && !wsById.get(p.ws)?.remote).map((p) => p.avd!))].sort().join('\n');
+  useEffect(() => {
+    void window.regente.android.keep(avdsInUse ? avdsInUse.split('\n') : []).catch(() => {});
+  }, [avdsInUse]);
+
   // Posições mudadas por outra pessoa (C6): aplica, menos no que você está arrastando agora.
   const sent = useRef(new Map<string, string>());
   useEffect(() => {
