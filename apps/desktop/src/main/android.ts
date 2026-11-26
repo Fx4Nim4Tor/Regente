@@ -89,6 +89,30 @@ class Emulator {
     });
   }
 
+  #input: grpc.ClientWritableStream<unknown> | null = null;
+
+  /**
+   * Toque, teclas e roda por um fluxo só, aberto uma vez (E2): sem uma chamada com prazo por
+   * movimento do dedo. Se o fluxo cair, o próximo evento abre outro.
+   */
+  send(event: unknown): void {
+    if (!this.#input) {
+      const s = (this.client['streamInputEvent'] as (m: grpc.Metadata, cb: (e: Error | null) => void) => grpc.ClientWritableStream<unknown>).call(this.client, this.#meta, () => {
+        if (this.#input === s) this.#input = null;
+      });
+      s.on('error', () => {
+        if (this.#input === s) this.#input = null;
+      });
+      this.#input = s;
+    }
+    this.#input.write(event);
+  }
+
+  closeInput(): void {
+    this.#input?.end();
+    this.#input = null;
+  }
+
   /** Fluxo do servidor (tela), com o token quando há. */
   serverStream<T>(method: string, arg: unknown): grpc.ClientReadableStream<T> {
     return (this.client[method] as (a: unknown, m: grpc.Metadata) => grpc.ClientReadableStream<T>).call(this.client, arg, this.#meta);
@@ -114,6 +138,11 @@ class Emulator {
       await new Promise((r) => setTimeout(r, 300));
     }
   }
+}
+
+/** Dedo único (id 0): `down` com pressão; soltar é pressão zero. */
+function touch(x: number, y: number, down: boolean): unknown {
+  return { touch_event: { touches: [{ x, y, identifier: 0, pressure: down ? 1024 : 0, touch_major: down ? 8 : 0, expiration: down ? 'NEVER_EXPIRE' : 'EVENT_EXPIRATION_UNSPECIFIED' }] } };
 }
 
 function freePort(): Promise<number> {
@@ -268,6 +297,7 @@ export class AndroidManager {
         this.#streams.delete(view);
       }
     }
+    emu.closeInput();
     emu.client.close();
     if (emu.exited) return;
     const pid = emu.pid;
@@ -291,7 +321,8 @@ export class AndroidManager {
     const emu = this.#emus.get(avd);
     if (!emu) throw new Error(`o aparelho ${avd} não está ligado`);
     const s = emu.serverStream<{ format: { width: number; height: number }; image: Buffer }>('streamScreenshot', {
-      format: 'RGB888',
+      // RGBA: a janela desenha o quadro direto, sem converter pixel a pixel (E2).
+      format: 'RGBA8888',
       width: Math.max(64, Math.round(width)),
       height: Math.max(64, Math.round(height)),
     });
@@ -306,34 +337,39 @@ export class AndroidManager {
     this.#streams.delete(view);
   }
 
-  /** Toque e teclas. `x`/`y` do mouse de 0 a 1 (fração da tela). */
-  async input(avd: string, ev: AndroidInput): Promise<void> {
-    const emu = this.#emus.get(avd);
-    if (!emu) throw new Error(`o aparelho ${avd} não está ligado`);
+  /**
+   * Toque, teclas e roda, pelo fluxo de entrada (sem esperar resposta). `x`/`y` do toque de 0 a 1
+   * (fração da tela); `buttons` 1 = dedo na tela, 0 = soltou.
+   */
+  input(avd: string, ev: AndroidInput): void {
+    const emu = this.#need(avd);
     switch (ev.kind) {
       case 'mouse':
-        await emu.call('sendMouse', { x: Math.round(ev.x * emu.lcd.width), y: Math.round(ev.y * emu.lcd.height), buttons: ev.buttons });
+        emu.send(touch(Math.round(ev.x * emu.lcd.width), Math.round(ev.y * emu.lcd.height), ev.buttons !== 0));
         return;
       case 'key':
-        await emu.call('sendKey', { eventType: 'keypress', key: ev.key });
+        emu.send({ key_event: { eventType: 'keypress', key: ev.key } });
         return;
       case 'text':
-        await emu.call('sendKey', { eventType: 'keypress', text: ev.text });
+        emu.send({ key_event: { eventType: 'keypress', text: ev.text } });
         return;
-      case 'wheel': {
-        // Roda do mouse vira um arrasto vertical no meio da tela (pelo gRPC, sem depender do adb).
-        const x = Math.round(emu.lcd.width / 2);
-        const [from, to] = ev.dy > 0 ? [0.65, 0.35] : [0.35, 0.65];
-        const steps = 6;
-        for (let i = 0; i <= steps; i++) {
-          const y = Math.round(emu.lcd.height * (from + ((to - from) * i) / steps));
-          await emu.call('sendMouse', { x, y, buttons: 1 });
-          await new Promise((r) => setTimeout(r, 16));
-        }
-        await emu.call('sendMouse', { x, y: Math.round(emu.lcd.height * to), buttons: 0 });
+      case 'wheel':
+        // O `wheel_event` não chega aos apps nos aparelhos sem mouse virtual (testado no API 37):
+        // a roda vira um arrasto curto no meio da tela, pelo fluxo.
+        void this.#drag(emu, ev.dy > 0 ? 0.62 : 0.38, ev.dy > 0 ? 0.38 : 0.62);
         return;
-      }
     }
+  }
+
+  /** Arrasto vertical de `from` a `to` (frações da altura) no meio da tela, em ~100 ms. */
+  async #drag(emu: Emulator, from: number, to: number): Promise<void> {
+    const x = Math.round(emu.lcd.width / 2);
+    const steps = 8;
+    for (let i = 0; i <= steps; i++) {
+      emu.send(touch(x, Math.round(emu.lcd.height * (from + ((to - from) * i) / steps)), true));
+      await new Promise((r) => setTimeout(r, 12));
+    }
+    emu.send(touch(x, Math.round(emu.lcd.height * to), false));
   }
 
   /** Captura em PNG (tamanho real), para os agentes. */
@@ -371,11 +407,11 @@ export class AndroidManager {
   }
 
   /** Toque num ponto (px do aparelho). */
-  async tap(avd: string, x: number, y: number): Promise<void> {
+  async tap(avd: string, x: number, y: number, holdMs = 60): Promise<void> {
     const emu = this.#need(avd);
-    await emu.call('sendMouse', { x, y, buttons: 1 });
-    await new Promise((r) => setTimeout(r, 60));
-    await emu.call('sendMouse', { x, y, buttons: 0 });
+    emu.send(touch(x, y, true));
+    await new Promise((r) => setTimeout(r, holdMs));
+    emu.send(touch(x, y, false));
   }
 
   /** Abre um endereço (ou link de app) no aparelho. */

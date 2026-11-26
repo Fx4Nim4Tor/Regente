@@ -6,7 +6,7 @@
  * click <texto ou x,y> | type <texto ou x,y> <texto> | open <url> | back`).
  */
 import { useEffect, useRef, useState } from 'react';
-import { NodeResizer, type NodeProps } from '@xyflow/react';
+import { NodeResizer, useStore, type NodeProps } from '@xyflow/react';
 import type { PortalCommand } from '@regente/protocol';
 import { ask } from './Confirm.tsx';
 import { Icon } from './Icon.tsx';
@@ -90,38 +90,67 @@ export function AndroidNode({ data, selected, width, height }: NodeProps<PortalF
     };
   }, [p.avd, remote]);
 
-  // Tela ao vivo no tamanho do nó (pede de novo quando o nó muda de tamanho).
+  // Só manda a tela quando o nó está à vista: fora da área visível do canvas ou com a janela
+  // minimizada, o fluxo para (E2).
+  const box = useRef<HTMLDivElement>(null);
+  const [onScreen, setOnScreen] = useState(true);
+  const [pageVisible, setPageVisible] = useState(!document.hidden);
   useEffect(() => {
-    if (status.kind !== 'on' || !p.avd) return undefined;
+    const el = box.current;
+    if (!el) return undefined;
+    const io = new IntersectionObserver((es) => setOnScreen(es.some((e) => e.isIntersecting)));
+    io.observe(el);
+    const vis = () => setPageVisible(!document.hidden);
+    document.addEventListener('visibilitychange', vis);
+    return () => {
+      io.disconnect();
+      document.removeEventListener('visibilitychange', vis);
+    };
+  }, []);
+
+  // Resolução do fluxo = o tamanho em que a tela aparece agora (com o zoom do canvas), em pixels
+  // do monitor, sem passar do tamanho real do aparelho. Arredondada para não pedir de novo a cada
+  // passo do zoom.
+  const zoom = useStore((s) => s.transform[2]);
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const quant = (n: number) => Math.max(64, Math.ceil(n / 64) * 64);
+  const streamW = Math.min(lcd.width, quant(screenW * zoom * dpr));
+  const streamH = Math.round((streamW * lcd.height) / lcd.width);
+  const streaming = status.kind === 'on' && onScreen && pageVisible;
+
+  // Tela ao vivo: guarda só o quadro mais novo e desenha uma vez por quadro de vídeo (os que chegam
+  // no meio são descartados).
+  useEffect(() => {
+    if (!streaming || !p.avd) return undefined;
     const avd = p.avd;
-    const scale = Math.min(2, window.devicePixelRatio || 1);
-    const t = setTimeout(() => void window.regente.android.stream(view, avd, screenW * scale, screenH * scale).catch(() => {}), 150);
-    const off = window.regente.android.onFrame((f) => {
-      if (f.view !== view) return;
+    let latest: { width: number; height: number; data: Uint8Array } | null = null;
+    let raf = 0;
+    const draw = () => {
+      raf = 0;
+      const f = latest;
+      latest = null;
       const c = canvas.current;
       const ctx = c?.getContext('2d');
-      if (!c || !ctx) return;
+      if (!f || !c || !ctx || f.data.byteLength < f.width * f.height * 4) return;
       if (c.width !== f.width || c.height !== f.height) {
         c.width = f.width;
         c.height = f.height;
       }
-      const img = ctx.createImageData(f.width, f.height);
-      const src = f.data;
-      const dst = img.data;
-      for (let i = 0, j = 0; j < dst.length; i += 3, j += 4) {
-        dst[j] = src[i]!;
-        dst[j + 1] = src[i + 1]!;
-        dst[j + 2] = src[i + 2]!;
-        dst[j + 3] = 255;
-      }
-      ctx.putImageData(img, 0, 0);
+      ctx.putImageData(new ImageData(new Uint8ClampedArray(f.data.buffer as ArrayBuffer, f.data.byteOffset, f.width * f.height * 4), f.width, f.height), 0, 0);
+    };
+    const t = setTimeout(() => void window.regente.android.stream(view, avd, streamW, streamH).catch(() => {}), 150);
+    const off = window.regente.android.onFrame((f) => {
+      if (f.view !== view) return;
+      latest = f;
+      if (!raf) raf = requestAnimationFrame(draw);
     });
     return () => {
       clearTimeout(t);
+      if (raf) cancelAnimationFrame(raf);
       off();
       void window.regente.android.unstream(view).catch(() => {});
     };
-  }, [status.kind, p.avd, view, screenW, screenH]);
+  }, [streaming, p.avd, view, streamW, streamH]);
 
   // Comandos dos agentes ligados.
   useEffect(() => {
@@ -151,7 +180,7 @@ export function AndroidNode({ data, selected, width, height }: NodeProps<PortalF
   return (
     <>
       <NodeResizer isVisible={!!selected} minWidth={240} minHeight={360} handleClassName="resize-handle" lineClassName="resize-line" />
-      <div className="portal android" data-portal={p.id} data-device="android" data-status={status.kind}>
+      <div ref={box} className="portal android" data-portal={p.id} data-device="android" data-status={status.kind} data-streaming={streaming ? '1' : '0'}>
         <div className="portal-head">
           <Icon name="phone" size={14} />
           <span className="android-title">{p.title}</span>
@@ -242,7 +271,7 @@ export function AndroidNode({ data, selected, width, height }: NodeProps<PortalF
                 }}
                 onWheel={(e) => {
                   const now = performance.now();
-                  if (now - lastWheel.current < 300) return;
+                  if (now - lastWheel.current < 150) return;
                   lastWheel.current = now;
                   input({ kind: 'wheel', dy: e.deltaY });
                 }}

@@ -991,6 +991,21 @@ describe('D: confirmação, chat, imagens e Android', () => {
       const texts = (await page.evaluate((a) => (window as unknown as { regente: { android: { run(x: string, op: string): Promise<unknown> } } }).regente.android.run(a, 'read'), avd)) as Array<{ text: string }>;
       expect(texts.length).toBeGreaterThan(0);
       expect(Array.isArray(texts)).toBe(true);
+      // E2: tocar no ícone de um app pela tela do nó (toque pelo fluxo de entrada) abre o app.
+      const run = (op: string) => page.evaluate(([a, o]) => (window as unknown as { regente: { android: { run(x: string, op: string): Promise<unknown> } } }).regente.android.run(a!, o!), [avd, op]);
+      const icon = (texts as Array<{ text: string; x: number; y: number }>).find((t) => t.text === 'Play Store' || t.text === 'Chrome');
+      if (icon) {
+        const box = (await screen.boundingBox())!;
+        const lcd = await page.evaluate(() => {
+          const c = document.querySelector('.android-screen') as HTMLCanvasElement;
+          return { w: c.width, h: c.height };
+        });
+        // Coordenadas do aparelho → fração da tela; a tela do nó tem a proporção do aparelho.
+        const top0 = String(await run('top'));
+        await screen.click({ position: { x: (icon.x / 1080) * box.width, y: (icon.y / ((1080 * lcd.h) / lcd.w)) * box.height } });
+        await expect.poll(async () => String(await run('top')), { timeout: 20_000, interval: 500 }).not.toBe(top0);
+        await page.click('.portal.android button[aria-label="Início"]');
+      }
       await shot(page, 'd-android');
       // E1: fechar o Regente desliga o aparelho (salvando o estado); nenhum emulador sobra.
       expect(runningEmulators().some((r) => r.avd === avd)).toBe(true);
