@@ -1,0 +1,87 @@
+/**
+ * Empacota o app para rodar fora do repositório:
+ *
+ *   node scripts/package-desktop.ts      (pnpm package)
+ *
+ * Saída: `dist/Regente-<plataforma>-<arq>/`, uma cópia do Electron já instalado com o
+ * executável renomeado (`Regente.exe`) e o app em `resources/app` (bundles, ícone e o
+ * `node-pty`, que é nativo e fica fora do bundle). A CLI vai em `resources/cli`, onde o
+ * app a procura quando empacotado. Nada é baixado: usa o Electron e a CLI do repositório.
+ *
+ * No Windows, o `rcedit` (do Electron) grava no `Regente.exe` o ícone e os dados do arquivo
+ * (nome do produto, descrição), e um atalho `Regente.lnk` fica ao lado do executável.
+ */
+import { execFileSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const APP = join(ROOT, 'apps', 'desktop');
+const WIN = process.platform === 'win32';
+const EXE = WIN ? '.exe' : '';
+const NAME = 'Regente';
+const DEST = join(ROOT, 'dist', `${NAME}-${process.platform}-${process.arch}`);
+
+// 1. Bundles do app e CLI atualizados.
+execFileSync(process.execPath, [join(ROOT, 'scripts', 'build-cli.ts')], { stdio: 'inherit' });
+execFileSync(process.execPath, [join(ROOT, 'scripts', 'build-desktop.ts')], { stdio: 'inherit' });
+
+// 2. O Electron instalado, com o executável renomeado e sem o app padrão dele.
+const require = createRequire(join(APP, 'package.json'));
+const electronDir = dirname(require('electron') as unknown as string);
+rmSync(DEST, { recursive: true, force: true });
+cpSync(electronDir, DEST, { recursive: true });
+if (process.platform !== 'darwin') renameSync(join(DEST, `electron${EXE}`), join(DEST, `${NAME}${EXE}`));
+const resources = join(DEST, 'resources');
+rmSync(join(resources, 'default_app.asar'), { force: true });
+
+// 3. O app: bundles + package.json mínimo + node-pty (só o que roda nesta plataforma).
+const appDir = join(resources, 'app');
+cpSync(join(APP, 'out'), join(appDir, 'out'), { recursive: true });
+const { version } = JSON.parse(readFileSync(join(APP, 'package.json'), 'utf8')) as { version: string };
+writeFileSync(join(appDir, 'package.json'), JSON.stringify({ name: 'regente', productName: NAME, version, main: 'out/main.cjs' }, null, 2) + '\n');
+const ptyDir = dirname(require.resolve('node-pty/package.json'));
+const ptyOut = join(appDir, 'node_modules', 'node-pty');
+const prebuilds = `prebuilds/${process.platform}-${process.arch}`;
+for (const part of ['package.json', 'LICENSE', 'lib', 'build/Release', prebuilds]) {
+  const from = join(ptyDir, part);
+  if (existsSync(from)) cpSync(from, join(ptyOut, part), { recursive: true, filter: (f) => !f.endsWith('.pdb') && !f.endsWith('.map') });
+}
+
+// 4. A CLI, que os agentes usam pelo PATH.
+const cli = join(ROOT, 'dist', 'cli', `regente${EXE}`);
+mkdirSync(join(resources, 'cli'), { recursive: true });
+cpSync(cli, join(resources, 'cli', `regente${EXE}`));
+
+// 5. Windows: ícone e dados do arquivo dentro do .exe; atalho ao lado.
+if (WIN) {
+  const { rcedit } = await import('rcedit');
+  await rcedit(join(DEST, NAME + EXE), {
+    icon: join(APP, 'assets', 'icon.ico'),
+    'file-version': version,
+    'product-version': version,
+    'version-string': {
+      ProductName: NAME,
+      FileDescription: NAME,
+      InternalFilename: NAME,
+      OriginalFilename: `${NAME}${EXE}`,
+      CompanyName: NAME,
+      LegalCopyright: '',
+    },
+  });
+  const lnk = join(DEST, `${NAME}.lnk`);
+  const ps = [
+    `$s = (New-Object -ComObject WScript.Shell).CreateShortcut('${lnk}')`,
+    `$s.TargetPath = '${join(DEST, NAME + EXE)}'`,
+    `$s.WorkingDirectory = '${DEST}'`,
+    `$s.IconLocation = '${join(appDir, 'out', 'icon.ico')},0'`,
+    `$s.Description = 'Regente: hub de agentes de IA'`,
+    '$s.Save()',
+  ].join('; ');
+  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { stdio: 'inherit' });
+}
+
+const size = (dir: string): number => readdirSync(dir, { withFileTypes: true }).reduce((s, e) => s + (e.isDirectory() ? size(join(dir, e.name)) : statSync(join(dir, e.name)).size), 0);
+console.warn(`ok: ${join(DEST, NAME + EXE)} (${Math.round(size(DEST) / 1024 / 1024)} MB)`);

@@ -17,6 +17,7 @@
     "build:cli": "node scripts/build-cli.ts",
     "build:desktop": "node scripts/build-desktop.ts",
     "desktop": "node scripts/build-desktop.ts --run",
+    "package": "node scripts/package-desktop.ts",
     "desktop:demo": "node scripts/build-desktop.ts --run --dev",
     "test:e2e": "node scripts/build-desktop.ts && vitest run -c vitest.e2e.config.ts"
   },
@@ -34,6 +35,7 @@
     "fast-check": "~4.10.3",
     "playwright-core": "~1.65.1",
     "postject": "1.0.0-alpha.6",
+    "rcedit": "~5.0.2",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.74.0",
     "vitest": "~5.1.1"

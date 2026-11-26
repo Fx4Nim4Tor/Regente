@@ -35,7 +35,8 @@ function supervisorOptions(): ConstructorParameters<typeof DaemonSupervisor>[0] 
   return {
     root,
     script: join(OUT, 'regented.cjs'),
-    cliPath: process.env['REGENTE_CLI_PATH'] ?? join(REPO, 'dist', 'cli', `regente${EXE}`),
+    // Empacotado (scripts/package-desktop.ts): a CLI vai em `resources/cli`; em desenvolvimento, em `dist/cli`.
+    cliPath: process.env['REGENTE_CLI_PATH'] ?? (app.isPackaged ? join(process.resourcesPath, 'cli', `regente${EXE}`) : join(REPO, 'dist', 'cli', `regente${EXE}`)),
     execPath: process.execPath,
     ...(dev && node && { fakeagent: { main: join(REPO, 'packages', 'testkit', 'src', 'fakeagent', 'main.ts'), node } }),
     log: (line) => console.error(`[regented] ${line}`),
@@ -64,6 +65,7 @@ function createWindow(): void {
     minWidth: 900,
     minHeight: 600,
     title: 'Regente',
+    icon: join(OUT, process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     backgroundColor: OVERLAY.light.color,
     show: false,
     // Sem moldura do sistema: o canvas vai até o topo. No Windows/Linux os botões
