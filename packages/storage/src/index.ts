@@ -14,3 +14,13 @@ export {
   type LoadedThread,
   type ThreadEvent,
 } from './thread-log.ts';
+export {
+  CANVAS_SCHEMA_VERSION,
+  CanvasFile,
+  SavedNode,
+  SavedRect,
+  SavedViewport,
+  canvasFile,
+  readCanvas,
+  writeCanvas,
+} from './canvas-file.ts';

@@ -31,8 +31,9 @@ afterEach(async () => {
   root = undefined;
 });
 
-async function launch(): Promise<Page> {
-  root = mkdtempSync(join(tmpdir(), 'regente-e2e-'));
+/** Abre o app; com `reuse`, na mesma raiz de dados de antes (para testar reabrir). */
+async function launch(reuse = false): Promise<Page> {
+  if (!reuse || !root) root = mkdtempSync(join(tmpdir(), 'regente-e2e-'));
   const env = { ...process.env, REGENTE_HOME: root, REGENTE_DEV: '1' } as Record<string, string>;
   delete env['ELECTRON_RUN_AS_NODE'];
   app = await electron.launch({ executablePath: ELECTRON, args: [APP], env });
@@ -179,6 +180,39 @@ describe('janela do Regente', () => {
     await page.locator('#pair-filter .pair-off').waitFor();
     await page.click('#pair-filter .icon-btn');
     await page.locator('.msg', { hasText: 'só para o Dev' }).first().waitFor();
+  });
+
+  it('reabrir o app devolve o mesmo canvas: agentes, ligação, posições, tamanho e zoom', async () => {
+    let page = await launch();
+    await addNode(page, 'Líder', 'fakeagent');
+    await addNode(page, 'Dev', 'fakeagent');
+    await expect.poll(() => panel(page, 'Dev').getAttribute('data-state'), { timeout: 20_000 }).toBe('idle');
+    await link(page, 'Líder', 'Dev');
+
+    // Arrasta o Dev pelo título e afasta o zoom.
+    const head = (await panel(page, 'Dev').locator('.panel-head').boundingBox())!;
+    await page.mouse.move(head.x + 120, head.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(head.x + 200, head.y + 150, { steps: 10 });
+    await page.mouse.up();
+    await page.click('button[aria-label="Menos zoom"]');
+    await page.waitForTimeout(1200); // layout vai ao daemon 400 ms depois de parar; o daemon grava 400 ms depois
+    const before = { dev: await panel(page, 'Dev').boundingBox(), lider: await panel(page, 'Líder').boundingBox(), zoom: await page.innerText('.zoom-value') };
+
+    await app!.close();
+    app = undefined;
+    page = await launch(true);
+    await expect.poll(() => panel(page, 'Dev').getAttribute('data-state'), { timeout: 20_000 }).toBe('idle');
+    await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);
+    await page.waitForTimeout(300);
+    expect(await page.innerText('.zoom-value')).toBe(before.zoom);
+    for (const [name, box] of [['Dev', before.dev], ['Líder', before.lider]] as const) {
+      const now = (await panel(page, name).boundingBox())!;
+      expect(Math.abs(now.x - box!.x)).toBeLessThan(2);
+      expect(Math.abs(now.y - box!.y)).toBeLessThan(2);
+    }
+    expect(await term(page, 'Dev').locator('.xterm-rows').innerText()).toContain('fakeagent');
+    await shot(page, 'canvas-reaberto');
   });
 
   it.runIf(process.env['REGENTE_REAL_CLAUDE'] === '1')(

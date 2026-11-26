@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import {
@@ -23,7 +23,16 @@ import {
   type UiParamsOf,
   type UiPreset,
 } from '@regente/protocol';
-import { daemonInfoFile, runDir } from '@regente/storage';
+import {
+  CANVAS_SCHEMA_VERSION,
+  daemonInfoFile,
+  readCanvas,
+  runDir,
+  writeCanvas,
+  type SavedNode,
+  type SavedRect,
+  type SavedViewport,
+} from '@regente/storage';
 import { dispatch, type ApiContext, type NodeInfo } from './api/dispatch.ts';
 import { RpcServer, defaultSocketPath } from './api/server.ts';
 import { TokenRegistry } from './api/tokens.ts';
@@ -61,7 +70,15 @@ export interface DaemonOptions {
   extraPresets?: readonly ExtraPreset[];
   /** Caminho do Claude Code para o preset `claude-code` (padrão: `findClaude()`; `null` desliga o preset). */
   claudePath?: string | null;
+  /**
+   * Guarda nós, ligações e layout em `workspaces/<ws>/workspace.json` e os recria ao subir
+   * (o app liga; testes e a demonstração da CLI não).
+   */
+  persistCanvas?: boolean;
 }
+
+/** Espera as mudanças pararem antes de gravar o canvas (arrastar um nó gera dezenas). */
+const SAVE_DEBOUNCE_MS = 400;
 
 /** Um tipo de nó que a UI pode criar. */
 export interface ExtraPreset {
@@ -87,9 +104,13 @@ export interface AddNodeInput {
   spawn: SpawnSpec | ((ref: NodeRef) => SpawnSpec);
   /** Sessão do Claude Code (para `--resume`). */
   sessionId?: string;
+  /** Id de um nó salvo que está sendo recriado (as threads já o conhecem). */
+  id?: string;
+  model?: string;
 }
 
 export interface AddClaudeCodeInput {
+  id?: string;
   name: string;
   ws: string;
   cwd: string;
@@ -117,6 +138,11 @@ export class Daemon {
   #nodes = new Map<string, NodeInfo>();
   #nodeListeners = new Set<(info: NodeInfo) => void>();
   #connectionListeners = new Set<(connections: Array<[string, string]>) => void>();
+  #layout = new Map<string, SavedRect>();
+  #viewport: SavedViewport | null = null;
+  #saveTimer: NodeJS.Timeout | null = null;
+  #restoring = false;
+  #stopping = false;
   #ctx: ApiContext | null = null;
   #ui: UiServer | null = null;
   #claudePath: string | null | undefined;
@@ -163,13 +189,17 @@ export class Daemon {
     if (!this.directory.connected(a, b)) {
       this.directory.connect(a, b);
       this.#emitConnections();
+      this.#scheduleSave();
     }
     return this.directory.connections();
   }
 
   /** Desliga dois nós. Mensagens já enviadas seguem; as novas entre eles são recusadas. */
   disconnect(a: string, b: string): Array<[string, string]> {
-    if (this.directory.disconnect(a, b)) this.#emitConnections();
+    if (this.directory.disconnect(a, b)) {
+      this.#emitConnections();
+      this.#scheduleSave();
+    }
     return this.directory.connections();
   }
 
@@ -232,14 +262,95 @@ export class Daemon {
     writeFileSync(daemonInfoFile(this.root), JSON.stringify(info, null, 2) + '\n', { mode: 0o600 });
 
     this.#timer = setInterval(() => this.#tick(), this.#opts.tickMs ?? 100);
-    return opened.warnings;
+    const warnings = [...opened.warnings];
+    if (this.#opts.persistCanvas) warnings.push(...this.#restoreCanvas());
+    return warnings;
+  }
+
+  // ───────────────────────────── canvas salvo (docs/PLANO-LAYOUT-CANVAS.md, L4)
+
+  /** Posição e tamanho dos nós e o enquadramento, como a UI os deixou. */
+  layout(): { nodes: Record<string, SavedRect>; viewport: SavedViewport | null } {
+    return { nodes: Object.fromEntries(this.#layout), viewport: this.#viewport };
+  }
+
+  /** A UI manda o layout quando ele para de mudar. Ids desconhecidos são ignorados. */
+  setLayout(nodes: ReadonlyArray<{ node: string } & SavedRect>, viewport: SavedViewport | null): void {
+    for (const n of nodes) if (this.#nodes.has(n.node)) this.#layout.set(n.node, { x: n.x, y: n.y, w: n.w, h: n.h });
+    if (viewport) this.#viewport = viewport;
+    this.#scheduleSave();
+  }
+
+  #restoreCanvas(): string[] {
+    const { canvas, warning } = readCanvas(this.root, this.workspace);
+    const warnings = warning ? [warning] : [];
+    if (!canvas) return warnings;
+    this.#restoring = true;
+    try {
+      for (const n of canvas.nodes) {
+        try {
+          this.addFromPreset(
+            { preset: n.preset, name: n.name, ...(n.cwd && { cwd: n.cwd }), ...(n.model && { model: n.model }) },
+            { id: n.id, ...(n.sessionId && { sessionId: n.sessionId }) },
+          );
+          if (n.layout) this.#layout.set(n.id, n.layout);
+        } catch (e) {
+          warnings.push(`não recriei ${n.name}: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+      for (const [a, b] of canvas.connections) if (this.#nodes.has(a) && this.#nodes.has(b)) this.directory.connect(a, b);
+      this.#viewport = canvas.viewport;
+    } finally {
+      this.#restoring = false;
+    }
+    return warnings;
+  }
+
+  #scheduleSave(): void {
+    if (!this.#opts.persistCanvas || this.#restoring || this.#stopping) return;
+    if (this.#saveTimer) clearTimeout(this.#saveTimer);
+    this.#saveTimer = setTimeout(() => {
+      this.#saveTimer = null;
+      this.#saveNow();
+    }, SAVE_DEBOUNCE_MS);
+  }
+
+  #saveNow(): void {
+    if (!this.#opts.persistCanvas) return;
+    const nodes: SavedNode[] = [];
+    for (const info of this.#nodes.values()) {
+      if (!info.runtime || info.dismissed) continue;
+      const layout = this.#layout.get(info.ref.node);
+      nodes.push({
+        id: info.ref.node,
+        name: info.ref.name,
+        preset: info.preset,
+        cwd: info.cwd ?? null,
+        ...(info.model && { model: info.model }),
+        ...(info.sessionId && { sessionId: info.sessionId }),
+        ...(layout && { layout }),
+      });
+    }
+    const saved = new Set(nodes.map((n) => n.id));
+    try {
+      writeCanvas(this.root, this.workspace, {
+        schemaVersion: CANVAS_SCHEMA_VERSION,
+        id: this.workspace,
+        nodes,
+        connections: this.directory.connections().filter(([a, b]) => saved.has(a) && saved.has(b)),
+        viewport: this.#viewport,
+      });
+    } catch (e) {
+      console.error('regented: não consegui gravar o canvas:', e);
+    }
   }
 
   /** Cria um nó com terminal: identidade, token, PTY e runtime. */
   addNode(input: AddNodeInput): NodeInfo {
     const bus = this.bus;
     this.#checkName(input.name, input.ws);
-    const ref: NodeRef = { kind: 'node', node: newId('node'), name: input.name, ws: input.ws };
+    if (input.id && this.#nodes.has(input.id)) throw new Error(`nó já existe: ${input.id}`);
+    const ref: NodeRef = { kind: 'node', node: input.id ?? newId('node'), name: input.name, ws: input.ws };
     this.directory.add(ref);
     const token = this.tokens.issue(ref.node);
     const spec = typeof input.spawn === 'function' ? input.spawn(ref) : input.spawn;
@@ -264,9 +375,11 @@ export class Daemon {
       capabilities: input.capabilities ?? DEFAULT_CAPABILITIES,
       runtime,
       ...(input.sessionId && { sessionId: input.sessionId }),
+      ...(input.model && { model: input.model }),
       ...(spec.cwd && { cwd: spec.cwd }),
     };
     this.#nodes.set(ref.node, info);
+    this.#scheduleSave();
     void session.whenExited().then(() => {
       this.directory.setAlive(ref.node, false);
       this.tokens.revoke(ref.node);
@@ -284,31 +397,40 @@ export class Daemon {
     return list;
   }
 
-  /** Cria um nó a partir de um preset (pedido da UI), no workspace do daemon. */
-  addFromPreset(input: UiParamsOf<'node.add'>): NodeInfo {
+  /**
+   * Cria um nó a partir de um preset (pedido da UI), no workspace do daemon. `restore`
+   * recria um nó salvo: mesmo id e, no Claude Code, a mesma conversa se ela ainda existir.
+   */
+  addFromPreset(input: UiParamsOf<'node.add'>, restore: { id: string; sessionId?: string } | null = null): NodeInfo {
     const ws = this.workspace;
     const cwd = input.cwd?.trim() || homedir();
+    const id = restore ? { id: restore.id } : {};
     if (input.preset === 'claude-code') {
       const claudePath = this.#claude();
       if (!claudePath) throw new Error('Claude Code não encontrado neste computador');
-      return this.addClaudeCodeNode({ name: input.name, ws, cwd, claudePath, ...(input.model && { model: input.model }) });
+      const resume = restore?.sessionId && claudeSessionExists(restore.sessionId) ? { resumeSessionId: restore.sessionId } : {};
+      return this.addClaudeCodeNode({ ...id, ...resume, name: input.name, ws, cwd, claudePath, ...(input.model && { model: input.model }) });
     }
     if (input.preset === 'shell') {
       const shell =
         process.platform === 'win32'
           ? { file: 'powershell.exe', args: ['-NoLogo'] }
           : { file: process.env['SHELL'] || '/bin/sh', args: [] as string[] };
-      return this.addNode({ name: input.name, ws, preset: 'shell', profile: GENERIC_PROFILE, spawn: { ...shell, cwd } });
+      return this.addNode({ ...id, name: input.name, ws, preset: 'shell', profile: GENERIC_PROFILE, spawn: { ...shell, cwd } });
     }
     const extra = this.#opts.extraPresets?.find((p) => p.preset.id === input.preset);
     if (!extra) throw new Error(`preset desconhecido: ${input.preset}`);
-    return this.addNode({ name: input.name, ws, preset: input.preset, ...extra.create({ name: input.name, ws, cwd }) });
+    return this.addNode({ ...id, name: input.name, ws, preset: input.preset, ...extra.create({ name: input.name, ws, cwd }) });
   }
 
   /** Encerra o terminal de um nó (ele fica na lista como `exited`). */
   async stopNode(nodeId: string): Promise<void> {
     const s = this.manager.get(nodeId);
     if (!s) throw new Error(`nó sem terminal: ${nodeId}`);
+    // Parado por você: não volta ao reabrir (um agente que caiu sozinho volta).
+    const info = this.#nodes.get(nodeId);
+    if (info) info.dismissed = true;
+    this.#scheduleSave();
     await s.kill();
   }
 
@@ -345,6 +467,8 @@ export class Daemon {
     const sessionId = input.resumeSessionId ?? randomUUID();
     const settings = claudeSettings({ cliPath: this.#opts.cliPath });
     return this.addNode({
+      ...(input.id && { id: input.id }),
+      ...(input.model && { model: input.model }),
       name: input.name,
       ws: input.ws,
       preset: 'claude-code',
@@ -397,6 +521,13 @@ export class Daemon {
   async stop(): Promise<void> {
     if (this.#timer) clearInterval(this.#timer);
     this.#timer = null;
+    // Grava o que estava pendente antes de matar os agentes; a saída deles não muda o canvas.
+    if (this.#saveTimer) {
+      clearTimeout(this.#saveTimer);
+      this.#saveTimer = null;
+      this.#saveNow();
+    }
+    this.#stopping = true;
     await this.#ui?.close();
     await this.#server?.close();
     await this.manager.shutdown();
@@ -436,5 +567,19 @@ export class Daemon {
       this.#lastBusTick = now;
       this.#bus.tick();
     }
+  }
+}
+
+/**
+ * A conversa do Claude Code ainda existe? (`--resume` de uma sessão que não existe sai na hora.)
+ * Ela fica em `<config>/projects/<pasta>/<sessão>.jsonl`, onde `<config>` é `CLAUDE_CONFIG_DIR` ou `~/.claude`.
+ */
+export function claudeSessionExists(sessionId: string, configDir = process.env['CLAUDE_CONFIG_DIR'] || join(homedir(), '.claude')): boolean {
+  if (!/^[A-Za-z0-9-]{1,128}$/.test(sessionId)) return false;
+  const projects = join(configDir, 'projects');
+  try {
+    return readdirSync(projects, { withFileTypes: true }).some((d) => d.isDirectory() && existsSync(join(projects, d.name, `${sessionId}.jsonl`)));
+  } catch {
+    return false;
   }
 }

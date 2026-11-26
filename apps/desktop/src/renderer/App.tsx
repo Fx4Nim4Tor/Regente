@@ -28,6 +28,9 @@ import { useTheme } from './theme.ts';
 
 const nodeTypes = { terminal: TerminalNode };
 
+/** Espera o arrasto/zoom parar antes de mandar o layout ao daemon. */
+const LAYOUT_DEBOUNCE_MS = 400;
+
 /** Posição de um nó novo: fileiras de três, com folga. */
 const slot = (i: number) => ({ x: 80 + (i % 3) * (NODE_W + 60), y: 110 + Math.floor(i / 3) * (NODE_H + 60) });
 
@@ -47,29 +50,48 @@ function Shell() {
   const rf = useReactFlow();
   const known = useRef(0);
 
-  // Os nós do daemon viram nós do canvas; posição e seleção são só da tela (a L4 persiste).
+  // Os nós do daemon viram nós do canvas: no lugar salvo (L4) ou, se novos, na próxima vaga.
   useEffect(() => {
     setFlowNodes((prev) => {
       const old = new Map(prev.map((n) => [n.id, n]));
       return s.nodes.map((node, i): TermFlowNode => {
         const was = old.get(node.id);
-        return was
-          ? { ...was, data: { node } }
+        if (was) return { ...was, data: { node } };
+        const r = s.layout?.nodes[node.id];
+        return r
+          ? { id: node.id, type: 'terminal', position: { x: r.x, y: r.y }, width: r.w, height: r.h, data: { node } }
           : { id: node.id, type: 'terminal', position: slot(i), width: NODE_W, height: NODE_H, data: { node } };
       });
     });
-  }, [s.nodes]);
+  }, [s.nodes, s.layout]);
 
-  // Chegou um agente: enquadra todos, sem passar de 100%.
+  // Ao abrir: volta ao enquadramento salvo. Depois, quando chega um agente, enquadra todos (até 100%).
   useEffect(() => {
-    if (s.nodes.length > known.current) {
-      const t = setTimeout(() => void rf.fitView({ padding: 0.18, maxZoom: 1, duration: 250 }), 60);
-      known.current = s.nodes.length;
-      return () => clearTimeout(t);
-    }
+    const first = known.current === 0 && s.nodes.length > 0;
+    const grew = s.nodes.length > known.current;
     known.current = s.nodes.length;
-    return undefined;
-  }, [s.nodes.length, rf]);
+    if (first && s.layout?.viewport) {
+      void rf.setViewport(s.layout.viewport);
+      return undefined;
+    }
+    if (!grew) return undefined;
+    const t = setTimeout(() => void rf.fitView({ padding: 0.18, maxZoom: 1, duration: 250 }), 60);
+    return () => clearTimeout(t);
+  }, [s.nodes.length, s.layout, rf]);
+
+  // Layout de volta ao daemon quando para de mudar (posição, tamanho ou enquadramento).
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveLayout = useCallback(() => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => {
+      const nodes = rf.getNodes().map((n) => ({ node: n.id, x: n.position.x, y: n.position.y, w: n.width ?? NODE_W, h: n.height ?? NODE_H }));
+      session.request('layout.set', { nodes, viewport: rf.getViewport() }).catch(() => {});
+    }, LAYOUT_DEBOUNCE_MS);
+  }, [rf]);
+  const geometry = flowNodes.map((n) => `${n.id}:${n.position.x},${n.position.y},${n.width},${n.height}`).join(';');
+  useEffect(() => {
+    if (geometry) saveLayout();
+  }, [geometry, saveLayout]);
 
   const onNodesChange = useCallback((changes: NodeChange<TermFlowNode>[]) => setFlowNodes((ns) => applyNodeChanges(changes, ns)), []);
   const focus = useCallback((id: string) => setFlowNodes((ns) => ns.map((n) => (n.selected === (n.id === id) ? n : { ...n, selected: n.id === id }))), []);
@@ -110,6 +132,7 @@ function Shell() {
           onNodesChange={onNodesChange}
           onConnect={onConnect}
           onEdgeClick={openPair}
+          onMoveEnd={saveLayout}
           connectionMode={ConnectionMode.Loose}
           connectionRadius={36}
           minZoom={0.1}

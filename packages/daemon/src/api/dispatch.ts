@@ -36,6 +36,10 @@ export interface NodeInfo {
   sessionId?: string;
   /** Pasta de trabalho do processo. */
   cwd?: string;
+  /** Modelo pedido na criação (Claude Code), para recriar igual. */
+  model?: string;
+  /** Parado pelo humano: não é recriado ao reabrir o app. */
+  dismissed?: boolean;
 }
 
 export interface ApiContext {

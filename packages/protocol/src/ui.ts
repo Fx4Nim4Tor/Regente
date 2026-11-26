@@ -46,6 +46,11 @@ export const UiParams = {
   /** Liga/desliga dois nós (sem direção). Com conexões obrigatórias, só ligados conversam. */
   'connection.add': z.strictObject({ a: NodeId, b: NodeId }),
   'connection.remove': z.strictObject({ a: NodeId, b: NodeId }),
+  /** Posição/tamanho dos nós e enquadramento, quando param de mudar; o daemon guarda para reabrir. */
+  'layout.set': z.strictObject({
+    nodes: z.array(z.strictObject({ node: NodeId, x: z.number().finite(), y: z.number().finite(), w: z.number().finite().positive(), h: z.number().finite().positive() })).max(500),
+    viewport: z.strictObject({ x: z.number().finite(), y: z.number().finite(), zoom: z.number().finite().positive() }).nullable(),
+  }),
 } as const;
 export type UiMethod = keyof typeof UiParams;
 export const UI_METHODS = Object.keys(UiParams) as UiMethod[];
@@ -98,10 +103,24 @@ export interface UiConnection {
   b: string;
 }
 
+export interface UiRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Layout salvo: por id de nó, e o enquadramento (nulo antes do primeiro uso). */
+export interface UiLayout {
+  nodes: Record<string, UiRect>;
+  viewport: { x: number; y: number; zoom: number } | null;
+}
+
 export interface UiSubscribeResult {
   nodes: UiNode[];
   messages: UiMessage[];
   connections: UiConnection[];
+  layout: UiLayout;
 }
 
 /** Notificações do daemon para a UI. */

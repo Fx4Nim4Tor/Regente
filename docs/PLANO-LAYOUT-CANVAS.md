@@ -141,6 +141,18 @@ Feita, com a decisão da pergunta 1: **a ligação é a permissão**. No app, s�
 
 Verificado: `pnpm check` (284 testes; novo teste na ponte da UI cobre recusa sem ligação, humano livre, ligar, desligar e notificações; testes de unidade de par ativo e filtro) e `pnpm test:e2e` (novo: ligar arrastando, filtro do painel, desligar). No app, com dois terminais PowerShell e a CLI de verdade: sem ligação, `regente list` respondeu "no connected agents" e `regente ask` saiu com código 4, "alvo não conectado"; depois de ligar, código 0 e a aresta ficou ativa. **Não verificado:** M1 com Claude real (o teste agora liga Líder e Dev antes de perguntar).
 
+### Resultado da L4 (2026-11-26) [F]
+
+Feita. Fechar e abrir o app devolve o mesmo canvas.
+
+- Antes, o daemon não guardava nós: ao reabrir, o canvas vinha vazio. Agora o app grava `workspaces/<ws>/workspace.json` (`packages/storage/src/canvas-file.ts`, esquema v1 com zod, gravação por arquivo temporário + rename). Ele guarda por nó id, nome, preset, pasta, modelo, sessão do Claude Code e posição/tamanho; guarda também as ligações e o enquadramento. Nada de token ou segredo.
+- Ao subir, o daemon recria cada nó com o **mesmo id** (as threads e as ligações continuam valendo) e o mesmo nome. O Claude Code volta com `--resume <sessão>` se a conversa ainda existe em `~/.claude/projects/*/<sessão>.jsonl` (ou `CLAUDE_CONFIG_DIR`); senão, abre uma sessão nova em vez de falhar. Nó que não dá para recriar (preset que sumiu) vira aviso, e o resto abre.
+- O que você para com × não volta ao reabrir; um agente que caiu sozinho volta. O desligamento do app grava antes de encerrar os agentes.
+- A UI manda o layout ao daemon 400 ms depois de o arrasto, o redimensionamento ou o zoom parar (`layout.set`); o daemon grava 400 ms depois da última mudança. Ao abrir, a UI usa as posições salvas e volta ao enquadramento salvo em vez de enquadrar tudo.
+- Só o app grava (`persistCanvas` em `regented`); testes e a demonstração da CLI não.
+
+Verificado: `pnpm check` (290 testes; novos: arquivo do canvas, reabrir o daemon com nós, ligações, layout e enquadramento, nó parado que não volta, nó impossível que vira aviso, detecção da sessão do Claude) e `pnpm test:e2e` (novo: criar, ligar, arrastar e dar zoom, fechar, abrir na mesma pasta de dados; volta tudo, com posições a menos de 2 px). **Não verificado:** a retomada real de uma conversa do Claude Code (o caminho do arquivo da sessão é o que observei no Claude Code; o teste usa um arquivo falso). A tela do terminal não é restaurada: o agente recomeça, e só a conversa do Claude Code continua.
+
 L1 a L2 já dão a **aparência** do Maestri. L3 a L5 dão o **comportamento**. Quem quiser só "parecer", pode parar em L2 e ainda ter o hub funcionando.
 
 ## 6. Mudanças por pacote

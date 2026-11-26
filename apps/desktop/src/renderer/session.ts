@@ -7,7 +7,7 @@
  * se ligar; sem isso a primeira tela do agente se perderia.
  */
 import { useSyncExternalStore } from 'react';
-import type { UiConnection, UiHelloResult, UiNode, UiNotification, UiPreset, UiSubscribeResult } from '@regente/protocol';
+import type { UiConnection, UiHelloResult, UiLayout, UiNode, UiNotification, UiPreset, UiSubscribeResult } from '@regente/protocol';
 import { UiClient, type ClientStatus, type Connection, type SocketLike } from '../shared/client.ts';
 import { MessageLog, type MessageView } from '../shared/model.ts';
 
@@ -34,6 +34,8 @@ export interface SessionState {
   connections: UiConnection[];
   /** Só nós ligados conversam entre si. */
   connectionsRequired: boolean;
+  /** Layout salvo, como veio na assinatura (objeto novo a cada sessão). */
+  layout: UiLayout | null;
   notice: string;
 }
 
@@ -55,6 +57,7 @@ class Session {
     messages: [],
     connections: [],
     connectionsRequired: false,
+    layout: null,
     notice: '',
   };
   readonly #listeners = new Set<() => void>();
@@ -141,6 +144,7 @@ class Session {
       nodes: this.#terminalNodes(),
       messages: this.#log.views(),
       connections: state.connections,
+      layout: state.layout,
     });
   }
 

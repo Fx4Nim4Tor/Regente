@@ -1,0 +1,130 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { GENERIC_PROFILE } from '@regente/adapters';
+import { newId } from '@regente/protocol';
+import { readCanvas } from '@regente/storage';
+import { afterEach, describe, expect, it } from 'vitest';
+import { Daemon, claudeSessionExists } from './daemon.ts';
+import { FakePty } from './pty/fake-pty.ts';
+import type { PtySpawner } from './pty/manager.ts';
+
+/** L4 (docs/PLANO-LAYOUT-CANVAS.md): fechar e abrir o app devolve o mesmo canvas. */
+
+let root: string | undefined;
+const running: Daemon[] = [];
+afterEach(async () => {
+  for (const d of running.splice(0)) await d.stop();
+  if (root) rmSync(root, { recursive: true, force: true });
+  root = undefined;
+});
+
+const ws = newId('workspace');
+
+async function open(): Promise<{ daemon: Daemon; warnings: string[]; spawned: FakePty[] }> {
+  const spawned: FakePty[] = [];
+  const spawner: PtySpawner = (_file, _args, opts) => {
+    const p = new FakePty(opts);
+    spawned.push(p);
+    return p;
+  };
+  const daemon = new Daemon({
+    root: root!,
+    cliPath: join(root!, 'regente.ts'),
+    spawner,
+    claudePath: null,
+    workspace: ws,
+    persistCanvas: true,
+    requireConnections: true,
+    extraPresets: [
+      {
+        preset: { id: 'fake', label: 'Fake', needsCwd: false },
+        create: ({ cwd }) => ({ profile: GENERIC_PROFILE, spawn: { file: 'fake', args: [], cwd } }),
+      },
+    ],
+  });
+  const warnings = await daemon.start();
+  running.push(daemon);
+  return { daemon, warnings, spawned };
+}
+
+async function close(d: Daemon): Promise<void> {
+  running.splice(running.indexOf(d), 1);
+  await d.stop();
+}
+
+describe('canvas salvo e recriado ao reabrir', () => {
+  it('nós (mesmo id e nome), ligações, layout e enquadramento voltam; o que você parou não', async () => {
+    root = mkdtempSync(join(tmpdir(), 'regente-canvas-'));
+    const first = await open();
+    const lider = first.daemon.addFromPreset({ preset: 'fake', name: 'Líder', cwd: root }).ref;
+    const dev = first.daemon.addFromPreset({ preset: 'fake', name: 'Dev' }).ref;
+    const velho = first.daemon.addFromPreset({ preset: 'fake', name: 'Velho' }).ref;
+    first.daemon.connect(lider.node, dev.node);
+    first.daemon.connect(lider.node, velho.node);
+    first.daemon.setLayout(
+      [
+        { node: lider.node, x: 10, y: 20, w: 600, h: 400 },
+        { node: dev.node, x: 700, y: 20, w: 560, h: 360 },
+        { node: 'n_00000000000000000000000000', x: 0, y: 0, w: 1, h: 1 },
+      ],
+      { x: -30, y: 40, zoom: 0.8 },
+    );
+    await first.daemon.stopNode(velho.node);
+    await close(first.daemon);
+
+    const saved = readCanvas(root, ws).canvas!;
+    expect(saved.nodes.map((n) => n.name)).toEqual(['Líder', 'Dev']);
+    expect(saved.connections).toEqual([[lider.node, dev.node].sort()]);
+
+    const second = await open();
+    expect(second.warnings).toEqual([]);
+    const nodes = second.daemon.nodes();
+    expect(nodes.map((n) => [n.ref.node, n.ref.name])).toEqual([
+      [lider.node, 'Líder'],
+      [dev.node, 'Dev'],
+    ]);
+    expect(nodes[0]!.cwd).toBe(root);
+    expect(second.spawned).toHaveLength(2);
+    expect(second.daemon.connections()).toEqual([[lider.node, dev.node].sort()]);
+    expect(second.daemon.layout()).toEqual({
+      nodes: { [lider.node]: { x: 10, y: 20, w: 600, h: 400 }, [dev.node]: { x: 700, y: 20, w: 560, h: 360 } },
+      viewport: { x: -30, y: 40, zoom: 0.8 },
+    });
+    // A ligação recriada vale como regra: Líder ainda fala com Dev.
+    expect(second.daemon.bus.send({ kind: 'ask', from: nodes[0]!.ref, to: 'Dev', text: 'oi' }).to).toMatchObject({ name: 'Dev' });
+  });
+
+  it('nó que não dá para recriar vira aviso, e o resto abre', async () => {
+    root = mkdtempSync(join(tmpdir(), 'regente-canvas-'));
+    const [ok, gone] = [newId('node'), newId('node')];
+    mkdirSync(join(root, 'workspaces', ws), { recursive: true });
+    const canvas = {
+      schemaVersion: 1,
+      id: ws,
+      nodes: [
+        { id: gone, name: 'Sumiu', preset: 'preset-que-nao-existe-mais', cwd: null },
+        { id: ok, name: 'Dev', preset: 'fake', cwd: null },
+      ],
+      connections: [[ok, gone]],
+      viewport: null,
+    };
+    writeFileSync(join(root, 'workspaces', ws, 'workspace.json'), JSON.stringify(canvas));
+    const { daemon, warnings } = await open();
+    expect(warnings).toEqual([expect.stringMatching(/não recriei Sumiu: preset desconhecido/)]);
+    expect(daemon.nodes().map((n) => n.ref.node)).toEqual([ok]);
+    expect(daemon.connections()).toEqual([]);
+  });
+});
+
+describe('sessão do Claude Code para retomar', () => {
+  it('existe só se houver o .jsonl em projects/<pasta>/', () => {
+    root = mkdtempSync(join(tmpdir(), 'regente-claude-'));
+    const id = '6f1c2f7e-0b7a-4d6e-9a59-1b0a3c3f2a10';
+    expect(claudeSessionExists(id, root)).toBe(false);
+    mkdirSync(join(root, 'projects', 'C--proj'), { recursive: true });
+    writeFileSync(join(root, 'projects', 'C--proj', `${id}.jsonl`), '{}\n');
+    expect(claudeSessionExists(id, root)).toBe(true);
+    expect(claudeSessionExists('../../etc', root)).toBe(false);
+  });
+});

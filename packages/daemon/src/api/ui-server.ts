@@ -16,6 +16,7 @@ import {
   type UiMethod,
   type UiNode,
   type UiNotification,
+  type UiParamsOf,
   type UiSubscribeResult,
 } from '@regente/protocol';
 import { WebSocketServer, type WebSocket } from 'ws';
@@ -251,6 +252,7 @@ class UiConnection {
           nodes: d.nodes().map((n) => toUiNode(d, n)),
           messages: d.bus.all().slice(-SUBSCRIBE_MESSAGES).map(toUiMessage),
           connections: toUiConnections(d.connections()),
+          layout: d.layout(),
         };
         // Escutas antes de responder: nada que aconteça daqui em diante se perde.
         this.#offs.push(
@@ -299,6 +301,11 @@ class UiConnection {
       case 'connection.remove': {
         const { a, b } = params as { a: string; b: string };
         return { connections: toUiConnections(d.disconnect(a, b)) };
+      }
+      case 'layout.set': {
+        const { nodes, viewport } = params as UiParamsOf<'layout.set'>;
+        d.setLayout(nodes, viewport);
+        return { ok: true };
       }
     }
   }
