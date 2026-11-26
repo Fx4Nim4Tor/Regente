@@ -991,6 +991,17 @@ describe('D: confirmação, chat, imagens e Android', () => {
       const texts = (await page.evaluate((a) => (window as unknown as { regente: { android: { run(x: string, op: string): Promise<unknown> } } }).regente.android.run(a, 'read'), avd)) as Array<{ text: string }>;
       expect(texts.length).toBeGreaterThan(0);
       expect(Array.isArray(texts)).toBe(true);
+      // E3: com o ajudante dentro do aparelho, ler a tela leva menos de 1 s (era 4 a 8 s).
+      const timings: number[] = [];
+      for (let i = 0; i < 3; i++) {
+        const t = Date.now();
+        const d = (await page.evaluate((a) => (window as unknown as { regente: { android: { run(x: string, op: string): Promise<unknown> } } }).regente.android.run(a, 'dump'), avd)) as { via: string; nodes: unknown[] };
+        timings.push(Date.now() - t);
+        expect(d.via).toBe('agent');
+        expect(d.nodes.length).toBeGreaterThan(0);
+      }
+      console.warn(`[android] leitura da tela: ${timings.join(', ')} ms`);
+      expect(Math.min(...timings)).toBeLessThan(1000);
       // E2: tocar no ícone de um app pela tela do nó (toque pelo fluxo de entrada) abre o app.
       const run = (op: string) => page.evaluate(([a, o]) => (window as unknown as { regente: { android: { run(x: string, op: string): Promise<unknown> } } }).regente.android.run(a!, o!), [avd, op]);
       const icon = (texts as Array<{ text: string; x: number; y: number }>).find((t) => t.text === 'Play Store' || t.text === 'Chrome');

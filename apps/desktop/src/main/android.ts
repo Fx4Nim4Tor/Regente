@@ -11,12 +11,15 @@
  * Os aparelhos em uso são desligados ao fechar o Regente, e os que nenhum nó usa depois de 2 min,
  * pelo console do emulador (`kill`, que guarda o estado para o próximo boot rápido).
  */
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import * as grpc from '@grpc/grpc-js';
 import * as loader from '@grpc/proto-loader';
+import { nativeImage } from 'electron';
+import { Adb } from './android/adb.ts';
+import { DeviceAgent, type UiDump } from './android/agent.ts';
 import { alive, consoleCommand, killTree, listAvds, quickBoot, runningEmulators, sdkDir } from './android/emulator.ts';
 
 export { sdkDir };
@@ -166,6 +169,15 @@ function portFree(port: number): Promise<boolean> {
 
 export class AndroidManager {
   #sdk: string | null = sdkDir();
+  /** O `.dex` do ajudante que roda dentro do aparelho (E3). */
+  readonly #dexPath: string;
+  #adbTcp: Adb | null = null;
+  #agents = new Map<string, DeviceAgent>();
+
+  constructor(dexPath: string) {
+    this.#dexPath = dexPath;
+  }
+
   #ctor: grpc.ServiceClientConstructor | null = null;
   #emus = new Map<string, Emulator>();
   #streams = new Map<string, grpc.ClientReadableStream<unknown>>();
@@ -279,6 +291,9 @@ export class AndroidManager {
       }
       throw e;
     }
+    // Já sobe o ajudante no aparelho (leva alguns segundos logo depois do boot), para a primeira
+    // leitura de um agente não esperar por ele.
+    if (!this.#agents.has(emu.serial)) void this.#agent(emu).dump(0).catch(() => {});
     return emu.lcd;
   }
 
@@ -298,6 +313,8 @@ export class AndroidManager {
       }
     }
     emu.closeInput();
+    this.#agents.get(emu.serial)?.close();
+    this.#agents.delete(emu.serial);
     emu.client.close();
     if (emu.exited) return;
     const pid = emu.pid;
@@ -372,38 +389,54 @@ export class AndroidManager {
     emu.send(touch(x, Math.round(emu.lcd.height * to), false));
   }
 
-  /** Captura em PNG (tamanho real), para os agentes. */
-  async screenshot(avd: string): Promise<string> {
+  /**
+   * Captura para os agentes. Reduzida (540 px de largura, JPEG), já que uma imagem custa tokens pelo
+   * tamanho; `full` devolve o PNG no tamanho real. Base64.
+   */
+  async screenshot(avd: string, full = false): Promise<string> {
     const emu = this.#need(avd);
-    const img = await emu.call<{ image: Buffer }>('getScreenshot', { format: 'PNG' }, 20_000);
-    return Buffer.from(img.image).toString('base64');
+    if (full) {
+      const img = await emu.call<{ image: Buffer }>('getScreenshot', { format: 'PNG' }, 20_000);
+      return Buffer.from(img.image).toString('base64');
+    }
+    const width = Math.min(540, emu.lcd.width);
+    const img = await emu.call<{ image: Buffer }>('getScreenshot', { format: 'PNG', width, height: Math.round((width * emu.lcd.height) / emu.lcd.width) }, 20_000);
+    return nativeImage.createFromBuffer(Buffer.from(img.image)).toJPEG(80).toString('base64');
   }
 
-  /** Textos visíveis na tela (árvore de acessibilidade), com o centro de cada um. */
-  async read(avd: string): Promise<Array<{ text: string; x: number; y: number }>> {
+  /**
+   * A tela como árvore de acessibilidade, pelo ajudante dentro do aparelho (~20 ms; ~0,5 s esperando
+   * a tela parar com `idleMs`). Sem o ajudante, pelo `uiautomator` (lento).
+   */
+  async dump(avd: string, idleMs = 300): Promise<UiDump> {
     const emu = this.#need(avd);
-    // O uiautomator recusa enquanto a tela anima ("could not get idle state"): tenta de novo.
-    let xml: string;
-    for (let i = 0; ; i++) {
-      try {
-        await this.#adb(emu, ['shell', 'uiautomator', 'dump', '/sdcard/regente-ui.xml']);
-        xml = await this.#adb(emu, ['shell', 'cat', '/sdcard/regente-ui.xml']);
-        break;
-      } catch (e) {
-        if (i >= 4) throw new Error(`não consegui ler a tela do Android: ${e instanceof Error ? e.message.trim().split('\n').pop() : String(e)}`, { cause: e });
-        await new Promise((r) => setTimeout(r, 1200));
-      }
+    const t0 = Date.now();
+    for (;;) {
+      const d = await this.#retryOffline(emu, () => this.#agent(emu).dump(idleMs));
+      // Tela vazia (o app ainda desenhando, logo depois de abrir ou do boot): lê de novo por até 3 s.
+      if (d.nodes.length > 0 || Date.now() - t0 > 3000) return d;
+      await new Promise((r) => setTimeout(r, 250));
     }
-    const out: Array<{ text: string; x: number; y: number }> = [];
-    for (const m of xml.matchAll(/<node\b[^>]*>/g)) {
-      const tag = m[0];
-      const attr = (k: string) => tag.match(new RegExp(`\\b${k}="([^"]*)"`))?.[1] ?? '';
-      const text = decodeXml(attr('text') || attr('content-desc'));
-      const b = attr('bounds').match(/\[(\d+),(\d+)\]\[(\d+),(\d+)\]/);
-      if (!text || !b) continue;
-      out.push({ text, x: Math.round((Number(b[1]) + Number(b[3])) / 2), y: Math.round((Number(b[2]) + Number(b[4])) / 2) });
+  }
+
+  /** Textos visíveis na tela, com o centro de cada um (formato da D5). */
+  async read(avd: string): Promise<Array<{ text: string; x: number; y: number }>> {
+    const d = await this.dump(avd);
+    return d.nodes.filter((n) => n.t || n.d).map((n) => ({ text: (n.t || n.d)!, x: Math.round((n.b[0] + n.b[2]) / 2), y: Math.round((n.b[1] + n.b[3]) / 2) }));
+  }
+
+  #agent(emu: Emulator): DeviceAgent {
+    let a = this.#agents.get(emu.serial);
+    if (!a) {
+      a = new DeviceAgent(this.#adbClient(), emu.serial, this.#dexPath, (l) => console.error(`[android] ${l}`));
+      this.#agents.set(emu.serial, a);
     }
-    return out;
+    return a;
+  }
+
+  #adbClient(): Adb {
+    this.#adbTcp ??= new Adb(join(this.#sdk!, 'platform-tools', `adb${EXE}`));
+    return this.#adbTcp;
   }
 
   /** Toque num ponto (px do aparelho). */
@@ -416,15 +449,19 @@ export class AndroidManager {
 
   /** Abre um endereço (ou link de app) no aparelho. */
   async open(avd: string, url: string): Promise<void> {
-    const emu = this.#need(avd);
-    await this.#adb(emu, ['shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', `'${url.replace(/'/g, '')}'`]);
+    await this.shell(avd, `am start -a android.intent.action.VIEW -d '${url.replace(/'/g, '')}'`);
   }
 
-  /** O app em primeiro plano. */
+  /** O app e a tela em primeiro plano (`pacote/atividade`). */
   async top(avd: string): Promise<string> {
+    const out = await this.shell(avd, 'dumpsys window | grep -E "mCurrentFocus|mFocusedApp"');
+    return out.match(/u0 (\S+\/\S+?)[}\s]/)?.[1] ?? out.match(/u0 (\S+)/)?.[1] ?? '';
+  }
+
+  /** Comando no aparelho, pelo servidor adb (sem lançar o programa `adb`). */
+  async shell(avd: string, command: string, timeoutMs = 30_000): Promise<string> {
     const emu = this.#need(avd);
-    const out = await this.#adb(emu, ['shell', 'dumpsys', 'activity', 'activities']);
-    return out.match(/(?:mResumedActivity|topResumedActivity)[^\n]*?(\S+\/\S+)/)?.[1] ?? '';
+    return this.#retryOffline(emu, () => this.#adbClient().shell(emu.serial, command, timeoutMs));
   }
 
   #need(avd: string): Emulator {
@@ -433,28 +470,21 @@ export class AndroidManager {
     return emu;
   }
 
-  /** `adb` no aparelho; logo depois do boot ele pode aparecer "offline" por alguns segundos. */
-  async #adb(emu: Emulator, args: string[]): Promise<string> {
+  /** Logo depois do boot, o adb pode ver o aparelho "offline" por alguns segundos: tenta de novo. */
+  async #retryOffline<T>(emu: Emulator, fn: () => Promise<T>): Promise<T> {
     for (let i = 0; ; i++) {
       try {
-        return await this.#adbOnce(emu, args);
+        return await fn();
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
-        if (/offline|not found|no devices|unauthorized/i.test(msg) && i >= 15) {
+        const offline = /offline|not found|no devices|unauthorized/i.test(msg);
+        if (offline && i >= 15) {
           throw new Error(`o adb não conecta em ${emu.avd} (fica "offline"). Tela, toque e teclado funcionam; para ler os textos ou abrir endereços, use outro aparelho ou apague os dados dele no Device Manager do Android Studio (Wipe Data).`, { cause: e });
         }
-        if (!/offline|not found|no devices|unauthorized/i.test(msg)) throw e;
+        if (!offline) throw e;
         await new Promise((r) => setTimeout(r, 1000));
       }
     }
-  }
-
-  #adbOnce(emu: Emulator, args: string[]): Promise<string> {
-    return new Promise((resolve, reject) => {
-      execFile(join(this.#sdk!, 'platform-tools', `adb${EXE}`), ['-s', emu.serial, ...args], { encoding: 'utf8', timeout: 30_000, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (e, out) =>
-        e ? reject(e) : resolve(out),
-      );
-    });
   }
 
   /** Ao fechar o Regente: desliga os aparelhos em uso, salvando o estado para o próximo boot rápido. */
@@ -465,8 +495,4 @@ export class AndroidManager {
     this.#streams.clear();
     await Promise.all([...this.#emus.keys()].map((avd) => this.stop(avd).catch(() => {})));
   }
-}
-
-function decodeXml(s: string): string {
-  return s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#10;/g, ' ').replace(/&amp;/g, '&');
 }

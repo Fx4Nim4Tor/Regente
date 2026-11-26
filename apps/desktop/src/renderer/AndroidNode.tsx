@@ -152,13 +152,6 @@ export function AndroidNode({ data, selected, width, height }: NodeProps<PortalF
     };
   }, [streaming, p.avd, view, streamW, streamH]);
 
-  // Comandos dos agentes ligados.
-  useEffect(() => {
-    if (!p.avd) return undefined;
-    const avd = p.avd;
-    return session.onPortalCommand(p.id, (c) => runAndroid(avd, c));
-  }, [p.id, p.avd]);
-
   const input = (ev: unknown) => p.avd && void window.regente.android.input(p.avd, ev).catch(() => {});
   const at = (e: { clientX: number; clientY: number }) => {
     const r = canvas.current!.getBoundingClientRect();
@@ -310,7 +303,13 @@ async function target(avd: string, sel: string): Promise<{ x: number; y: number 
   return items.find((i) => i.text.toLowerCase() === s) ?? items.find((i) => i.text.toLowerCase().includes(s)) ?? null;
 }
 
-async function runAndroid(avd: string, c: PortalCommand): Promise<{ ok: boolean; output: string }> {
+/**
+ * Comandos dos agentes ligados a um Android (E3). Ficam registrados pelo App, não pelo nó: o agente
+ * usa o aparelho mesmo com o workspace dele em outra aba (o nó não está montado). Liga o aparelho se
+ * ainda estiver desligado.
+ */
+export async function runAndroid(avd: string, c: PortalCommand): Promise<{ ok: boolean; output: string }> {
+  await window.regente.android.start(avd);
   switch (c.cmd) {
     case 'open':
       await run(avd, 'open', c.url);
@@ -323,9 +322,9 @@ async function runAndroid(avd: string, c: PortalCommand): Promise<{ ok: boolean;
     case 'screenshot':
       return { ok: true, output: String(await run(avd, 'screenshot')) };
     case 'read': {
-      const items = (await run(avd, 'read')) as Array<{ text: string; x: number; y: number }>;
-      const top = String(await run(avd, 'top'));
-      return { ok: true, output: `${top}\n\n${items.map((i) => `${i.text}\t(${i.x},${i.y})`).join('\n')}` };
+      const d = (await run(avd, 'dump')) as { pkg: string | null; nodes: Array<{ t?: string; d?: string; b: [number, number, number, number] }> };
+      const items = d.nodes.filter((n) => n.t || n.d).map((n) => `${n.t || n.d}\t(${Math.round((n.b[0] + n.b[2]) / 2)},${Math.round((n.b[1] + n.b[3]) / 2)})`);
+      return { ok: true, output: `${d.pkg ?? ''}\n\n${items.join('\n')}` };
     }
     case 'click': {
       const t = await target(avd, c.selector);

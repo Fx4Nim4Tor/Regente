@@ -16,9 +16,9 @@ import { TEMPLATE_MAX_BYTES, regenteHome } from '@regente/storage';
 import { DaemonSupervisor } from './daemon-process.ts';
 import { AndroidManager, type AndroidInput } from './android.ts';
 
-const android = new AndroidManager();
-
 const OUT = __dirname;
+
+const android = new AndroidManager(join(OUT, 'regente-agent.dex'));
 /** Raiz do repositório em desenvolvimento (`apps/desktop/out` → três acima). */
 const REPO = join(OUT, '..', '..', '..');
 const EXE = process.platform === 'win32' ? '.exe' : '';
@@ -243,7 +243,9 @@ if (!app.requestSingleInstanceLock()) {
       if (!fromApp(e) || typeof avd !== 'string' || typeof op !== 'string') throw new Error('pedido inválido');
       switch (op) {
         case 'screenshot':
-          return android.screenshot(avd);
+          return android.screenshot(avd, arg === 'full');
+        case 'dump':
+          return android.dump(avd, typeof arg === 'number' ? arg : 300);
         case 'read':
           return android.read(avd);
         case 'tap': {

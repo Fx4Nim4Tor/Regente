@@ -59,6 +59,8 @@ const require = createRequire(join(APP, 'package.json'));
 copyFileSync(join(APP, 'src', 'renderer', 'index.html'), join(OUT, 'renderer', 'index.html'));
 // Ícone da janela e da barra de tarefas (gerado do SVG por scripts/render-icon.mjs).
 for (const f of ['icon.ico', 'icon.png']) copyFileSync(join(APP, 'assets', f), join(OUT, f));
+// Ajudante que roda dentro do Android (E3), compilado por scripts/build-android-agent.ts.
+copyFileSync(join(APP, 'assets', 'android', 'regente-agent.dex'), join(OUT, 'regente-agent.dex'));
 console.warn(`ok: ${OUT}`);
 
 if (args.has('--run')) {

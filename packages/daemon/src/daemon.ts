@@ -485,7 +485,8 @@ export class Daemon {
     if (command.cmd !== 'screenshot' || !reply.ok) return reply;
     const dir = join(runDir(this.root), 'portal-shots');
     mkdirSync(dir, { recursive: true });
-    const file = join(dir, `${portal}-${Date.now()}.png`);
+    // O Android manda a captura reduzida em JPEG (E3); o navegador, em PNG.
+    const file = join(dir, `${portal}-${Date.now()}.${reply.output.startsWith('/9j/') ? 'jpg' : 'png'}`);
     writeFileSync(file, Buffer.from(reply.output, 'base64'));
     return { ok: true, output: file };
   }

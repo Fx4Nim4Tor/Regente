@@ -35,6 +35,7 @@ import { PlaceCapture } from './Placement.tsx';
 import { attachFiles, expectPortal, takeAttachment, takeNote, takePortal, takeTerminal } from './placement-store.ts';
 import { AttachmentNode, type AttachmentFlowNode } from './AttachmentNode.tsx';
 import { PORTAL_H, PORTAL_W, PortalNode, type PortalFlowNode } from './PortalNode.tsx';
+import { runAndroid } from './AndroidNode.tsx';
 import { setTool, useTool } from './tool-store.ts';
 import { Cursors, ShareBanner, usePresenceSender } from './Share.tsx';
 import { pickDrawing } from '../shared/drawing.ts';
@@ -177,6 +178,20 @@ function Shell() {
   useEffect(() => {
     void window.regente.android.keep(avdsInUse ? avdsInUse.split('\n') : []).catch(() => {});
   }, [avdsInUse]);
+
+  // Comandos dos agentes para os Androids (E3): registrados aqui, valem mesmo com o nó fora da tela.
+  const androidPortals = s.portals
+    .filter((p) => p.device === 'android' && p.avd && !wsById.get(p.ws)?.remote)
+    .map((p) => `${p.id}=${p.avd}`)
+    .join('\n');
+  useEffect(() => {
+    if (!androidPortals) return undefined;
+    const offs = androidPortals.split('\n').map((line) => {
+      const [id, avd] = line.split('=') as [string, string];
+      return session.onPortalCommand(id, (c) => runAndroid(avd, c));
+    });
+    return () => offs.forEach((off) => off());
+  }, [androidPortals]);
 
   // Posições mudadas por outra pessoa (C6): aplica, menos no que você está arrastando agora.
   const sent = useRef(new Map<string, string>());
