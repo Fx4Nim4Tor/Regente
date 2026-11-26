@@ -1,0 +1,131 @@
+import type { MessageStatus, NodeState, UiMessage, UiNode } from '@regente/protocol';
+
+/**
+ * Modelo da janela, sem DOM: rótulos, cores por estado, lista de mensagens e
+ * layout da grade. O `renderer/app.ts` só desenha o que sai daqui.
+ */
+
+export interface StateLook {
+  label: string;
+  /** Cor do contorno e do ponto do painel. */
+  color: string;
+}
+
+/** Cor por estado (PLANO 2.3): o que pede o humano chama atenção (âmbar/vermelho). */
+export const STATE_LOOK: Readonly<Record<NodeState, StateLook>> = {
+  starting: { label: 'iniciando', color: '#8b93a7' },
+  idle: { label: 'ocioso', color: '#3fb950' },
+  busy: { label: 'trabalhando', color: '#4c8dff' },
+  waiting_input: { label: 'precisa de você', color: '#e3a008' },
+  blocked: { label: 'bloqueado', color: '#f85149' },
+  unknown: { label: 'incerto', color: '#b07cf7' },
+  exited: { label: 'encerrado', color: '#545a66' },
+};
+
+export const STATUS_LABEL: Readonly<Record<MessageStatus, string>> = {
+  queued: 'na fila',
+  delivering: 'entregando',
+  delivered: 'entregue',
+  replied: 'respondida',
+  expired: 'expirou',
+  failed: 'falhou',
+  cancelled: 'cancelada',
+  rejected: 'recusada',
+};
+
+const KIND_LABEL: Readonly<Record<UiMessage['kind'], string>> = {
+  ask: 'pergunta',
+  reply: 'resposta',
+  say: 'aviso',
+  system: 'sistema',
+};
+
+/** Texto do estado de um nó, com motivo e rascunho quando houver. */
+export function describeNode(n: Pick<UiNode, 'state' | 'reason' | 'humanDraft'>): string {
+  const parts = [STATE_LOOK[n.state].label];
+  if (n.reason) parts.push(n.reason);
+  if (n.humanDraft) parts.push('rascunho seu no prompt');
+  return parts.join(' · ');
+}
+
+/** Linhas × colunas para `n` painéis, o mais quadrado possível, mais largo que alto. */
+export function gridShape(n: number): { cols: number; rows: number } {
+  if (n <= 0) return { cols: 1, rows: 1 };
+  const cols = Math.ceil(Math.sqrt(n));
+  return { cols, rows: Math.ceil(n / cols) };
+}
+
+export interface MessageView {
+  id: string;
+  kind: UiMessage['kind'];
+  header: string;
+  text: string;
+  status: MessageStatus;
+  /** Para resposta: começo da pergunta que ela responde (a correlação, visível). */
+  answers: string | null;
+  failed: boolean;
+}
+
+const FAILED: ReadonlySet<MessageStatus> = new Set(['failed', 'expired', 'rejected', 'cancelled']);
+
+function clip(s: string, max: number): string {
+  const one = s.replace(/\s+/g, ' ').trim();
+  return one.length > max ? `${one.slice(0, max - 1)}…` : one;
+}
+
+function time(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : d.toTimeString().slice(0, 8);
+}
+
+/**
+ * Mensagens por id, na ordem de chegada. `upsert` aceita a mesma mensagem de
+ * novo (mudança de status) sem duplicar.
+ */
+export class MessageLog {
+  #byId = new Map<string, UiMessage>();
+  readonly limit: number;
+
+  constructor(limit = 1000) {
+    this.limit = limit;
+  }
+
+  upsert(m: UiMessage): void {
+    this.#byId.set(m.id, m);
+    if (this.#byId.size > this.limit) {
+      const first = this.#byId.keys().next().value;
+      if (first !== undefined) this.#byId.delete(first);
+    }
+  }
+
+  get size(): number {
+    return this.#byId.size;
+  }
+
+  get(id: string): UiMessage | undefined {
+    return this.#byId.get(id);
+  }
+
+  views(): MessageView[] {
+    return [...this.#byId.values()].map((m) => this.view(m));
+  }
+
+  view(m: UiMessage): MessageView {
+    const ask = m.corr ? this.#byId.get(m.corr) : undefined;
+    let kind = KIND_LABEL[m.kind];
+    if (m.kind === 'reply') {
+      if (m.replyStatus && m.replyStatus !== 'ok') kind += ` (${m.replyStatus === 'error' ? 'erro' : 'parcial'})`;
+      if (m.inferred) kind += ', inferida da tela';
+    }
+    const status = m.kind === 'reply' ? null : STATUS_LABEL[m.status];
+    return {
+      id: m.id,
+      kind: m.kind,
+      header: [`${m.from} → ${m.to}`, kind, status, time(m.at)].filter(Boolean).join(' · '),
+      text: m.text,
+      status: m.status,
+      answers: m.kind === 'reply' ? (ask ? clip(ask.text, 60) : (m.corr ?? '')) : null,
+      failed: FAILED.has(m.status),
+    };
+  }
+}

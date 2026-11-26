@@ -1,0 +1,297 @@
+:root {
+  --bg: #0f1115;
+  --panel: #161a21;
+  --panel-2: #1d222b;
+  --line: #2a303b;
+  --text: #d7dce5;
+  --muted: #8b93a7;
+  --accent: #4c8dff;
+  --danger: #f85149;
+  --warn: #e3a008;
+  --ok: #3fb950;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.4 system-ui, 'Segoe UI', sans-serif;
+  overflow: hidden;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: var(--accent);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  height: 48px;
+}
+
+.brand {
+  font-size: 15px;
+  letter-spacing: 0.02em;
+}
+
+.add {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+}
+
+.add #add-name {
+  width: 150px;
+}
+
+.cwd-box {
+  display: flex;
+  gap: 4px;
+  flex: 1;
+  max-width: 420px;
+}
+
+.cwd-box input {
+  flex: 1;
+  min-width: 80px;
+}
+
+.conn {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.conn[data-status='open'] {
+  color: var(--ok);
+}
+
+.conn[data-status='closed'] {
+  color: var(--danger);
+}
+
+.body {
+  display: flex;
+  height: calc(100% - 48px);
+}
+
+.grid {
+  flex: 1;
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  min-width: 0;
+}
+
+.empty {
+  color: var(--muted);
+  margin: auto;
+}
+
+.panel {
+  --state: #8b93a7;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--panel);
+  border: 2px solid var(--state);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.panel[data-state='exited'] {
+  opacity: 0.7;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--state);
+  flex: none;
+}
+
+.panel[data-state='busy'] .dot {
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.panel-name {
+  font-weight: 600;
+}
+
+.panel-preset,
+.panel-cwd {
+  color: var(--muted);
+}
+
+.panel-cwd {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  direction: rtl;
+  text-align: left;
+}
+
+.panel-state {
+  color: var(--state);
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.panel-head button {
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.panel-term {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 0 0 6px;
+  background: #0b0d11;
+}
+
+.side {
+  width: 380px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+  min-height: 0;
+}
+
+.side h2 {
+  font-size: 13px;
+  margin: 10px 12px 6px;
+  color: var(--muted);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.messages {
+  list-style: none;
+  margin: 0;
+  padding: 0 8px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.msg {
+  border-left: 3px solid var(--line);
+  background: var(--panel);
+  border-radius: 4px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+}
+
+.msg[data-kind='ask'] {
+  border-left-color: var(--accent);
+}
+
+.msg[data-kind='reply'] {
+  border-left-color: var(--ok);
+  margin-left: 14px;
+}
+
+.msg[data-failed='true'] {
+  border-left-color: var(--danger);
+}
+
+.msg-head {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.msg-answers {
+  color: var(--muted);
+  font-size: 12px;
+  font-style: italic;
+}
+
+.msg-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin-top: 2px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.compose {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.compose textarea {
+  resize: vertical;
+}
+
+.compose-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.notice {
+  margin: 0;
+  padding: 0 8px 8px;
+  min-height: 18px;
+  color: var(--warn);
+  font-size: 12px;
+}
+
+[hidden] {
+  display: none !important;
+}

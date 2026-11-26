@@ -34,6 +34,8 @@ export interface NodeInfo {
   runtime?: NodeRuntime;
   /** Sessão do Claude Code, para retomar com `--resume`. */
   sessionId?: string;
+  /** Pasta de trabalho do processo. */
+  cwd?: string;
 }
 
 export interface ApiContext {

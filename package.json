@@ -9,17 +9,22 @@
   },
   "scripts": {
     "lint": "eslint .",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p apps/desktop/tsconfig.renderer.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "smoke": "node packages/cli/src/main.ts --version",
-    "check": "eslint . && tsc -p tsconfig.json && vitest run && node packages/cli/src/main.ts --version",
-    "build:cli": "node scripts/build-cli.ts"
+    "check": "eslint . && tsc -p tsconfig.json && tsc -p apps/desktop/tsconfig.renderer.json && vitest run && node packages/cli/src/main.ts --version",
+    "build:cli": "node scripts/build-cli.ts",
+    "build:desktop": "node scripts/build-desktop.ts",
+    "desktop": "node scripts/build-desktop.ts --run",
+    "desktop:demo": "node scripts/build-desktop.ts --run --dev",
+    "test:e2e": "node scripts/build-desktop.ts && vitest run -c vitest.e2e.config.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@regente/adapters": "workspace:*",
     "@regente/daemon": "workspace:*",
+    "@regente/desktop": "workspace:*",
     "@regente/protocol": "workspace:*",
     "@regente/storage": "workspace:*",
     "@regente/testkit": "workspace:*",
@@ -27,6 +32,7 @@
     "esbuild": "~0.28.2",
     "eslint": "^10.15.0",
     "fast-check": "~4.10.3",
+    "playwright-core": "~1.65.1",
     "postject": "1.0.0-alpha.6",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.74.0",

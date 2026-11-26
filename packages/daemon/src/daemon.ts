@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import {
   CLAUDE_CODE_PROFILE,
+  GENERIC_PROFILE,
   claudeArgs,
   claudeEnv,
   claudeSettings,
@@ -10,15 +12,27 @@ import {
   type AgentProfile,
 } from '@regente/adapters';
 import { writeClaudePlugin } from '@regente/skills';
-import { DEFAULT_CAPABILITIES, REGENTE_VERSION, newId, type Capability, type DaemonInfo, type NodeRef } from '@regente/protocol';
+import {
+  DEFAULT_CAPABILITIES,
+  REGENTE_VERSION,
+  newId,
+  type Capability,
+  type DaemonInfo,
+  type NodeRef,
+  type RpcResponse,
+  type UiParamsOf,
+  type UiPreset,
+} from '@regente/protocol';
 import { daemonInfoFile, runDir } from '@regente/storage';
 import { dispatch, type ApiContext, type NodeInfo } from './api/dispatch.ts';
 import { RpcServer, defaultSocketPath } from './api/server.ts';
 import { TokenRegistry } from './api/tokens.ts';
+import { UiServer } from './api/ui-server.ts';
 import type { MessageBus } from './bus/bus.ts';
 import { StaticDirectory } from './bus/directory.ts';
 import { openBus } from './bus/persist.ts';
 import { PtyManager, type PtySpawner, type SpawnSpec } from './pty/manager.ts';
+import type { PtySession } from './pty/session.ts';
 import { NodeRuntime, type RuntimeTimings } from './state/runtime.ts';
 
 /**
@@ -39,6 +53,27 @@ export interface DaemonOptions {
   timings?: Partial<RuntimeTimings>;
   /** Só nós conectados conversam (PLANO 6.1). Desligado até a UI de conexões existir. */
   requireConnections?: boolean;
+  /** Abre a ponte WebSocket da UI em 127.0.0.1 (porta livre) e a anuncia no `daemon.json`. */
+  ui?: boolean;
+  /** Workspace dos nós criados pela UI (padrão: um novo a cada execução). */
+  workspace?: string;
+  /** Presets além de `claude-code` e `shell` (ex.: o fakeagent na demonstração). */
+  extraPresets?: readonly ExtraPreset[];
+  /** Caminho do Claude Code para o preset `claude-code` (padrão: `findClaude()`; `null` desliga o preset). */
+  claudePath?: string | null;
+}
+
+/** Um tipo de nó que a UI pode criar. */
+export interface ExtraPreset {
+  preset: UiPreset;
+  create(input: { name: string; ws: string; cwd: string }): Pick<AddNodeInput, 'profile' | 'spawn' | 'role'>;
+}
+
+export class NodeNameTaken extends Error {
+  constructor(name: string) {
+    super(`já existe um nó ativo chamado ${name} neste workspace`);
+    this.name = 'NodeNameTaken';
+  }
 }
 
 export interface AddNodeInput {
@@ -80,6 +115,11 @@ export class Daemon {
   #bus: MessageBus | null = null;
   #server: RpcServer | null = null;
   #nodes = new Map<string, NodeInfo>();
+  #nodeListeners = new Set<(info: NodeInfo) => void>();
+  #ctx: ApiContext | null = null;
+  #ui: UiServer | null = null;
+  #claudePath: string | null | undefined;
+  readonly workspace: string;
   #timer: NodeJS.Timeout | null = null;
   #ticking = new Set<string>();
   #lastBusTick = 0;
@@ -90,6 +130,27 @@ export class Daemon {
     this.socketPath = opts.socketPath ?? defaultSocketPath(runDir(opts.root));
     this.directory = new StaticDirectory({ requireConnections: opts.requireConnections ?? false });
     this.manager = new PtyManager(opts.spawner ? { spawner: opts.spawner } : {});
+    this.workspace = opts.workspace ?? newId('workspace');
+    this.#claudePath = opts.claudePath;
+  }
+
+  get humanName(): string {
+    return this.#opts.humanName ?? 'Você';
+  }
+
+  /** Endereço da ponte da UI, se ligada e no ar. */
+  get uiUrl(): string | null {
+    return this.#ui?.url ?? null;
+  }
+
+  session(nodeId: string): PtySession | undefined {
+    return this.manager.get(nodeId);
+  }
+
+  /** Avisa a cada nó criado (a UI assina). */
+  onNodeAdded(listener: (info: NodeInfo) => void): () => void {
+    this.#nodeListeners.add(listener);
+    return () => this.#nodeListeners.delete(listener);
   }
 
   get bus(): MessageBus {
@@ -114,11 +175,16 @@ export class Daemon {
       directory: this.directory,
       tokens: this.tokens,
       node: (id) => this.#nodes.get(id),
-      humanName: this.#opts.humanName ?? 'Você',
+      humanName: this.humanName,
     };
+    this.#ctx = ctx;
     this.#server = new RpcServer(this.socketPath, (raw) => dispatch(ctx, raw));
     mkdirSync(runDir(this.root), { recursive: true });
     await this.#server.listen();
+    if (this.#opts.ui) {
+      this.#ui = new UiServer(this);
+      await this.#ui.listen();
+    }
 
     const info: DaemonInfo = {
       v: 1,
@@ -127,6 +193,7 @@ export class Daemon {
       token: this.tokens.humanToken,
       version: REGENTE_VERSION,
       started_at: new Date().toISOString(),
+      ...(this.#ui && { ui: { url: this.#ui.url, token: this.#ui.token } }),
     };
     writeFileSync(daemonInfoFile(this.root), JSON.stringify(info, null, 2) + '\n', { mode: 0o600 });
 
@@ -137,6 +204,7 @@ export class Daemon {
   /** Cria um nó com terminal: identidade, token, PTY e runtime. */
   addNode(input: AddNodeInput): NodeInfo {
     const bus = this.bus;
+    this.#checkName(input.name, input.ws);
     const ref: NodeRef = { kind: 'node', node: newId('node'), name: input.name, ws: input.ws };
     this.directory.add(ref);
     const token = this.tokens.issue(ref.node);
@@ -162,13 +230,73 @@ export class Daemon {
       capabilities: input.capabilities ?? DEFAULT_CAPABILITIES,
       runtime,
       ...(input.sessionId && { sessionId: input.sessionId }),
+      ...(spec.cwd && { cwd: spec.cwd }),
     };
     this.#nodes.set(ref.node, info);
     void session.whenExited().then(() => {
       this.directory.setAlive(ref.node, false);
       this.tokens.revoke(ref.node);
     });
+    for (const l of this.#nodeListeners) l(info);
     return info;
+  }
+
+  /** Tipos de nó que a UI pode criar agora. */
+  presets(): UiPreset[] {
+    const list: UiPreset[] = [];
+    if (this.#claude()) list.push({ id: 'claude-code', label: 'Claude Code', needsCwd: true });
+    list.push({ id: 'shell', label: 'Terminal', needsCwd: false });
+    for (const p of this.#opts.extraPresets ?? []) list.push(p.preset);
+    return list;
+  }
+
+  /** Cria um nó a partir de um preset (pedido da UI), no workspace do daemon. */
+  addFromPreset(input: UiParamsOf<'node.add'>): NodeInfo {
+    const ws = this.workspace;
+    const cwd = input.cwd?.trim() || homedir();
+    if (input.preset === 'claude-code') {
+      const claudePath = this.#claude();
+      if (!claudePath) throw new Error('Claude Code não encontrado neste computador');
+      return this.addClaudeCodeNode({ name: input.name, ws, cwd, claudePath, ...(input.model && { model: input.model }) });
+    }
+    if (input.preset === 'shell') {
+      const shell =
+        process.platform === 'win32'
+          ? { file: 'powershell.exe', args: ['-NoLogo'] }
+          : { file: process.env['SHELL'] || '/bin/sh', args: [] as string[] };
+      return this.addNode({ name: input.name, ws, preset: 'shell', profile: GENERIC_PROFILE, spawn: { ...shell, cwd } });
+    }
+    const extra = this.#opts.extraPresets?.find((p) => p.preset.id === input.preset);
+    if (!extra) throw new Error(`preset desconhecido: ${input.preset}`);
+    return this.addNode({ name: input.name, ws, preset: input.preset, ...extra.create({ name: input.name, ws, cwd }) });
+  }
+
+  /** Encerra o terminal de um nó (ele fica na lista como `exited`). */
+  async stopNode(nodeId: string): Promise<void> {
+    const s = this.manager.get(nodeId);
+    if (!s) throw new Error(`nó sem terminal: ${nodeId}`);
+    await s.kill();
+  }
+
+  /** Atende um pedido do barramento como o humano local (a UI usa isto). */
+  callAsHuman(id: string | number, method: string, params: unknown): Promise<RpcResponse> {
+    if (!this.#ctx) throw new Error('daemon não iniciado');
+    return dispatch(this.#ctx, { jsonrpc: '2.0', id, method, params, auth: { token: this.tokens.humanToken } });
+  }
+
+  /** Dois nós vivos com o mesmo nome no workspace deixariam `regente ask <nome>` ambíguo. */
+  #checkName(name: string, ws: string): void {
+    const lower = name.toLowerCase();
+    for (const n of this.#nodes.values()) {
+      if (n.ref.ws === ws && n.ref.name.toLowerCase() === lower && this.directory.get(n.ref.node)?.alive !== false) {
+        throw new NodeNameTaken(name);
+      }
+    }
+  }
+
+  #claude(): string | null {
+    if (this.#claudePath === undefined) this.#claudePath = findClaude();
+    return this.#claudePath;
   }
 
   /**
@@ -217,6 +345,7 @@ export class Daemon {
    * (`inbox`). Devolve o token, que quem registrou entrega à sessão externa.
    */
   addExternalNode(input: Omit<AddNodeInput, 'profile' | 'spawn'>): { info: NodeInfo; token: string } {
+    this.#checkName(input.name, input.ws);
     const ref: NodeRef = { kind: 'node', node: newId('node'), name: input.name, ws: input.ws };
     this.directory.add(ref);
     const token = this.tokens.issue(ref.node);
@@ -227,12 +356,14 @@ export class Daemon {
       capabilities: input.capabilities ?? DEFAULT_CAPABILITIES,
     };
     this.#nodes.set(ref.node, info);
+    for (const l of this.#nodeListeners) l(info);
     return { info, token };
   }
 
   async stop(): Promise<void> {
     if (this.#timer) clearInterval(this.#timer);
     this.#timer = null;
+    await this.#ui?.close();
     await this.#server?.close();
     await this.manager.shutdown();
     // Só apaga o daemon.json se ainda for o deste processo.

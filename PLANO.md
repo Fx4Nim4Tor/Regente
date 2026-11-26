@@ -526,7 +526,7 @@ Esforço relativo em **dias de um dev solo com assistência de IA** (estimativa 
 | Marco | Entrega testável | Esforço |
 |---|---|---|
 | **M0 — Spikes (dia 1)** | E1, E3 e E6 **já executados** (seção 9.1). Falta só o E5 (WSL), que pode ir para o M5. | 0,5 |
-| **M1 — Primeira conversa (dias 3–7)** | `regented` + CLI (`list/ask/reply/say/wait/inbox/hook/debug`) + janela Electron com 2–4 terminais em abas/grade. **Aceite:** Líder pergunta a Dev, recebe a resposta correlacionada. *Primeiro valor real aqui.* | 5 |
+| **M1 — Primeira conversa (dias 3–7)** | `regented` + CLI (`list/ask/reply/say/wait/inbox/hook/debug`) + janela Electron com 2–4 terminais em abas/grade. **Aceite:** Líder pergunta a Dev, recebe a resposta correlacionada. *Primeiro valor real aqui.* **Atingido em 2026-11-26** (tarefa 10). | 5 |
 | **M2 — Estado e atenção (semana 2)** | Máquina de estados completa, `human_draft`, cores por estado, fila de atenção (atalho "próximo"), notificação do SO, persistência das threads em JSONL, retomada de sessão (`--session-id`/`--resume`) ao reabrir. | 5 |
 | **M3 — Painel de conversas (semana 3)** | Painel único com todas as threads, filtro por nó, busca (varredura em memória; FTS5 se ficar lento), menções `@Nome`, compositor humano com `@`, enviar mensagem como humano para um nó. | 5 |
 | **M4 — Orquestração (semana 4)** | `recruit/dismiss/connect/check`, capacidades + confirmações, skill `regente-maestro`, `ask --batch`, `attach` (nó externo para esta sessão do Claude), auditoria. **Aceite:** cenário da seção 8.3. | 5 |
@@ -646,7 +646,54 @@ regente/
 7. ~~**Daemon — máquina de estados + `human_draft`**~~ **feito**: `nextState` (função pura; tabela completa de 7 estados × 21 sinais, com e sem hooks, testada célula a célula), `applyHumanInput` (rascunho do humano a partir do teclado) e `NodeRuntime`, que junta PTY, espelho, fila e estado e faz a entrega: só com o nó `idle`, sem rascunho, sem diálogo e com 300 ms de silêncio; cola, espera `enterDelayMs`, manda Enter e espera o ack (`UserPromptSubmit` com o cabeçalho, ou o cabeçalho acima da linha do cursor quando não há hooks); sem ack em 5 s, um novo Enter; sem ack de novo, `failed` + motivo. Também: resposta inferida 10 s depois do fim do turno (`last_assistant_message` ou últimas 20 linhas da tela sem segredos), `unknown` depois de 30 s de sinais contraditórios, diálogos de primeiro uso como `waiting_input`, teclas do humano retidas entre o paste e o Enter. Contrato `AgentProfile` no pacote `adapters` (`GENERIC_PROFILE` para shells). 47 testes, 5 deles de ponta a ponta com o fakeagent num ConPTY (três asks concorrentes, esquecer o reply, sem hooks, pedido de permissão, rascunho); três testes de mutação pegos. Decisões [D]: (a) `Notification` do tipo `idle_prompt` não muda o estado; (b) `blocked` só sai por outro `regente status`; (c) a entrega cobre o que o PLANO não atribuía a nenhuma tarefa: é o que liga a fila (6) ao terminal (5). Bug achado pelo teste de ponta a ponta [F]: logo depois de uma tecla do humano, antes do eco, a tela ainda mostra o prompt vazio; a conciliação desfazia o rascunho e a mensagem era colada por cima. Agora a tela só desfaz o rascunho se mudou depois da última tecla e passaram 300 ms.
 8. ~~**CLI MVP**~~ **feito**: `regente whoami/list/ask (+ --batch, --no-wait, --stdin, --file, --timeout, --thread)/say/reply/wait/inbox list|read|wait/status/hook/debug`, `--json`, códigos de saída 0–9; executável único `dist/cli/regente.exe` (esbuild → CommonJS → SEA do Node 24 + postject; 90 MB; `pnpm build:cli`, também no CI). Para a CLI ter com quem falar, entrou junto o lado do daemon: servidor JSON-RPC no pipe com sufixo aleatório, `dispatch` (todo pedido exige token; capacidades `ask/say/reply/interrupt`; `reply/hook/status.set` só para agentes), `TokenRegistry` e a classe `Daemon` (`addNode` com PTY e runtime, `addExternalNode` sem terminal, base do `attach`). Também `scripts/demo-daemon.ts` (daemon com dois fakeagents para experimentar a CLI à mão, ver README). 25 testes da CLI contra o daemon real no pipe, um deles de ponta a ponta com o fakeagent usando a CLI real para hooks e reply; à mão, com o `regente.exe` nos agentes, um `ask` voltou em ~1,1 s. Dois testes de mutação no despacho (aceitar token errado, ignorar capacidade) foram pegos. Decisões [D]: (a) o humano local se autentica com um token gravado em `~/.regente/run/daemon.json` (o `Auth` do protocolo passou a aceitar token sem nó); (b) os textos da CLI são em inglês, como o cabeçalho das mensagens e a skill, porque quem mais lê são os agentes; stdout só com o que interessa (corpo da resposta, id), metadados no stderr; (c) fim de um ask: resposta ok/partial → 0, error → 8, expirada → 3, entrega falhou ou alvo saiu → 6, cancelada/recusada → 7; (d) `regente hook` sempre sai com 0, porque no Claude Code o código 2 de um hook bloqueia o agente; (e) `debug` nunca mostra o token e avisa se a CLI roda elevada (`net session`). Pendências: `check/recruit/dismiss/connect/notify/thread/attach` (M4); um `wait` cujo cliente desconecta continua registrado até o timeout; assinar o executável (o SEA invalida a assinatura do node.exe).
 9. ~~**Adaptador Claude Code**~~ **feito**: `addClaudeCodeNode` no daemon lança `claude --session-id <uuid> --settings <run/<nó>/settings.json> --plugin-dir <runtime/claude-plugin>` (ou `--resume`), com `--model` e perfil de conta (`CLAUDE_CONFIG_DIR`) opcionais. O `settings.json` gerado tem os hooks `SessionStart/UserPromptSubmit/Stop/Notification/SessionEnd` → `"<regente>" hook <evento>` e libera só `Bash(regente:*)`; não tem segredo nenhum (o token fica no env). Skill `regente` v1 (pacote `skills`, em inglês, só cita comandos que a CLI tem) e perfil `CLAUDE_CODE_PROFILE` (prompt `❯`/`>`, diálogos de tema, login, confiança de pasta e aviso de primeiro uso → `waiting_input` com motivo, nunca aceitos sozinhos, Enter 400 ms depois do paste). A pasta do `regente.exe` entra no PATH dos agentes. **Prova real [F]** (teste `@real`, ligado com `REGENTE_REAL_CLAUDE=1`): você pergunta ao Líder (Claude Code 2.1.301, Haiku) pela CLI; o Líder roda `regente ask Dev "ping"` (hops=2), recebe `echo(4): ping` do fakeagent e responde a você com `regente reply` explícito (não inferido), em ~13,5 s. Achados [F]: (a) a tela real tem prompt `❯ ` e placeholder esmaecido, que o espelho já ignora como rascunho; (b) o daemon herdava ~35 variáveis `CLAUDE_*` da sessão de quem o lançou (id de sessão, token de mensagens do app, e-mail da conta), e o agente se dizia "sessão filha"; agora todas são removidas, menos uma lista curta de configuração do usuário (Bedrock, Vertex, Git Bash, `CLAUDE_CONFIG_DIR`…); (c) `Notification` do tipo `auth_success` também não pede nada ao humano. Decisão [D]: liberar `Bash(regente:*)` no settings gerado, para o agente responder sem pedir permissão a cada mensagem; nenhuma outra permissão muda, e `--dangerously-skip-permissions` nunca é usado.
-10. **Electron mínimo**: janela com grade de terminais xterm conectados ao daemon via WebSocket, cor por estado e uma lista simples de mensagens. **Marco M1:** Líder↔Dev com resposta correlacionada, na sua máquina.
+10. ~~**Electron mínimo**~~ **feito, marco M1 atingido** (2026-11-26). Peças:
+    - **Ponte da UI no daemon** (`UiServer`): WebSocket em `127.0.0.1` (porta livre), JSON-RPC 2.0. O endereço e um token próprio da UI, diferente do token do humano na CLI, ficam no `daemon.json`. A conexão é recusada no handshake se vier de uma página do navegador (`Origin` http/https). O primeiro pedido tem de ser `ui.hello` com o token, em até 5 s. Depois disso a conexão age como o humano:
+      - `ui.subscribe` traz nós e mensagens e passa a mandar `node.added/node.state/pty.snapshot/pty.data/pty.exit/message`;
+      - `pty.input` passa pelo `humanInput` do runtime, que controla o rascunho e retém teclas durante uma entrega;
+      - também atende `pty.resize`, `node.add` por preset, `node.stop` e `ask/say/list/wait/inbox` como o humano;
+      - `reply/hook/status.set` não existem para a UI.
+    - **Tela sem buraco nem repetição**: a escuta do PTY começa antes do snapshot e guarda os bytes que chegam. `ScreenMirror.serializeNow()` serializa dentro do callback do xterm, no ponto exato da escuta; o que chegou depois vai em seguida.
+    - **Presets** no daemon: `claude-code` (se o `claude` existe), `shell` (PowerShell no Windows, `$SHELL` nos demais) e extras (o fakeagent em desenvolvimento). Nomes de nós vivos são únicos por workspace, sem diferenciar maiúsculas. O workspace padrão fica em `<raiz>/workspace.json`.
+    - **`regented`** (`packages/daemon/src/main.ts`): processo próprio, com ponte da UI. Recusa subir se já há um daemon vivo na mesma raiz (código 3). Com `--parent-stdin`, sai quando o app fecha o stdin dele ou morre. Avisa que está pronto com uma linha JSON no stdout; o token fica só no `daemon.json`.
+    - **App** (`apps/desktop`):
+      - processo principal mínimo: o `DaemonSupervisor` sobe o `regented` ou usa um que já esteja no ar e encerra ao sair só o que ele mesmo lançou;
+      - preload que expõe só `connection()` e `pickFolder()`;
+      - janela com `contextIsolation`, `sandbox`, sem Node, CSP restrita (`connect-src ws://127.0.0.1:*`), sem navegação, sem janelas novas e sem permissões do Chromium; dados do Chromium em `<raiz>/electron`;
+      - interface: grade de terminais xterm (Unicode 11, fit, contorno e ponto na cor do estado, motivo e aviso de rascunho no cabeçalho, botão Parar); lista de mensagens (resposta recuada, com "responde a: <pergunta>", falhas em vermelho); campo para perguntar ou avisar um agente; reconexão sozinha se o daemon reinicia;
+      - texto vindo dos agentes só entra por `textContent`.
+    - **Build**: `scripts/build-desktop.ts` (esbuild) gera em `apps/desktop/out/` os arquivos `main.cjs`, `preload.cjs`, `regented.cjs` e `renderer/`; `node-pty` fica fora do bundle. Comandos: `pnpm desktop`, `pnpm desktop:demo` (com o agente simulado) e `pnpm test:e2e`.
+
+    **Testes**: 35 novos.
+    - Ponte: origem, token, métodos proibidos, presets, tela, teclado, resize, assinatura tardia sem buraco nem repetição, pergunta e falha quando o alvo sai.
+    - `serializeNow`, modelo da janela e cliente contra o daemon real, incluindo a reconexão com endereço e token novos.
+    - Supervisor com o `regented` de verdade.
+    - E2E com Playwright e Electron, com o fakeagent: terminal ao vivo, cor de ocioso, rascunho do humano ao digitar e desfeito ao apagar, pergunta respondida e correlacionada, daemon encerrado ao fechar a janela.
+
+    Cinco testes de mutação foram pegos: origem livre, token ignorado, snapshot com `await flush()`, bytes antes do snapshot e buffer descartado.
+
+    **Prova real [F]** (E2E `@real` com `REGENTE_REAL_CLAUDE=1`):
+    - na janela, você pergunta ao Líder (Claude Code 2.1.301, Haiku) pelo campo de mensagens;
+    - o Líder carrega a skill, roda `regente ask Dev "ping"` e recebe `echo(4): ping`;
+    - ele responde a você com `regente reply` explícito;
+    - a lista mostra as quatro mensagens correlacionadas, a cadeia leva ~10 s e as duas perguntas terminam como "respondida".
+
+    Achados [F]:
+    - (a) o Electron 45 traz o Node 24.22. O app roda o daemon com o próprio binário (`ELECTRON_RUN_AS_NODE=1`), sem depender do Node do sistema; o `regented` apaga essa variável antes de lançar agentes, senão ela vazaria para eles e quebraria qualquer app Electron que um agente abrisse.
+    - (b) `await mirror.flush()` seguido de `serialize()` pode incluir bytes que chegaram depois, porque a continuação da promise roda depois que o xterm já processou os pedaços seguintes. Por isso o `serializeNow`.
+    - (c) o `ws` responde 401 ao recusar no `verifyClient`.
+    - (d) o Claude Code lançado pelo Regente usa o modo de permissão padrão do usuário (na prova, "auto mode on"). O `settings.json` gerado não muda isso; só libera `Bash(regente:*)`.
+
+    Decisões [D]:
+    - (a) a janela do M1 é TypeScript sem framework, empacotada com esbuild. O React (e o Vite) entram quando a UI crescer: canvas com `@xyflow/react` na Fase 2. Assim o M1 não carrega dependência que ainda não paga o custo.
+    - (b) fechar a janela encerra o daemon que ela lançou, e os agentes saem junto. Daemon que sobrevive à janela (bandeja) fica para depois.
+    - (c) a UI tem token próprio porque digita nos terminais, o que é mais do que a CLI do humano pode.
+
+    Pendências:
+    - empacotar o app (instalador, `regente.exe` dentro dos recursos, assinatura) no M5;
+    - nós não voltam quando o daemon reinicia (o histórico de mensagens volta);
+    - E2E no Linux do CI precisa de `xvfb`;
+    - com duas janelas no mesmo daemon, o último resize vence;
+    - a lista mostra as últimas 500 mensagens.
 
 ---
 

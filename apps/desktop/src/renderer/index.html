@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <!-- Só o próprio app: scripts e estilos locais, conexão só com a ponte em 127.0.0.1.
+         style-src precisa de 'unsafe-inline' porque o xterm cria <style> em tempo de execução. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ws://127.0.0.1:*; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Regente</title>
+    <link rel="stylesheet" href="xterm.css" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="top">
+      <strong class="brand">Regente</strong>
+      <form id="add" class="add" autocomplete="off">
+        <input id="add-name" placeholder="Nome (ex.: Líder)" required maxlength="64" />
+        <select id="add-preset" aria-label="Tipo de agente"></select>
+        <span id="add-cwd-box" class="cwd-box">
+          <input id="add-cwd" placeholder="Pasta de trabalho" />
+          <button type="button" id="add-cwd-pick" title="Escolher pasta">…</button>
+        </span>
+        <select id="add-model" aria-label="Modelo">
+          <option value="">modelo padrão</option>
+          <option value="haiku">haiku</option>
+          <option value="sonnet">sonnet</option>
+          <option value="opus">opus</option>
+        </select>
+        <button type="submit" id="add-submit">Adicionar</button>
+      </form>
+      <span id="conn" class="conn" data-status="connecting">conectando…</span>
+    </header>
+    <main class="body">
+      <section id="grid" class="grid">
+        <p id="empty" class="empty">Nenhum agente ainda. Dê um nome, escolha o tipo e clique em Adicionar.</p>
+      </section>
+      <aside class="side">
+        <h2>Mensagens</h2>
+        <ol id="messages" class="messages"></ol>
+        <form id="compose" class="compose" autocomplete="off">
+          <select id="compose-to" aria-label="Destinatário"></select>
+          <textarea id="compose-text" rows="3" placeholder="Mensagem (Ctrl+Enter pergunta)"></textarea>
+          <div class="compose-actions">
+            <button type="submit" id="compose-ask">Perguntar</button>
+            <button type="button" id="compose-say">Avisar</button>
+          </div>
+        </form>
+        <p id="notice" class="notice" role="status"></p>
+      </aside>
+    </main>
+    <script src="app.js"></script>
+  </body>
+</html>

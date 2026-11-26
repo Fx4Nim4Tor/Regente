@@ -238,6 +238,17 @@ export class ScreenMirror {
   }
 
   /** Estado completo da tela em VT, para reidratar um xterm na UI. */
+  /**
+   * Serializa a tela com tudo o que foi escrito até agora e nada depois: roda
+   * dentro do callback do xterm, antes de ele processar os pedaços seguintes.
+   * (Um `await flush()` seguido de `serialize()` pode incluir bytes que chegaram
+   * depois, e a UI os receberia duas vezes.)
+   */
+  serializeNow(): Promise<string> {
+    if (this.#disposed) return Promise.resolve('');
+    return new Promise((resolve) => this.term.write('', () => resolve(this.#serializer.serialize())));
+  }
+
   serialize(): string {
     return this.#serializer.serialize();
   }

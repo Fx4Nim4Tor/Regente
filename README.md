@@ -18,6 +18,7 @@ pnpm check        # lint + typecheck + testes + smoke
 pnpm test:watch
 node packages/cli/src/main.ts --version
 pnpm build:cli    # gera dist/cli/regente.exe (executável único do Node)
+pnpm desktop      # monta e abre a janela (monta a CLI antes, se faltar)
 ```
 
 Teste com o Claude Code de verdade (usa a sua conta, com o modelo Haiku; não roda no CI):
@@ -31,11 +32,40 @@ O TypeScript roda direto no Node 24 (remoção de tipos nativa), sem passo de bu
 - imports relativos usam a extensão `.ts`;
 - só é permitida sintaxe apagável (`erasableSyntaxOnly`: nada de `enum` ou `namespace`).
 
-O `regente.exe` é um executável único do Node (SEA): o esbuild junta a CLI e o postject a injeta numa cópia do `node`. O daemon e o app serão empacotados na tarefa 10.
+O `regente.exe` é um executável único do Node (SEA): o esbuild junta a CLI e o postject a injeta numa cópia do `node`. O app é montado em `apps/desktop/out/` (`pnpm build:desktop`); o instalador e a assinatura ficam para o M5.
 
-## Experimentar a CLI
+## A janela
 
-Até a janela existir, um daemon de demonstração sobe com dois agentes simulados:
+```powershell
+pnpm desktop        # agentes: Claude Code (se o claude estiver instalado) e Terminal
+pnpm desktop:demo   # idem, mais um agente simulado que responde na hora
+```
+
+Dê um nome ao agente, escolha o tipo (e a pasta de trabalho, para o Claude Code) e clique em Adicionar. Cada agente ganha um terminal na grade, com o contorno na cor do estado:
+
+| Cor | Estado |
+|---|---|
+| verde | ocioso |
+| azul | trabalhando |
+| âmbar | precisa de você |
+| vermelho | bloqueado |
+| roxo | incerto |
+| cinza | iniciando ou encerrado |
+
+À direita ficam as mensagens entre os agentes e as suas. Use o campo de baixo para perguntar (`Ctrl+Enter`) ou avisar um agente.
+
+A janela sobe o daemon com o próprio binário do Electron e o encerra ao fechar, junto com os agentes. Se já houver um daemon no ar na mesma raiz, ela se liga a ele. Os dados ficam em `~/.regente`; para usar outra pasta, defina `REGENTE_HOME`.
+
+Testes da janela (Playwright + Electron):
+
+```powershell
+pnpm test:e2e
+$env:REGENTE_REAL_CLAUDE=1; pnpm test:e2e   # inclui o M1 com o Claude Code de verdade (sua conta, Haiku)
+```
+
+## Experimentar só a CLI
+
+Um daemon de demonstração sobe com dois agentes simulados, sem janela:
 
 ```powershell
 pnpm build:cli

@@ -1,4 +1,6 @@
 {
   "extends": "./tsconfig.base.json",
-  "include": ["packages/*/src/**/*.ts", "apps/*/src/**/*.ts", "*.config.ts", "scripts/**/*.ts"]
+  "include": ["packages/*/src/**/*.ts", "apps/*/src/**/*.ts", "e2e/**/*.ts", "*.config.ts", "scripts/**/*.ts"],
+  // A janela (DOM, sem Node) tem o próprio tsconfig: apps/desktop/tsconfig.renderer.json.
+  "exclude": ["apps/desktop/src/renderer/**"]
 }

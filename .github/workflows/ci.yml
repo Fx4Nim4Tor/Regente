@@ -37,3 +37,7 @@ jobs:
       - run: pnpm test
       - run: pnpm smoke
       - run: pnpm build:cli
+      - run: pnpm build:desktop
+      # E2E da janela. No Linux precisa de display virtual (xvfb); fica para depois.
+      - if: runner.os != 'Linux'
+        run: pnpm exec vitest run -c vitest.e2e.config.ts

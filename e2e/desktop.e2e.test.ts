@@ -1,0 +1,125 @@
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { daemonInfoFile } from '@regente/storage';
+import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
+import { afterEach, describe, expect, it } from 'vitest';
+
+/**
+ * E2E da janela (PLANO 8, item 5): o app Electron montado (`pnpm test:e2e`
+ * monta antes), com raiz própria em pasta temporária.
+ *
+ * - Sempre: agente simulado (fakeagent, preset de desenvolvimento).
+ * - Com REGENTE_REAL_CLAUDE=1: o marco M1 na janela, Líder (Claude Code, Haiku,
+ *   sua conta) pergunta ao Dev pelo `regente` e devolve a resposta.
+ *
+ * Capturas de tela vão para `e2e/out/` (fora do git).
+ */
+const REPO = fileURLToPath(new URL('../', import.meta.url));
+const APP = join(REPO, 'apps', 'desktop');
+const SHOTS = join(REPO, 'e2e', 'out');
+const ELECTRON = createRequire(join(APP, 'package.json'))('electron') as unknown as string;
+
+let app: ElectronApplication | undefined;
+let root: string | undefined;
+afterEach(async () => {
+  await app?.close().catch(() => {});
+  app = undefined;
+  if (root) rmSync(root, { recursive: true, force: true });
+  root = undefined;
+});
+
+async function launch(): Promise<Page> {
+  root = mkdtempSync(join(tmpdir(), 'regente-e2e-'));
+  const env = { ...process.env, REGENTE_HOME: root, REGENTE_DEV: '1' } as Record<string, string>;
+  delete env['ELECTRON_RUN_AS_NODE'];
+  app = await electron.launch({ executablePath: ELECTRON, args: [APP], env });
+  const page = await app.firstWindow();
+  await page.locator('#conn[data-status="open"]').waitFor({ timeout: 30_000 });
+  return page;
+}
+
+async function addNode(page: Page, name: string, preset: string, extra: { cwd?: string; model?: string } = {}): Promise<void> {
+  await page.fill('#add-name', name);
+  await page.selectOption('#add-preset', preset);
+  if (extra.cwd) await page.fill('#add-cwd', extra.cwd);
+  if (extra.model) await page.selectOption('#add-model', extra.model);
+  await page.click('#add-submit');
+  await page.locator('.panel', { hasText: name }).waitFor();
+}
+
+const panel = (page: Page, name: string) => page.locator('.panel', { has: page.locator('.panel-name', { hasText: new RegExp(`^${name}$`) }) });
+
+async function shot(page: Page, name: string): Promise<void> {
+  mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: join(SHOTS, `${name}.png`) });
+}
+
+describe('janela do Regente', () => {
+  it('agente simulado: terminal ao vivo, cor por estado, rascunho do humano e pergunta respondida', async () => {
+    const page = await launch();
+    expect(await page.locator('#add-preset option').allTextContents()).toContain('Agente simulado (eco)');
+
+    await addNode(page, 'Dev', 'fakeagent');
+    const dev = panel(page, 'Dev');
+    await expect.poll(() => dev.getAttribute('data-state'), { timeout: 20_000 }).toBe('idle');
+    await expect.poll(() => dev.locator('.xterm-rows').innerText()).toContain('fakeagent');
+    expect(await dev.evaluate((e) => getComputedStyle(e).borderTopColor)).toBe('rgb(63, 185, 80)');
+
+    // Teclado do humano no terminal vira rascunho; apagar desfaz.
+    await dev.locator('.panel-term').click();
+    await page.keyboard.type('abc');
+    await expect.poll(() => dev.locator('.panel-state').innerText()).toContain('rascunho');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Backspace');
+    await expect.poll(() => dev.locator('.panel-state').innerText(), { timeout: 10_000 }).not.toContain('rascunho');
+
+    // Pergunta como o humano pelo painel de mensagens.
+    await page.selectOption('#compose-to', 'Dev');
+    await page.fill('#compose-text', 'rode os testes');
+    await page.click('#compose-ask');
+    const reply = page.locator('.msg[data-kind="reply"]');
+    await expect.poll(() => reply.first().innerText(), { timeout: 20_000 }).toContain('echo(');
+    expect(await reply.first().locator('.msg-answers').innerText()).toBe('responde a: rode os testes');
+    expect(await page.locator('.msg[data-kind="ask"]').first().getAttribute('data-status')).toBe('replied');
+    await shot(page, 'fakeagent');
+
+    // Fechar a janela encerra o daemon que ela lançou.
+    const r = root!;
+    await app!.close();
+    app = undefined;
+    await expect.poll(() => existsSync(daemonInfoFile(r)), { timeout: 15_000 }).toBe(false);
+  });
+
+  it.runIf(process.env['REGENTE_REAL_CLAUDE'] === '1')(
+    'M1 na janela: Líder (Claude Code) pergunta ao Dev pelo regente e devolve a resposta',
+    async () => {
+      const page = await launch();
+      await addNode(page, 'Líder', 'claude-code', { cwd: REPO, model: 'haiku' });
+      await addNode(page, 'Dev', 'fakeagent');
+      const leader = panel(page, 'Líder');
+      await expect.poll(() => leader.getAttribute('data-state'), { timeout: 90_000 }).toBe('idle');
+      await shot(page, 'm1-pronto');
+
+      await page.selectOption('#compose-to', 'Líder');
+      await page.fill(
+        '#compose-text',
+        'Use the regente command to ask the agent named Dev exactly this text: ping. ' +
+          'Then reply to this message with exactly the text Dev answered, nothing else.',
+      );
+      await page.click('#compose-ask');
+
+      const final = page.locator('.msg[data-kind="reply"]', { hasText: 'Líder → Você' });
+      await expect.poll(() => final.count(), { timeout: 240_000, interval: 1000 }).toBeGreaterThan(0);
+      expect(await final.first().locator('.msg-text').innerText()).toContain('echo(4): ping');
+      expect(await final.first().locator('.msg-head').innerText()).not.toContain('inferida');
+      const toDev = page.locator('.msg[data-kind="ask"]', { hasText: 'Líder → Dev' });
+      expect(await toDev.first().getAttribute('data-status')).toBe('replied');
+      await shot(page, 'm1-resposta');
+    },
+    300_000,
+  );
+});

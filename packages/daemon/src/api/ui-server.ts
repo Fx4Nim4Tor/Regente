@@ -1,0 +1,329 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { homedir } from 'node:os';
+import type { IncomingMessage } from 'node:http';
+import {
+  REGENTE_VERSION,
+  RpcErrorCode,
+  UiParams,
+  errorResponse,
+  isUiMethod,
+  type Envelope,
+  type MethodName,
+  type RpcResponse,
+  type UiHelloResult,
+  type UiMessage,
+  type UiMethod,
+  type UiNode,
+  type UiNotification,
+  type UiSubscribeResult,
+} from '@regente/protocol';
+import { WebSocketServer, type WebSocket } from 'ws';
+import type { Daemon } from '../daemon.ts';
+import type { NodeInfo } from './dispatch.ts';
+
+/**
+ * Ponte da UI (PLANO 2.4): WebSocket em 127.0.0.1, porta livre, JSON-RPC 2.0.
+ *
+ * Segurança: só aceita conexões sem `Origin` ou de `file://` (o app Electron);
+ * uma página aberta no navegador manda `Origin: http(s)://…` e é recusada no
+ * handshake. Além disso, o primeiro pedido tem de ser `ui.hello` com o token da
+ * UI (64 hex, só no `daemon.json` e no processo do app), em até 5 s.
+ */
+
+/** Métodos do barramento que a UI chama como o humano. `reply`, `hook` e `status.set` são só de agentes. */
+const HUMAN_METHODS = new Set<MethodName>(['whoami', 'list', 'ask', 'say', 'wait', 'inbox.list', 'inbox.read', 'inbox.wait']);
+
+const HELLO_TIMEOUT_MS = 5000;
+/** Cliente que não lê (UI travada) acumula saída de terminal; acima disto a conexão cai e a UI reassina. */
+const MAX_BUFFERED = 16 * 1024 * 1024;
+/** Mensagens enviadas na assinatura (as mais recentes). */
+const SUBSCRIBE_MESSAGES = 500;
+const MAX_TEXT = 20_000;
+
+export function isAllowedOrigin(origin: string | undefined): boolean {
+  return origin === undefined || origin === '' || origin === 'null' || origin.startsWith('file://');
+}
+
+export function toUiNode(daemon: Daemon, info: NodeInfo): UiNode {
+  const alive = daemon.directory.get(info.ref.node)?.alive !== false;
+  const s = info.runtime?.status;
+  return {
+    id: info.ref.node,
+    name: info.ref.name,
+    preset: info.preset,
+    role: info.role,
+    state: s ? s.state : alive ? 'unknown' : 'exited',
+    reason: s?.reason ?? null,
+    humanDraft: s?.humanDraft ?? false,
+    terminal: info.runtime !== undefined,
+    cwd: info.cwd ?? null,
+  };
+}
+
+export function toUiMessage(m: Envelope): UiMessage {
+  const text = m.body.text.length > MAX_TEXT ? `${m.body.text.slice(0, MAX_TEXT)}\n…` : m.body.text;
+  return {
+    id: m.id,
+    kind: m.kind,
+    thread: m.thread,
+    corr: m.corr,
+    from: m.from.name,
+    to: m.to.name,
+    text,
+    status: m.status,
+    replyStatus: m.reply_status ?? null,
+    inferred: m.inferred,
+    hops: m.hops,
+    at: m.created_at,
+  };
+}
+
+export class UiServer {
+  readonly token = randomBytes(32).toString('hex');
+  #daemon: Daemon;
+  #wss: WebSocketServer | null = null;
+  #port = 0;
+  #conns = new Set<UiConnection>();
+
+  constructor(daemon: Daemon) {
+    this.#daemon = daemon;
+  }
+
+  get url(): string {
+    return `ws://127.0.0.1:${this.#port}`;
+  }
+
+  listen(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const wss = new WebSocketServer({
+        host: '127.0.0.1',
+        port: 0,
+        maxPayload: 1024 * 1024,
+        verifyClient: (info: { origin: string; req: IncomingMessage }) => isAllowedOrigin(info.req.headers.origin),
+      });
+      wss.once('error', reject);
+      wss.once('listening', () => {
+        wss.off('error', reject);
+        const addr = wss.address();
+        this.#port = typeof addr === 'object' && addr ? addr.port : 0;
+        resolve();
+      });
+      wss.on('connection', (ws) => {
+        const conn = new UiConnection(ws, this.#daemon, this.token);
+        this.#conns.add(conn);
+        ws.on('close', () => {
+          conn.dispose();
+          this.#conns.delete(conn);
+        });
+      });
+      this.#wss = wss;
+    });
+  }
+
+  close(): Promise<void> {
+    for (const c of this.#conns) c.close(1001, 'daemon encerrando');
+    return new Promise((resolve) => (this.#wss ? this.#wss.close(() => resolve()) : resolve()));
+  }
+}
+
+type Json = Record<string, unknown>;
+
+class UiConnection {
+  #ws: WebSocket;
+  #daemon: Daemon;
+  #token: Buffer;
+  #authed = false;
+  #subscribed = false;
+  #helloTimer: NodeJS.Timeout | null;
+  #offs: Array<() => void> = [];
+
+  constructor(ws: WebSocket, daemon: Daemon, token: string) {
+    this.#ws = ws;
+    this.#daemon = daemon;
+    this.#token = Buffer.from(token, 'utf8');
+    this.#helloTimer = setTimeout(() => this.close(4001, 'sem ui.hello'), HELLO_TIMEOUT_MS);
+    ws.on('message', (data, isBinary) => {
+      if (isBinary) return this.close(4000, 'só texto');
+      void this.#onMessage(data.toString());
+    });
+    ws.on('error', () => {});
+  }
+
+  close(code: number, reason: string): void {
+    this.dispose();
+    if (this.#ws.readyState === this.#ws.OPEN || this.#ws.readyState === this.#ws.CONNECTING) this.#ws.close(code, reason);
+  }
+
+  dispose(): void {
+    if (this.#helloTimer) clearTimeout(this.#helloTimer);
+    this.#helloTimer = null;
+    for (const off of this.#offs.splice(0)) off();
+  }
+
+  #send(payload: RpcResponse | ({ jsonrpc: '2.0' } & UiNotification)): void {
+    if (this.#ws.readyState !== this.#ws.OPEN) return;
+    if (this.#ws.bufferedAmount > MAX_BUFFERED) return this.close(4008, 'cliente lento demais');
+    this.#ws.send(JSON.stringify(payload));
+  }
+
+  #notify(n: UiNotification): void {
+    this.#send({ jsonrpc: '2.0', ...n });
+  }
+
+  async #onMessage(raw: string): Promise<void> {
+    let msg: Json;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error();
+      msg = parsed as Json;
+    } catch {
+      return this.#send(errorResponse(null, RpcErrorCode.PARSE_ERROR, 'JSON inválido'));
+    }
+    const id = typeof msg['id'] === 'string' || typeof msg['id'] === 'number' ? msg['id'] : null;
+    const method = msg['method'];
+    if (msg['jsonrpc'] !== '2.0' || typeof method !== 'string') {
+      return this.#send(errorResponse(id, RpcErrorCode.INVALID_REQUEST, 'pedido JSON-RPC inválido'));
+    }
+    const reply = (r: RpcResponse) => {
+      if (id !== null) this.#send(r);
+    };
+
+    if (!this.#authed && method !== 'ui.hello') {
+      reply(errorResponse(id, RpcErrorCode.UNAUTHORIZED, 'mande ui.hello com o token primeiro'));
+      return this.close(4003, 'sem autenticação');
+    }
+
+    if (isUiMethod(method)) {
+      const params = UiParams[method].safeParse(msg['params'] ?? {});
+      if (!params.success) return reply(errorResponse(id, RpcErrorCode.INVALID_PARAMS, params.error.issues[0]?.message ?? 'parâmetros inválidos'));
+      try {
+        const result = await this.#ui(method, params.data);
+        if (id !== null) this.#send({ jsonrpc: '2.0', id, result } as RpcResponse);
+        if (method === 'ui.subscribe') this.#attachAll();
+      } catch (e) {
+        if (e instanceof UiFailure) {
+          reply(errorResponse(id, e.code, e.message));
+          if (e.closeCode) this.close(e.closeCode, e.message);
+        } else {
+          reply(errorResponse(id, RpcErrorCode.INVALID_PARAMS, e instanceof Error ? e.message : String(e)));
+        }
+      }
+      return;
+    }
+
+    if (HUMAN_METHODS.has(method as MethodName)) {
+      if (id === null) return;
+      return this.#send(await this.#daemon.callAsHuman(id, method, msg['params'] ?? {}));
+    }
+    reply(errorResponse(id, RpcErrorCode.METHOD_NOT_FOUND, `método desconhecido: ${method}`));
+  }
+
+  async #ui(method: UiMethod, params: unknown): Promise<unknown> {
+    const d = this.#daemon;
+    switch (method) {
+      case 'ui.hello': {
+        const { token } = params as { token: string };
+        const given = Buffer.from(token, 'utf8');
+        if (given.length !== this.#token.length || !timingSafeEqual(given, this.#token)) {
+          throw new UiFailure(RpcErrorCode.UNAUTHORIZED, 'token da UI inválido', 4003);
+        }
+        this.#authed = true;
+        if (this.#helloTimer) clearTimeout(this.#helloTimer);
+        this.#helloTimer = null;
+        const result: UiHelloResult = { human: d.humanName, version: REGENTE_VERSION, presets: d.presets(), defaultCwd: homedir() };
+        return result;
+      }
+      case 'ui.subscribe': {
+        if (this.#subscribed) throw new UiFailure(RpcErrorCode.REJECTED, 'já assinado');
+        this.#subscribed = true;
+        const result: UiSubscribeResult = {
+          nodes: d.nodes().map((n) => toUiNode(d, n)),
+          messages: d.bus.all().slice(-SUBSCRIBE_MESSAGES).map(toUiMessage),
+        };
+        // Escutas antes de responder: nada que aconteça daqui em diante se perde.
+        this.#offs.push(
+          d.onNodeAdded((info) => {
+            this.#notify({ method: 'node.added', params: { node: toUiNode(d, info) } });
+            this.#watchNode(info);
+            void this.#attach(info);
+          }),
+          d.bus.onEvent((e) => {
+            if (e.type !== 'message' && e.type !== 'status') return;
+            const current = d.bus.get(e.message.id) ?? e.message;
+            this.#notify({ method: 'message', params: { message: toUiMessage(current) } });
+          }),
+        );
+        for (const n of d.nodes()) this.#watchNode(n);
+        return result;
+      }
+      case 'pty.input': {
+        const { node, data } = params as { node: string; data: string };
+        const info = d.node(node);
+        if (!info?.runtime) throw new UiFailure(RpcErrorCode.NOT_FOUND, `nó sem terminal: ${node}`);
+        info.runtime.humanInput(data);
+        return { ok: true };
+      }
+      case 'pty.resize': {
+        const { node, cols, rows } = params as { node: string; cols: number; rows: number };
+        const s = d.session(node);
+        if (!s) throw new UiFailure(RpcErrorCode.NOT_FOUND, `nó sem terminal: ${node}`);
+        s.resize(cols, rows);
+        return { ok: true };
+      }
+      case 'node.add': {
+        const info = d.addFromPreset(params as Parameters<Daemon['addFromPreset']>[0]);
+        return toUiNode(d, info);
+      }
+      case 'node.stop': {
+        const { node } = params as { node: string };
+        await d.stopNode(node);
+        return { ok: true };
+      }
+    }
+  }
+
+  /** Estado do nó → `node.state`. */
+  #watchNode(info: NodeInfo): void {
+    const rt = info.runtime;
+    if (!rt) return;
+    this.#offs.push(rt.onChange(() => this.#notify({ method: 'node.state', params: { node: toUiNode(this.#daemon, info) } })));
+  }
+
+  #attachAll(): void {
+    for (const n of this.#daemon.nodes()) void this.#attach(n);
+  }
+
+  /**
+   * Tela atual + bytes seguintes, sem buraco nem repetição: a escuta começa
+   * antes do snapshot e guarda o que chega; o snapshot é tirado dentro do
+   * callback do espelho, exatamente no ponto em que a escuta começou.
+   */
+  async #attach(info: NodeInfo): Promise<void> {
+    const s = this.#daemon.session(info.ref.node);
+    if (!s) return;
+    const node = info.ref.node;
+    let pending: string[] | null = [];
+    const off = s.onData((data) => {
+      if (pending) pending.push(data);
+      else this.#notify({ method: 'pty.data', params: { node, data } });
+    });
+    this.#offs.push(off);
+    const snapshot = await s.mirror.serializeNow();
+    const { cols, rows } = s.mirror.term;
+    this.#notify({ method: 'pty.snapshot', params: { node, data: snapshot, cols, rows } });
+    const buffered = pending;
+    pending = null;
+    if (buffered.length) this.#notify({ method: 'pty.data', params: { node, data: buffered.join('') } });
+    void s.whenExited().then((e) => this.#notify({ method: 'pty.exit', params: { node, exitCode: e.exitCode } }));
+  }
+}
+
+class UiFailure extends Error {
+  readonly code: RpcErrorCode;
+  readonly closeCode: number | undefined;
+  constructor(code: RpcErrorCode, message: string, closeCode?: number) {
+    super(message);
+    this.code = code;
+    this.closeCode = closeCode;
+  }
+}

@@ -15,6 +15,22 @@ async function screen(data: string, cols = 40, rows = 6): Promise<ScreenMirror> 
   return m;
 }
 
+describe('ScreenMirror.serializeNow', () => {
+  it('serializa até o ponto do pedido, sem o que foi escrito depois', async () => {
+    const m = new ScreenMirror({ cols: 40, rows: 6 });
+    mirrors.push(m);
+    m.write('primeiro\r\n');
+    const pending = m.serializeNow();
+    m.write('depois');
+    const snap = await pending;
+    expect(snap).toContain('primeiro');
+    expect(snap).not.toContain('depois');
+    // Reproduzir o snapshot e os bytes seguintes num terminal novo dá a mesma tela.
+    const copy = await screen(snap + 'depois');
+    expect(copy.snapshot().lines).toEqual(m.snapshot().lines);
+  });
+});
+
 describe('ScreenMirror: golden de tela', () => {
   it('interpreta cores, CR e limpeza de linha como um terminal', async () => {
     const m = await screen('\x1b[31mvermelho\x1b[0m\r\n⠋ thinking\r⠙ thinking\r\x1b[2K● pronto\r\n> ');

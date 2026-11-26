@@ -5,7 +5,8 @@
   "description": "regented: PTYs, espelho de tela, máquina de estados, barramento, permissões.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
   },
   "dependencies": {
     "@regente/adapters": "workspace:*",
@@ -15,9 +16,11 @@
     "@xterm/addon-serialize": "~0.14.0",
     "@xterm/addon-unicode11": "~0.9.0",
     "@xterm/headless": "~6.0.0",
-    "node-pty": "~1.1.0"
+    "node-pty": "~1.1.0",
+    "ws": "~8.23.0"
   },
   "devDependencies": {
-    "@regente/testkit": "workspace:*"
+    "@regente/testkit": "workspace:*",
+    "@types/ws": "~8.18.2"
   }
 }

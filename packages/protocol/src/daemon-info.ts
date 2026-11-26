@@ -14,5 +14,12 @@ export const DaemonInfo = z.strictObject({
   token: z.string().regex(/^[0-9a-f]{64}$/),
   version: z.string(),
   started_at: z.iso.datetime(),
+  /** Ponte da UI (WebSocket em 127.0.0.1) e o token dela, separado do token do humano. */
+  ui: z
+    .strictObject({
+      url: z.string().regex(/^ws:\/\/127\.0\.0\.1:\d+\/?$/),
+      token: z.string().regex(/^[0-9a-f]{64}$/),
+    })
+    .optional(),
 });
 export type DaemonInfo = z.infer<typeof DaemonInfo>;

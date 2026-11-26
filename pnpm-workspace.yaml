@@ -8,3 +8,5 @@ allowBuilds:
   node-pty: true
   # Só confere o binário da plataforma (que vem em @esbuild/<plataforma>).
   esbuild: true
+  # Baixa o binário oficial do Electron (GitHub releases) na instalação.
+  electron: true
