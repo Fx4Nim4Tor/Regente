@@ -11,7 +11,7 @@ import { useReactFlow, useViewport } from '@xyflow/react';
 import { getStroke } from 'perfect-freehand';
 import type { UiDrawing } from '@regente/protocol';
 import { TEXT_SIZE, arrowHeadPath, newDrawingId, thinPoints } from '../shared/drawing.ts';
-import { setTool, useTool } from './tool-store.ts';
+import { isPlaceTool, setTool, useTool } from './tool-store.ts';
 
 export function DrawingLayer({ drawings, draft, selected }: { drawings: readonly UiDrawing[]; draft: UiDrawing | null; selected: string | null }) {
   const { x, y, zoom } = useViewport();
@@ -62,7 +62,7 @@ export function DrawCapture({ onDraft, onCommit }: { onDraft: (d: UiDrawing | nu
   const drag = useRef<{ id: string; points: number[] } | null>(null);
   const [typing, setTyping] = useState<{ sx: number; sy: number; fx: number; fy: number } | null>(null);
 
-  if (tool === 'select') return null;
+  if (tool === 'select' || isPlaceTool(tool)) return null;
 
   const at = (e: PointerEvent) => rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
   const shape = (id: string, points: number[]): UiDrawing => {

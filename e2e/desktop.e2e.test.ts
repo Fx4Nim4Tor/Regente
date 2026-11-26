@@ -43,14 +43,23 @@ async function launch(reuse = false): Promise<Page> {
   return page;
 }
 
+/**
+ * Cria um agente: botão de terminal, clique no canvas (onde ele nasce), formulário. Depois
+ * "Organizar", para os nós não ficarem um sobre o outro (todos nascem no mesmo ponto da tela).
+ */
 async function addNode(page: Page, name: string, preset: string, extra: { cwd?: string; model?: string } = {}): Promise<void> {
   await page.click('button[aria-label="Novo terminal"]');
+  await page.locator('.place-capture').click({ position: { x: 240, y: 200 } });
   await page.fill('#add-name', name);
   await page.selectOption('#add-preset', preset);
   if (extra.cwd) await page.fill('#add-cwd', extra.cwd);
   if (extra.model) await page.selectOption('#add-model', extra.model);
   await page.click('#add-submit');
-  await page.locator('.panel', { hasText: name }).waitFor();
+  await panel(page, name).waitFor();
+  if (await page.isEnabled('#organize')) {
+    await page.click('#organize');
+    await page.waitForTimeout(400); // enquadramento animado
+  }
 }
 
 /** Moldura do nó no canvas (título, estado) e o terminal, que vive numa camada à parte. */
@@ -91,8 +100,10 @@ describe('janela do Regente', () => {
   it('agente simulado: terminal ao vivo, cor por estado, rascunho do humano e pergunta respondida', async () => {
     const page = await launch();
     await page.click('button[aria-label="Novo terminal"]');
+    await page.locator('.place-capture').click({ position: { x: 300, y: 300 } });
     expect(await page.locator('#add-preset option').allTextContents()).toContain('Agente simulado (eco)');
     await page.keyboard.press('Escape');
+    expect(await page.locator('#add').count()).toBe(0);
 
     await addNode(page, 'Dev', 'fakeagent');
     const dev = panel(page, 'Dev');
@@ -157,6 +168,101 @@ describe('janela do Regente', () => {
     expect(Math.abs(body.x - box.x)).toBeLessThan(2);
     expect(Math.abs(body.width - box.width)).toBeLessThan(3);
     await shot(page, 'canvas-resize');
+  });
+
+  it('C2: ligar de qualquer lado e soltando no nó, várias ligações, criar arrastando, seleção múltipla', async () => {
+    const page = await launch();
+    await addNode(page, 'Alfa', 'fakeagent');
+    await addNode(page, 'Beta', 'fakeagent');
+    await addNode(page, 'Gama', 'fakeagent');
+    await expect.poll(() => panel(page, 'Gama').getAttribute('data-state'), { timeout: 20_000 }).toBe('idle');
+    const edges = page.locator('.react-flow__edge.link');
+    /** Arrasta da bolinha `side` de um nó e solta no MEIO do terminal do outro (o nó todo é alvo). */
+    const dropOn = async (from: string, side: string, to: string) => {
+      const n = await edges.count();
+      const h = (await panel(page, from).locator(`.react-flow__handle-${side}`).boundingBox())!;
+      const t = (await term(page, to).boundingBox())!;
+      await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 14 });
+      await page.mouse.up();
+      await expect.poll(() => edges.count()).toBe(n + 1);
+    };
+    await dropOn('Alfa', 'top', 'Beta');
+    await dropOn('Alfa', 'bottom', 'Gama');
+    await dropOn('Gama', 'left', 'Beta');
+
+    // Nota criada arrastando um retângulo; ligada aos três agentes.
+    const box = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+    await page.click('button[aria-label="Nova nota"]');
+    await page.mouse.move(box.w - 330, 90);
+    await page.mouse.down();
+    await page.mouse.move(box.w - 90, 330, { steps: 6 });
+    await page.mouse.up();
+    const note = page.locator('.note');
+    await note.waitFor();
+    const nb = (await note.locator('xpath=..').boundingBox())!;
+    expect(Math.abs(nb.x - (box.w - 330))).toBeLessThan(3);
+    expect(Math.abs(nb.width - 240)).toBeLessThan(3);
+    for (const name of ['Alfa', 'Beta', 'Gama']) {
+      const n = await edges.count();
+      const h = (await note.locator('.react-flow__handle-left').boundingBox())!;
+      const t = (await term(page, name).boundingBox())!;
+      await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 14 });
+      await page.mouse.up();
+      await expect.poll(() => edges.count()).toBe(n + 1);
+    }
+    await shot(page, 'c2-ligacoes');
+
+    // Terminal criado arrastando um retângulo: nasce ali, com aquele tamanho.
+    await page.click('button[aria-label="Novo terminal"]');
+    await page.mouse.move(120, box.h - 300);
+    await page.mouse.down();
+    await page.mouse.move(520, box.h - 60, { steps: 6 });
+    await page.mouse.up();
+    await page.fill('#add-name', 'Delta');
+    await page.selectOption('#add-preset', 'fakeagent');
+    await page.click('#add-submit');
+    await panel(page, 'Delta').waitFor();
+    const db = (await panel(page, 'Delta').locator('xpath=..').boundingBox())!;
+    expect(Math.abs(db.x - 120)).toBeLessThan(3);
+    expect(Math.abs(db.y - (box.h - 300))).toBeLessThan(3);
+    expect(Math.abs(db.width - 400)).toBeLessThan(3);
+
+    // Seleção múltipla: Ctrl+clique soma; arrastar move o grupo; Delete remove os dois.
+    await page.keyboard.press('Shift+Digit1'); // enquadrar tudo: nada meio fora da tela
+    await page.waitForTimeout(400);
+    await panel(page, 'Alfa').locator('.panel-name').click();
+    await panel(page, 'Beta').locator('.panel-name').click({ modifiers: ['Control'] });
+    await expect.poll(() => page.locator('.react-flow__node.selected').count()).toBe(2);
+    const [a0, b0] = [(await panel(page, 'Alfa').boundingBox())!, (await panel(page, 'Beta').boundingBox())!];
+    const head = (await panel(page, 'Alfa').locator('.panel-name').boundingBox())!;
+    await page.mouse.move(head.x + 5, head.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(head.x + 65, head.y + 45, { steps: 8 });
+    await page.mouse.up();
+    const [a1, b1] = [(await panel(page, 'Alfa').boundingBox())!, (await panel(page, 'Beta').boundingBox())!];
+    // Os dois andam o mesmo tanto (o primeiro pixel do arrasto é o limiar do xyflow).
+    expect(a1.x - a0.x).toBeGreaterThan(40);
+    expect(Math.abs(b1.x - b0.x - (a1.x - a0.x))).toBeLessThan(1);
+    expect(Math.abs(b1.y - b0.y - (a1.y - a0.y))).toBeLessThan(1);
+    expect(await page.locator('#rail').boundingBox()).toMatchObject({ x: 12 }); // a janela não rolou
+    page.once('dialog', (d) => void d.accept());
+    await page.keyboard.press('Delete');
+    await expect.poll(() => page.locator('.panel').count(), { timeout: 15_000 }).toBe(2);
+    expect(await panel(page, 'Gama').count()).toBe(1);
+    await expect.poll(() => edges.count()).toBe(1); // sobra nota ↔ Gama
+
+    // Retângulo de seleção no fundo pega tudo que encosta nele.
+    await page.mouse.click(box.w / 2, box.h - 20); // limpa a seleção
+    await page.mouse.move(90, 70);
+    await page.mouse.down();
+    await page.mouse.move(box.w - 20, box.h - 20, { steps: 10 });
+    await page.mouse.up();
+    await expect.poll(() => page.locator('.react-flow__node.selected').count()).toBe(3);
+    await shot(page, 'c2-selecao');
   });
 
   it('canvas: ligar dois agentes, ver as mensagens da ligação e desligar', async () => {
@@ -244,6 +350,7 @@ describe('janela do Regente', () => {
 
     // Nota nova (branca/preta conforme o tema), arrastada para o lado do terminal.
     await page.click('button[aria-label="Nova nota"]');
+    await page.locator('.place-capture').click({ position: { x: 200, y: 120 } });
     const note = page.locator('.note');
     await note.waitFor();
     const head = (await note.locator('.note-head').boundingBox())!;

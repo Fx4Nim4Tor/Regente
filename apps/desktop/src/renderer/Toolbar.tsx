@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { useReactFlow } from '@xyflow/react';
+import { createPortal } from 'react-dom';
 import { Icon, type IconName } from './Icon.tsx';
+import { expectTerminal, setTerminalPlacement, useTerminalPlacement, type TerminalPlacement } from './placement-store.ts';
 import { session, useSession } from './session.ts';
 import { isDrawTool, setTool, useTool } from './tool-store.ts';
 
@@ -8,9 +9,8 @@ const SOON = 'Em breve';
 
 /** Barra flutuante do topo: ferramentas do canvas. Anexo e portal ainda não existem. */
 export function Toolbar() {
-  const [adding, setAdding] = useState(false);
   const current = useTool();
-  const rf = useReactFlow();
+  const placing = useTerminalPlacement();
   const drawing = isDrawTool(current);
 
   // Esc volta a "selecionar" (fora de campos de texto, onde Esc tem outro uso).
@@ -22,11 +22,10 @@ export function Toolbar() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const addNote = () => {
-    setTool('select');
-    const c = rf.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
-    const ws = session.getState().active;
-    session.request('note.add', { ...(ws && { ws }), x: Math.round(c.x - 140), y: Math.round(c.y - 120) }).catch((e: Error) => session.say(`não consegui criar a nota: ${e.message}`));
+  // Terminal e nota: primeiro escolher o lugar no canvas (C2); o formulário do terminal abre ali.
+  const toggle = (t: 'place-terminal' | 'place-note') => {
+    setTerminalPlacement(null);
+    setTool(current === t ? 'select' : t);
   };
 
   const tool = (icon: IconName, title: string, extra: { active?: boolean; onClick?: () => void; label?: string } = {}) => (
@@ -45,8 +44,8 @@ export function Toolbar() {
     <div className="toolbar-wrap no-drag">
       <div className="toolbar" role="toolbar" aria-label="Ferramentas">
         {tool('select', 'Selecionar', { active: current === 'select', onClick: () => setTool('select') })}
-        {tool('terminal', 'Novo terminal', { onClick: () => setAdding((v) => !v), active: adding })}
-        {tool('note', 'Nova nota', { onClick: addNote })}
+        {tool('terminal', 'Novo terminal', { onClick: () => toggle('place-terminal'), active: current === 'place-terminal' || !!placing })}
+        {tool('note', 'Nova nota', { onClick: () => toggle('place-note'), active: current === 'place-note' })}
         {tool('clip', 'Anexar')}
         {tool('select', 'Texto', { label: 'Aa', active: current === 'text', onClick: () => setTool('text') })}
         {tool('pencil', 'Desenhar', { active: drawing, onClick: () => setTool(drawing ? 'select' : 'pen') })}
@@ -67,12 +66,13 @@ export function Toolbar() {
           ))}
         </div>
       )}
-      {adding && <AddPopover onClose={() => setAdding(false)} />}
+      {/* Fora da barra (que tem transform): a posição é a da tela. */}
+      {placing && createPortal(<AddPopover placement={placing} onClose={() => setTerminalPlacement(null)} />, document.body)}
     </div>
   );
 }
 
-function AddPopover({ onClose }: { onClose: () => void }) {
+function AddPopover({ placement, onClose }: { placement: TerminalPlacement; onClose: () => void }) {
   const { presets, defaultCwd, workspaces, active } = useSession();
   // Pasta sugerida: a do projeto do workspace aberto (num andar, o worktree dele).
   const wsFolder = workspaces.find((w) => w.id === active)?.folder;
@@ -101,18 +101,28 @@ function AddPopover({ onClose }: { onClose: () => void }) {
     if (current.needsCwd && dir.trim()) params['cwd'] = dir.trim();
     if (current.id === 'claude-code' && model) params['model'] = model;
     setBusy(true);
+    // O nó nasce no retângulo escolhido (o canvas o pega quando o daemon anunciar o nó).
+    const forget = active ? expectTerminal(active, params['name']!, placement.rect) : () => {};
     session
       .request('node.add', params)
       .then(() => {
         session.say('');
         onClose();
       })
-      .catch((err: Error) => session.say(`não consegui adicionar: ${err.message}`))
+      .catch((err: Error) => {
+        forget();
+        session.say(`não consegui adicionar: ${err.message}`);
+      })
       .finally(() => setBusy(false));
   };
 
+  // Abre onde o terminal vai ficar, sem sair da janela.
+  const style = {
+    left: Math.max(12, Math.min(placement.screen.x, window.innerWidth - 352)),
+    top: Math.max(56, Math.min(placement.screen.y, window.innerHeight - 380)),
+  };
   return (
-    <form id="add" className="popover" autoComplete="off" onSubmit={submit}>
+    <form id="add" className="popover placed" style={style} autoComplete="off" onSubmit={submit}>
       <label>
         Nome
         <input id="add-name" ref={nameRef} placeholder="ex.: Líder" required maxLength={64} value={name} onChange={(e) => setName(e.target.value)} />

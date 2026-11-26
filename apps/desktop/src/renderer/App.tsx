@@ -1,11 +1,11 @@
 /**
  * A janela: um canvas ocupando tudo, com barra de ferramentas flutuante no topo,
- * workspace no canto superior esquerdo (e o trilho de workspaces abaixo dele), aÃ§Ãµes no
+ * workspace no canto superior esquerdo (e o trilho de workspaces abaixo dele), ações no
  * direito e zoom no canto inferior direito. As conversas ficam num painel que desliza.
  *
- * Workspaces (L7): todos os nÃ³s de todos os workspaces ficam no xyflow; os de fora do
+ * Workspaces (L7): todos os nós de todos os workspaces ficam no xyflow; os de fora do
  * workspace aberto ficam `hidden`. Assim os terminais deles continuam vivos (o xterm guarda
- * a tela e segue recebendo bytes) e trocar de workspace Ã© instantÃ¢neo.
+ * a tela e segue recebendo bytes) e trocar de workspace é instantâneo.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import {
@@ -14,6 +14,7 @@ import {
   ConnectionMode,
   ReactFlow,
   ReactFlowProvider,
+  SelectionMode,
   applyNodeChanges,
   useReactFlow,
   useViewport,
@@ -28,7 +29,10 @@ import { activePairs, pairKey } from '../shared/model.ts';
 import { ChatPanel, type PairFilter } from './ChatPanel.tsx';
 import { Composer } from './Composer.tsx';
 import { DrawCapture, DrawingLayer } from './Drawings.tsx';
+import { FloatingEdge } from './Links.tsx';
 import { NoteNode, type NoteFlowNode } from './NoteNode.tsx';
+import { PlaceCapture } from './Placement.tsx';
+import { takeNote, takeTerminal } from './placement-store.ts';
 import { useTool } from './tool-store.ts';
 import { pickDrawing } from '../shared/drawing.ts';
 import { Icon } from './Icon.tsx';
@@ -40,6 +44,7 @@ import { session, useSession } from './session.ts';
 import { useTheme } from './theme.ts';
 
 const nodeTypes = { terminal: TerminalNode, note: NoteNode };
+const edgeTypes = { floating: FloatingEdge };
 
 type CanvasNode = TermFlowNode | NoteFlowNode;
 const NOTE_W = 280;
@@ -50,7 +55,7 @@ const NO_DRAWINGS: UiDrawing[] = [];
 const LAYOUT_DEBOUNCE_MS = 400;
 const FIT = { padding: 0.18, maxZoom: 1 } as const;
 
-/** PosiÃ§Ã£o de um nÃ³ novo: fileiras de trÃªs, com folga. */
+/** Posição de um nó novo: fileiras de três, com folga. */
 const slot = (i: number) => ({ x: 80 + (i % 3) * (NODE_W + 60), y: 110 + Math.floor(i / 3) * (NODE_H + 60) });
 
 const RAIL_KEY = 'regente.rail';
@@ -83,8 +88,8 @@ function Shell() {
   const activeRef = useRef(active);
   activeRef.current = active;
 
-  // Agentes e notas do daemon viram nÃ³s do canvas: no lugar salvo (L4) ou, se novos, numa vaga
-  // (agente) ou no meio da tela (nota, onde o botÃ£o "Nova nota" a pediu). Os de outros
+  // Agentes e notas do daemon viram nós do canvas: no lugar salvo (L4) ou, se novos, numa vaga
+  // (agente) ou no meio da tela (nota, onde o botão "Nova nota" a pediu). Os de outros
   // workspaces ficam escondidos.
   useEffect(() => {
     setFlowNodes((prev) => {
@@ -96,7 +101,8 @@ function Shell() {
         perWs.set(node.ws, i + 1);
         const was = old.get(node.id);
         if (was?.type === 'terminal') return { ...was, hidden, selected: !hidden && !!was.selected, data: { node } };
-        const r = s.layout?.nodes[node.id];
+        // Lugar escolhido no modo "posicionar" (C2), senão o salvo, senão a próxima vaga.
+        const r = takeTerminal(node.ws, node.name) ?? s.layout?.nodes[node.id];
         return r
           ? { id: node.id, type: 'terminal', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data: { node } }
           : { id: node.id, type: 'terminal', hidden, position: slot(i), width: NODE_W, height: NODE_H, data: { node } };
@@ -105,7 +111,7 @@ function Shell() {
         const hidden = note.ws !== active;
         const was = old.get(note.id);
         if (was?.type === 'note') return { ...was, hidden, selected: !hidden && !!was.selected, data: { note } };
-        const r = s.layout?.nodes[note.id];
+        const r = s.layout?.nodes[note.id] ?? takeNote(note.ws);
         if (r) return { id: note.id, type: 'note', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data: { note } };
         const c = rf.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
         return { id: note.id, type: 'note', hidden, position: { x: Math.round(c.x - NOTE_W / 2), y: Math.round(c.y - NOTE_H / 2) }, width: NOTE_W, height: NOTE_H, data: { note } };
@@ -116,7 +122,7 @@ function Shell() {
 
   const visibleNodes = useMemo(() => s.nodes.filter((n) => n.ws === active), [s.nodes, active]);
 
-  // Desenhos: a janela Ã© a dona (o daemon sÃ³ guarda), um conjunto por workspace; vÃ£o ao
+  // Desenhos: a janela é a dona (o daemon só guarda), um conjunto por workspace; vão ao
   // daemon quando param de mudar.
   const [byWs, setByWs] = useState<Record<string, UiDrawing[]>>({});
   const dirty = useRef(new Set<string>());
@@ -135,7 +141,7 @@ function Shell() {
     if (dirty.current.size === 0) return undefined;
     const t = setTimeout(() => {
       for (const ws of dirty.current) {
-        session.request('drawings.set', { ws, drawings: byWs[ws] ?? [] }).catch((e: Error) => session.say(`nÃ£o consegui salvar o desenho: ${e.message}`));
+        session.request('drawings.set', { ws, drawings: byWs[ws] ?? [] }).catch((e: Error) => session.say(`não consegui salvar o desenho: ${e.message}`));
       }
       dirty.current.clear();
     }, LAYOUT_DEBOUNCE_MS);
@@ -152,18 +158,32 @@ function Shell() {
     },
     [rf, drawings],
   );
-  // Delete/Backspace apaga o desenho escolhido (fora de campos de texto e terminais).
+  // Delete/Backspace apaga o que estiver selecionado (fora de campos de texto e terminais):
+  // agentes e notas (com uma confirmação para o grupo) e o desenho escolhido.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!picked || (e.key !== 'Delete' && e.key !== 'Backspace') || typing(e)) return;
-      setDrawings((list) => list.filter((d) => d.id !== picked));
-      setPicked(null);
+      if ((e.key !== 'Delete' && e.key !== 'Backspace') || typing(e)) return;
+      const chosen = rf.getNodes().filter((n) => n.selected && !n.hidden) as CanvasNode[];
+      if (chosen.length) {
+        const terms = chosen.filter((n): n is TermFlowNode => n.type === 'terminal');
+        const notes = chosen.filter((n): n is NoteFlowNode => n.type === 'note');
+        const what = [terms.length && `${terms.length} ${terms.length === 1 ? 'agente' : 'agentes'} (o processo será encerrado)`, notes.length && `${notes.length} ${notes.length === 1 ? 'nota' : 'notas'}`]
+          .filter(Boolean)
+          .join(' e ');
+        if (!confirm(`Remover ${what}?`)) return;
+        for (const t of terms) session.request('node.remove', { node: t.id }).catch((err: Error) => session.say(`não consegui remover ${t.data.node.name}: ${err.message}`));
+        for (const n of notes) session.request('note.remove', { note: n.id }).catch((err: Error) => session.say(`não consegui apagar a nota: ${err.message}`));
+      }
+      if (picked) {
+        setDrawings((list) => list.filter((d) => d.id !== picked));
+        setPicked(null);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [picked, setDrawings]);
+  }, [picked, setDrawings, rf]);
 
-  // Layout de volta ao daemon quando para de mudar (posiÃ§Ã£o, tamanho ou enquadramento do workspace aberto).
+  // Layout de volta ao daemon quando para de mudar (posição, tamanho ou enquadramento do workspace aberto).
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const viewports = useRef<Record<string, Viewport>>({});
   const sendLayout = useCallback(
@@ -187,7 +207,7 @@ function Shell() {
   }, [geometry, saveLayout]);
 
   // Enquadramento por workspace. Ao abrir um (inclusive o primeiro, ao subir): volta ao salvo,
-  // ou enquadra os nÃ³s dele. Depois, quando chega um agente nele, enquadra todos (atÃ© 100%).
+  // ou enquadra os nós dele. Depois, quando chega um agente nele, enquadra todos (até 100%).
   useEffect(() => {
     if (s.layout) viewports.current = { ...s.layout.viewports, ...viewports.current };
   }, [s.layout]);
@@ -228,9 +248,19 @@ function Shell() {
   }, [active, visibleNodes.length, s.notes, rf, sendLayout, fitSoon]);
 
   const onNodesChange = useCallback((changes: NodeChange<CanvasNode>[]) => setFlowNodes((ns) => applyNodeChanges(changes, ns)), []);
-  const focus = useCallback((id: string) => setFlowNodes((ns) => ns.map((n) => (n.selected === (n.id === id) ? n : { ...n, selected: n.id === id }))), []);
+  // Clique num terminal: seleciona só ele; com Ctrl/Shift, soma (ou tira) da seleção.
+  const focus = useCallback(
+    (id: string, additive: boolean) =>
+      setFlowNodes((ns) =>
+        ns.map((n) => {
+          const selected = additive ? (n.id === id ? !n.selected : !!n.selected) : n.id === id;
+          return n.selected === selected ? n : { ...n, selected };
+        }),
+      ),
+    [],
+  );
 
-  // Organizar: grade dos nÃ³s do workspace aberto, depois enquadra.
+  // Organizar: grade dos nós do workspace aberto, depois enquadra.
   const organize = useCallback(() => {
     const vis = rf.getNodes().filter((n) => !n.hidden);
     const pos = arrange(
@@ -253,24 +283,23 @@ function Shell() {
     return () => window.removeEventListener('keydown', onKey);
   }, [rf]);
 
-  // LigaÃ§Ãµes: o daemon Ã© a fonte; a aresta sai do nÃ³ da esquerda para o da direita (sem laÃ§o).
+  // Ligações: o daemon é a fonte; a aresta "flutua" e sai pelo lado mais próximo (Links.tsx).
   const [filter, setFilter] = useState<PairFilter | null>(null);
   const activeLinks = useMemo(() => activePairs(s.messages, s.nodes), [s.messages, s.nodes]);
+  const hiddenIds = useMemo(() => new Set(flowNodes.filter((n) => n.hidden).map((n) => n.id)), [flowNodes]);
   const edges = useMemo((): Edge[] => {
-    const at = new Map(flowNodes.map((n) => [n.id, n]));
     return s.connections.map(({ a, b }) => {
-      const [source, target] = (at.get(a)?.position.x ?? 0) <= (at.get(b)?.position.x ?? 0) ? [a, b] : [b, a];
       const key = pairKey(a, b);
       const on = activeLinks.has(key);
-      const hidden = !!at.get(a)?.hidden || !!at.get(b)?.hidden;
-      return { id: key, source, target, hidden, sourceHandle: 'right', targetHandle: 'left', animated: on, className: on ? 'link active' : 'link', data: { a, b } };
+      const hidden = hiddenIds.has(a) || hiddenIds.has(b);
+      return { id: key, source: a, target: b, type: 'floating', hidden, sourceHandle: 'right', targetHandle: 'left', animated: on, className: on ? 'link active' : 'link', data: { a, b } };
     });
-  }, [s.connections, flowNodes, activeLinks]);
+  }, [s.connections, hiddenIds, activeLinks]);
   const visibleLinks = edges.filter((e) => !e.hidden).length;
 
   const onConnect = useCallback((c: Connection) => {
     if (c.source === c.target) return;
-    session.request('connection.add', { a: c.source, b: c.target }).catch((e: Error) => session.say(`nÃ£o consegui ligar: ${e.message}`));
+    session.request('connection.add', { a: c.source, b: c.target }).catch((e: Error) => session.say(`não consegui ligar: ${e.message}`));
   }, []);
 
   const openPair = useCallback((_e: unknown, edge: Edge) => {
@@ -285,14 +314,14 @@ function Shell() {
       try {
         localStorage.setItem(RAIL_KEY, v ? '0' : '1');
       } catch {
-        // sem armazenamento: sÃ³ nesta sessÃ£o
+        // sem armazenamento: só nesta sessão
       }
       return !v;
     });
   const [pop, setPop] = useState<'menu' | 'new' | null>(null);
   const closePop = useCallback(() => setPop(null), []);
 
-  const status = s.status === 'open' ? 'conectado' : s.status === 'connecting' ? 'conectandoâ€¦' : 'sem daemon, tentando de novoâ€¦';
+  const status = s.status === 'open' ? 'conectado' : s.status === 'connecting' ? 'conectando…' : 'sem daemon, tentando de novo…';
 
   return (
     <div className="app" data-platform={window.regente.platform} data-rail={rail}>
@@ -302,11 +331,17 @@ function Shell() {
           nodes={flowNodes}
           edges={edges}
           nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
           onNodesChange={onNodesChange}
           onConnect={onConnect}
           onEdgeClick={openPair}
           onPaneClick={pickAt}
-          panOnDrag={tool === 'select'}
+          // Arrastar no fundo desenha um retângulo de seleção; o canvas anda com o botão do meio,
+          // o direito ou Espaço + arrastar. Ctrl/Shift + clique somam à seleção.
+          selectionOnDrag={tool === 'select'}
+          selectionMode={SelectionMode.Partial}
+          panOnDrag={tool === 'select' ? [1, 2] : false}
+          multiSelectionKeyCode={['Control', 'Meta', 'Shift']}
           onMoveEnd={saveLayout}
           connectionMode={ConnectionMode.Loose}
           connectionRadius={36}
@@ -320,6 +355,7 @@ function Shell() {
         </ReactFlow>
         <TerminalLayer onFocus={focus} />
         <Composer />
+        <PlaceCapture />
         <DrawCapture
           onDraft={setDraft}
           onCommit={(d) => {
@@ -334,7 +370,7 @@ function Shell() {
         )}
         {s.connectionsRequired && visibleNodes.length > 1 && visibleLinks === 0 && (
           <p id="link-hint" className="hint">
-            Para dois agentes conversarem, arraste da bolinha na lateral de um atÃ© o outro.
+            Para dois agentes conversarem, arraste da bolinha na lateral de um até o outro.
           </p>
         )}
       </div>
@@ -374,7 +410,7 @@ function ZoomControls({ onOrganize, canOrganize }: { onOrganize: () => void; can
   const { zoom } = useViewport();
   return (
     <div className="zoom no-drag">
-      <button id="organize" className="icon-btn" title="Organizar: arrumar os nÃ³s em grade" aria-label="Organizar" disabled={!canOrganize} onClick={onOrganize}>
+      <button id="organize" className="icon-btn" title="Organizar: arrumar os nós em grade" aria-label="Organizar" disabled={!canOrganize} onClick={onOrganize}>
         <Icon name="arrange" />
       </button>
       <button id="fit" className="icon-btn" title="Enquadrar tudo (Shift+1)" aria-label="Enquadrar tudo" onClick={() => void rf.fitView({ ...FIT, duration: 200 })}>

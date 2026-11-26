@@ -4,9 +4,10 @@
  * parar de digitar; o que um agente escreve pela CLI aparece aqui, se você não estiver editando.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Handle, NodeResizer, Position, type Node, type NodeProps } from '@xyflow/react';
+import { NodeResizer, type Node, type NodeProps } from '@xyflow/react';
 import type { UiNote } from '@regente/protocol';
 import { Icon } from './Icon.tsx';
+import { ConnHandles } from './Links.tsx';
 import { session } from './session.ts';
 
 export type NoteData = { note: UiNote };
@@ -106,8 +107,7 @@ export function NoteNode({ data, selected }: NodeProps<NoteFlowNode>) {
           }}
         />
         {n.updatedBy && <div className="note-foot">editada por {n.updatedBy}</div>}
-        <Handle id="left" type="target" position={Position.Left} className="conn-handle" title="Arraste até um agente para ligá-los" />
-        <Handle id="right" type="source" position={Position.Right} className="conn-handle" title="Arraste até um agente para ligá-los" />
+        <ConnHandles hint="Arraste até um agente para ligá-los" />
       </div>
     </>
   );

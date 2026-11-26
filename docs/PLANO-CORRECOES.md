@@ -166,3 +166,35 @@ Claude real, o compositor e o andar falharam uma vez e não se repetiram). Teste
 (grava só a chave, não regrava, não cria arquivo, formato da chave), remover com processo preso, e no e2e
 o × tirando agente e ligação. **Com o Claude Code real (2.1.301):** pasta nova pediu confiança; pasta
 marcada não pediu. As entradas das pastas temporárias foram apagadas do seu `~/.claude.json` depois.
+
+### C2 (2026-11-26) [F]
+
+Feita.
+
+- **Por que não ligava:** as bolinhas laterais do terminal ficavam no meio da altura, embaixo da camada do
+  xterm (que fica por cima de todo o canvas) e só pegavam o clique na metade de fora. O mesmo valia para
+  a bolinha de uma nota em cima de um terminal. Várias ligações no mesmo item sempre funcionaram no
+  daemon; o problema era acertar a bolinha.
+- **Agora:** bolinhas nos quatro lados (as laterais do terminal na altura do título); enquanto você arrasta
+  uma ligação, o nó inteiro vira alvo e a camada dos terminais deixa o mouse passar, então soltar em
+  qualquer parte do outro nó liga. O recorte dos terminais sob nós da frente ganhou 8 px de margem, para
+  as bolinhas de quem está na frente não ficarem cobertas.
+- **Aresta flutuante:** sai e chega pelo lado mais próximo entre os dois nós.
+- **Criar no lugar:** terminal e nota entram no modo "posicionar" (dica no topo, Esc cancela). Clique =
+  tamanho padrão a partir do ponto; arrastar = o retângulo. O formulário do terminal abre ali; a nota
+  nasce na hora (`note.add` aceita `w`/`h`). Desvio do plano: `node.add` não ganhou `layout`; a janela
+  guarda o retângulo até o nó chegar e o layout vai ao daemon pelo caminho de sempre (`layout.set`).
+- **Seleção múltipla:** arrastar no fundo desenha o retângulo de seleção; Ctrl/Shift + clique soma ou tira
+  (também clicando no terminal). Arrastar um selecionado move o grupo; Delete remove agentes e notas
+  selecionados (uma confirmação para o grupo) e o desenho escolhido. **Mudança de hábito:** o canvas
+  agora anda com o botão do meio, o direito ou Espaço + arrastar (a roda continua sendo zoom).
+- **Dois consertos achados no caminho:** (1) a acentuação do `App.tsx` estava corrompida desde a L7 (um
+  comando meu do PowerShell regravou o arquivo com a codificação errada; textos como "até o outro"
+  apareciam como "atÃ© o outro"); (2) um foco ou `scrollIntoView` num nó meio fora da tela rolava a
+  janela inteira (somiam o trilho e o canto esquerdo); `overflow: clip` no lugar de `hidden` impede.
+
+Verificado: `pnpm check` (306 testes) e `pnpm test:e2e` (9 passaram; novo teste C2: três agentes ligados
+saindo de cima, de baixo e da esquerda e soltando no meio do outro; nota criada arrastando e ligada aos
+três; terminal criado arrastando com posição e tamanho conferidos; Ctrl+clique, arrastar o grupo, Delete;
+retângulo de seleção; a janela não rola). **Não verificado:** com mouse de verdade e trackpad (só o
+Playwright), e a seleção de desenhos pelo retângulo (desenho continua um por vez).

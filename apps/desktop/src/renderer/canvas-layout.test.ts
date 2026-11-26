@@ -12,8 +12,8 @@ describe('recorte dos terminais sob nós da frente', () => {
 
   it('o de trás ganha um buraco onde o da frente o cobre, na escala do zoom', () => {
     const s = occlusion([node('a', 0, 0), node('b', 100, 100)], 0.5);
-    // corpo de a: y de 34 a 332 (360 − 28); b cobre x ≥ 100 e y ≥ 100
-    expect(s.get('a')?.clip).toBe('path(evenodd, "M0 0H280V149H0Z M50 33H280V149H50Z")');
+    // corpo de a: y de 34 a 332 (360 − 28); b cobre x ≥ 100 e y ≥ 100, menos 8 de margem (bolinhas de ligação)
+    expect(s.get('a')?.clip).toBe('path(evenodd, "M0 0H280V149H0Z M46 29H280V149H46Z")');
     expect(s.get('b')?.clip).toBeUndefined();
   });
 
@@ -21,7 +21,7 @@ describe('recorte dos terminais sob nós da frente', () => {
     const s = occlusion([node('a', 0, 0, true), node('b', 100, 100)], 1);
     expect(s.get('a')?.z).toBeGreaterThan(s.get('b')!.z);
     expect(s.get('a')?.clip).toBeUndefined();
-    // corpo de b começa em (100, 134); a vai até (560, 360) + 6 de margem
-    expect(s.get('b')?.clip).toBe('path(evenodd, "M0 0H560V298H0Z M0 0H466V232H0Z")');
+    // corpo de b começa em (100, 134); a vai até (560, 360) + 8 de margem
+    expect(s.get('b')?.clip).toBe('path(evenodd, "M0 0H560V298H0Z M0 0H468V234H0Z")');
   });
 });

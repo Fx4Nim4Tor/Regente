@@ -1,0 +1,65 @@
+/**
+ * Modo "posicionar" (C2): com a ferramenta de terminal ou de nota, uma película sobre o canvas
+ * recebe o mouse. Clique = tamanho padrão a partir do ponto; arrastar = o retângulo desenhado.
+ * Terminal: abre o formulário ali. Nota: nasce na hora.
+ */
+import { useRef, useState, type PointerEvent } from 'react';
+import { useReactFlow } from '@xyflow/react';
+import { MIN_H, MIN_W, NODE_H, NODE_W } from './canvas-layout.ts';
+import { expectNote, rectFrom, setTerminalPlacement } from './placement-store.ts';
+import { session } from './session.ts';
+import { setTool, useTool } from './tool-store.ts';
+
+export const NOTE_W = 280;
+export const NOTE_H = 240;
+const CLICK_PX = 6;
+
+export function PlaceCapture() {
+  const tool = useTool();
+  const rf = useReactFlow();
+  const start = useRef<{ sx: number; sy: number } | null>(null);
+  const [box, setBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  if (tool !== 'place-terminal' && tool !== 'place-note') return null;
+
+  const terminal = tool === 'place-terminal';
+  const down = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    start.current = { sx: e.clientX, sy: e.clientY };
+    setBox({ x: e.clientX, y: e.clientY, w: 0, h: 0 });
+  };
+  const move = (e: PointerEvent<HTMLDivElement>) => {
+    const s = start.current;
+    if (!s) return;
+    setBox({ x: Math.min(s.sx, e.clientX), y: Math.min(s.sy, e.clientY), w: Math.abs(e.clientX - s.sx), h: Math.abs(e.clientY - s.sy) });
+  };
+  const up = (e: PointerEvent<HTMLDivElement>) => {
+    const s = start.current;
+    start.current = null;
+    setBox(null);
+    if (!s) return;
+    const a = rf.screenToFlowPosition({ x: s.sx, y: s.sy });
+    const b = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+    const zoom = rf.getZoom();
+    const rect = terminal
+      ? rectFrom(a.x, a.y, b.x, b.y, { w: MIN_W, h: MIN_H }, { w: NODE_W, h: NODE_H }, CLICK_PX / zoom)
+      : rectFrom(a.x, a.y, b.x, b.y, { w: 180, h: 120 }, { w: NOTE_W, h: NOTE_H }, CLICK_PX / zoom);
+    setTool('select');
+    if (terminal) {
+      setTerminalPlacement({ rect, screen: { x: Math.min(s.sx, e.clientX), y: Math.min(s.sy, e.clientY) } });
+      return;
+    }
+    const ws = session.getState().active;
+    if (ws) expectNote(ws, rect);
+    session
+      .request('note.add', { ...(ws && { ws }), x: rect.x, y: rect.y, w: rect.w, h: rect.h })
+      .catch((err: Error) => session.say(`não consegui criar a nota: ${err.message}`));
+  };
+
+  return (
+    <div className="place-capture" data-tool={tool} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => ((start.current = null), setBox(null))}>
+      <span className="place-hint">{terminal ? 'Clique ou arraste onde o terminal vai ficar' : 'Clique ou arraste onde a nota vai ficar'} · Esc cancela</span>
+      {box && box.w + box.h > CLICK_PX && <div className="place-box" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
+    </div>
+  );
+}

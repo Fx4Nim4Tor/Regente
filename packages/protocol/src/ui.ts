@@ -106,7 +106,15 @@ export const UiParams = {
     viewport: z.strictObject({ x: z.number().finite(), y: z.number().finite(), zoom: z.number().finite().positive() }).nullable(),
   }),
   /** Nota nova na posição dada do canvas. */
-  'note.add': z.strictObject({ ws: WorkspaceId.optional(), title: NoteTitle.optional(), x: z.number().finite(), y: z.number().finite() }),
+  'note.add': z.strictObject({
+    ws: WorkspaceId.optional(),
+    title: NoteTitle.optional(),
+    x: z.number().finite(),
+    y: z.number().finite(),
+    /** Tamanho escolhido ao arrastar (padrão 280 × 240). */
+    w: z.number().finite().positive().optional(),
+    h: z.number().finite().positive().optional(),
+  }),
   'note.update': z.strictObject({ note: NoteId, title: NoteTitle.optional(), text: NoteText.optional() }),
   'note.remove': z.strictObject({ note: NoteId }),
   /** Todos os desenhos de um workspace (substitui a lista). */

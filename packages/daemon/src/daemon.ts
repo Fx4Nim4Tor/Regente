@@ -320,10 +320,10 @@ export class Daemon {
   }
 
   /** Nota nova na posição dada (pedido da UI). */
-  addNote(input: { ws?: string | undefined; title?: string | undefined; x: number; y: number }): UiNote {
+  addNote(input: { ws?: string | undefined; title?: string | undefined; x: number; y: number; w?: number | undefined; h?: number | undefined }): UiNote {
     const ws = this.#workspace(input.ws).id;
     const note = this.notes.add({ ws, ...(input.title && { title: input.title }), by: this.humanName });
-    this.#layout.set(note.id, { x: input.x, y: input.y, w: NOTE_W, h: NOTE_H });
+    this.#layout.set(note.id, { x: input.x, y: input.y, w: input.w ?? NOTE_W, h: input.h ?? NOTE_H });
     this.#scheduleSave();
     return note;
   }

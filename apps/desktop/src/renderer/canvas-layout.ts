@@ -25,8 +25,12 @@ interface Rect {
 
 const nodeRect = (n: CanvasNode): Rect => ({ x: n.position.x, y: n.position.y, w: n.width ?? NODE_W, h: n.height ?? NODE_H });
 const grow = (r: Rect, m: number): Rect => ({ x: r.x - m, y: r.y - m, w: r.w + 2 * m, h: r.h + 2 * m });
-/** Contorno (2px a 3px da borda, styles.css) e meia alça de redimensionar (9px). */
-const SELECTION_MARGIN = 6;
+/**
+ * O que um nó da frente tem por fora da borda e o terminal de trás não pode cobrir (nem visual
+ * nem no mouse): as bolinhas de ligação (12 px, metade para fora, com borda: 8 px) e, se
+ * selecionado, o contorno (2px a 3px da borda) e as alças de redimensionar.
+ */
+const OUTSIDE_MARGIN = 8;
 
 export function bodyRect(n: CanvasNode): Rect {
   const r = nodeRect(n);
@@ -56,8 +60,8 @@ export function occlusion(nodes: readonly CanvasNode[], zoom: number): Map<strin
     const holes: string[] = [];
     for (const o of order) {
       if (o.rank <= rank) continue;
-      // O selecionado tem contorno tracejado e alças por fora da borda: o buraco inclui essa margem.
-      const r = o.n.selected ? grow(nodeRect(o.n), SELECTION_MARGIN) : nodeRect(o.n);
+      // Bolinhas de ligação (e, no selecionado, contorno e alças) ficam por fora da borda: o buraco inclui essa margem.
+      const r = grow(nodeRect(o.n), OUTSIDE_MARGIN);
       const x1 = Math.max(b.x, r.x);
       const y1 = Math.max(b.y, r.y);
       const x2 = Math.min(b.x + b.w, r.x + r.w);

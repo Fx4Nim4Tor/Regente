@@ -63,7 +63,8 @@ body,
   background: var(--canvas);
   color: var(--text);
   font: 13px/1.4 var(--ui-font);
-  overflow: hidden;
+  /* clip, não hidden: nada (foco num terminal meio fora da tela, scrollIntoView) rola a janela. */
+  overflow: clip;
 }
 
 button,
@@ -104,6 +105,7 @@ button.primary {
 .app {
   position: relative;
   height: 100%;
+  overflow: clip;
 }
 
 /* ───────── canvas */
@@ -121,6 +123,12 @@ button.primary {
 .react-flow {
   --xy-background-color: transparent;
   background: transparent;
+}
+
+/* Mesma razão do html/body: um foco ou scrollIntoView não pode rolar o canvas. */
+.canvas,
+.react-flow {
+  overflow: clip;
 }
 
 .react-flow__node:focus-visible {
@@ -776,6 +784,26 @@ button.danger:hover:not(:disabled) {
   transition: opacity 0.12s, border-color 0.12s;
 }
 
+/* Alvo do tamanho do nó durante uma ligação (Links.tsx): invisível, só um contorno ao passar. */
+.react-flow__handle.conn-body {
+  inset: 0;
+  width: auto;
+  height: auto;
+  transform: none;
+  min-width: 0;
+  min-height: 0;
+  border: 2px dashed transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  z-index: 2;
+}
+
+.react-flow__handle.conn-body.valid,
+.react-flow__handle.conn-body:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
 .react-flow__node:hover .conn-handle,
 .react-flow__handle.conn-handle:hover,
 .react-flow__handle.conn-handle.connectingfrom,
@@ -838,9 +866,14 @@ button.danger:hover:not(:disabled) {
 .term-layer {
   position: absolute;
   inset: 0;
-  overflow: hidden;
+  overflow: clip;
   pointer-events: none;
   z-index: 5;
+}
+
+/* Arrastando uma ligação: o mouse atravessa os terminais até o nó (alvo = o nó inteiro). */
+.term-layer.linking .term-box {
+  pointer-events: none;
 }
 
 .term-box {
@@ -1145,6 +1178,50 @@ text.ink {
 
 .draw-capture[data-tool='text'] {
   cursor: text;
+}
+
+/* ───────── posicionar terminal/nota (C2) */
+
+.place-capture {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  cursor: crosshair;
+}
+
+.place-hint {
+  position: absolute;
+  left: 50%;
+  top: 64px;
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+  color: var(--muted);
+  font-size: 12px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.place-box {
+  position: fixed;
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  pointer-events: none;
+}
+
+.popover.placed {
+  position: fixed;
+  transform: none;
+  z-index: 40;
+}
+
+/* Retângulo de seleção do xyflow. */
+.react-flow__selection {
+  border: 1px dashed var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
 .draw-text {

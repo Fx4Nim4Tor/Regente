@@ -7,7 +7,8 @@
  *   escalado; assim o zoom só muda a fonte e cols × rows ficam fixos (o PTY não é redimensionado).
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { Handle, NodeResizer, Position, useNodes, useViewport, type Node, type NodeProps } from '@xyflow/react';
+import { NodeResizer, useConnection, useNodes, useViewport, type Node, type NodeProps } from '@xyflow/react';
+import { ConnHandles } from './Links.tsx';
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { Terminal } from '@xterm/xterm';
@@ -68,16 +69,17 @@ export function TerminalNode({ data, selected }: NodeProps<TermFlowNode>) {
             {describeNode(n)}
           </span>
         </div>
-        <Handle id="left" type="target" position={Position.Left} className="conn-handle" title="Arraste até outro agente para ligá-los" />
-        <Handle id="right" type="source" position={Position.Right} className="conn-handle" title="Arraste até outro agente para ligá-los" />
+        <ConnHandles hint="Arraste até outro agente ou nota para ligá-los" sideY={HEAD_H / 2} />
       </div>
     </>
   );
 }
 
-export function TerminalLayer({ onFocus }: { onFocus: (id: string) => void }) {
+export function TerminalLayer({ onFocus }: { onFocus: (id: string, additive: boolean) => void }) {
   const nodes = useNodes();
   const { x, y, zoom } = useViewport();
+  // Arrastando uma ligação: o mouse atravessa os terminais até o nó por baixo (alvo = o nó todo).
+  const linking = useConnection((c) => c.inProgress);
   // Notas também tampam terminais que ficam atrás delas. Nós de outros workspaces não contam.
   const stack = occlusion(
     nodes.filter((n) => !n.hidden),
@@ -87,7 +89,7 @@ export function TerminalLayer({ onFocus }: { onFocus: (id: string) => void }) {
   // Ordem do DOM fixa (mover um xterm no DOM tira o foco do teclado); a pilha é por z-index.
   // Terminais de outros workspaces continuam montados (a tela segue viva), só invisíveis.
   return (
-    <div className="term-layer">
+    <div className={`term-layer${linking ? ' linking' : ''}`}>
       {terms.map((n) => (
         <TermView key={n.id} flow={n} x={x} y={y} zoom={zoom} onFocus={onFocus} stack={stack.get(n.id)} />
       ))}
@@ -115,7 +117,7 @@ interface TermViewProps {
   x: number;
   y: number;
   zoom: number;
-  onFocus: (id: string) => void;
+  onFocus: (id: string, additive: boolean) => void;
   stack: Stacking | undefined;
 }
 
@@ -250,7 +252,7 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
     transform: zoom === rz ? '' : `scale(${zoom / rz})`,
   };
   return (
-    <div className="term-box" data-node={id} data-name={node.name} data-state={node.state} style={boxStyle} onPointerDown={() => onFocus(id)}>
+    <div className="term-box" data-node={id} data-name={node.name} data-state={node.state} style={boxStyle} onPointerDown={(e) => onFocus(id, e.ctrlKey || e.metaKey || e.shiftKey)}>
       <div ref={host} className="term-host" style={hostStyle} />
     </div>
   );

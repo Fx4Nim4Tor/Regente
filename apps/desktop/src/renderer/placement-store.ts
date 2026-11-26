@@ -1,0 +1,77 @@
+/**
+ * Criar no lugar escolhido (C2): o botão de terminal (ou de nota) entra no modo "posicionar";
+ * um clique ou um retângulo arrastado no canvas diz onde o item nasce. Para terminais, o
+ * formulário abre ali; o lugar fica guardado até o nó chegar do daemon, e o canvas o usa em
+ * vez da próxima vaga livre.
+ */
+import { useSyncExternalStore } from 'react';
+
+export interface FlowRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Retângulo escolhido para o próximo terminal, e onde ele está na tela (para abrir o formulário ali). */
+export interface TerminalPlacement {
+  rect: FlowRect;
+  screen: { x: number; y: number };
+}
+
+let placing: TerminalPlacement | null = null;
+const listeners = new Set<() => void>();
+
+export function setTerminalPlacement(p: TerminalPlacement | null): void {
+  placing = p;
+  for (const fn of listeners) fn();
+}
+
+export function useTerminalPlacement(): TerminalPlacement | null {
+  return useSyncExternalStore(
+    (fn) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    () => placing,
+  );
+}
+
+/**
+ * Lugares pedidos à espera do nó. Terminal: por workspace + nome (nomes vivos são únicos no
+ * workspace). Nota: a próxima nota nova daquele workspace.
+ */
+const pendingTerminals = new Map<string, FlowRect>();
+const pendingNotes = new Map<string, FlowRect>();
+const termKey = (ws: string, name: string) => `${ws}|${name.trim().toLowerCase()}`;
+
+export function expectTerminal(ws: string, name: string, rect: FlowRect): () => void {
+  const key = termKey(ws, name);
+  pendingTerminals.set(key, rect);
+  return () => pendingTerminals.delete(key);
+}
+
+export function takeTerminal(ws: string, name: string): FlowRect | undefined {
+  const key = termKey(ws, name);
+  const r = pendingTerminals.get(key);
+  pendingTerminals.delete(key);
+  return r;
+}
+
+export function expectNote(ws: string, rect: FlowRect): void {
+  pendingNotes.set(ws, rect);
+}
+
+export function takeNote(ws: string): FlowRect | undefined {
+  const r = pendingNotes.get(ws);
+  pendingNotes.delete(ws);
+  return r;
+}
+
+/** Retângulo do arrasto (qualquer direção); um clique sem arrastar vira o tamanho padrão a partir do ponto. */
+export function rectFrom(x1: number, y1: number, x2: number, y2: number, min: { w: number; h: number }, fallback: { w: number; h: number }, clickTolerance: number): FlowRect {
+  const w = Math.abs(x2 - x1);
+  const h = Math.abs(y2 - y1);
+  if (w < clickTolerance && h < clickTolerance) return { x: Math.round(x1), y: Math.round(y1), ...fallback };
+  return { x: Math.round(Math.min(x1, x2)), y: Math.round(Math.min(y1, y2)), w: Math.round(Math.max(min.w, w)), h: Math.round(Math.max(min.h, h)) };
+}
