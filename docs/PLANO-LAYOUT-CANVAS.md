@@ -109,6 +109,27 @@ Desvio do plano: **esbuild em vez de Vite**. O build já usava esbuild e ele res
 
 Verificado: `pnpm check` (lint, tipos, 278 testes) e `pnpm test:e2e` (agente simulado: terminal ao vivo, cor do estado, rascunho, pergunta respondida pelo painel) passaram; capturas com 3 agentes no claro e no escuro com zoom 59%, moldura e terminal alinhados (diferença ≤ 1,2 px, a borda de 1 px). **Não verificado:** o M1 com Claude Code real na janela nova (`REGENTE_REAL_CLAUDE=1`) e os botões nativos da janela, que não aparecem nas capturas do Playwright.
 
+### Resultado da L2 (2026-11-26) [F]
+
+Feita. Nós redimensionáveis pelas alças (só no selecionado; mínimo 320×200). O tamanho do PTY sai de uma medida em escala 1 (independe do zoom) e vai ao daemon 120 ms depois que o arrasto para.
+
+Critérios pendentes da L0, medidos no Electron real (scripts de medição fora do repositório; o essencial virou e2e e teste de unidade):
+
+| Critério | Resultado |
+|---|---|
+| PTY real por trás | PowerShell (preset Terminal): `$Host.UI.RawUI.WindowSize` foi de 71×19 para 97×27 ao redimensionar e ficou 97×27 com zoom em 80% |
+| Acentos e colar | `ação-çãõé` digitado e `colado-ñü` colado (evento de colar) chegaram certos ao PowerShell. Composição com tecla morta de verdade (´ + a) não dá para simular no Playwright: **não testada** |
+| Pan rápido | Moldura e terminal ficaram a ≤ 1 px um do outro em todos os quadros de um arrasto do canvas |
+| 12 terminais | Pan: 16,7 ms por quadro (60 fps). Zoom animado: era p95 100 ms / máx. 134 ms; **corrigido** para p95 33–50 ms / máx. 67–100 ms |
+
+Dois problemas achados e corrigidos:
+- **Zoom travando com muitos terminais.** Trocar a fonte de todos os xterm a cada quadro custa caro. Agora, durante o zoom, o terminal é só escalado por CSS; 150 ms depois de o zoom parar, a fonte é trocada uma vez e a escala volta a 1 (e com ela a seleção exata do mouse). O pico que resta é esse quadro de troca.
+- **Nós sobrepostos.** A camada dos terminais fica acima de todo o canvas, então o terminal de um nó de trás aparecia por cima da moldura do nó da frente. Agora cada terminal segue a ordem do xyflow (o selecionado vem para a frente) e ganha um `clip-path` com buracos onde há nós na frente (inclusive o contorno do selecionado). O recorte vale também para o mouse. Regra em `canvas-layout.ts`, com teste de unidade.
+
+E um bug: as alças de redimensionar não respondiam porque uma classe CSS minha (`.handle`, das futuras conexões) tinha o mesmo nome de uma classe do xyflow; renomeada para `.conn-handle`.
+
+Verificado: `pnpm check` (281 testes) e `pnpm test:e2e` (novo teste: redimensionar aumenta as linhas do terminal, zoom não muda, moldura e terminal alinhados). **Não verificado:** tecla morta real, M1 com Claude real e miniaturas abaixo de ~50% de zoom (não foram necessárias para o desempenho com 12 terminais; ficam para quando houver muitos mais).
+
 L1 a L2 já dão a **aparência** do Maestri. L3 a L5 dão o **comportamento**. Quem quiser só "parecer", pode parar em L2 e ainda ter o hub funcionando.
 
 ## 6. Mudanças por pacote

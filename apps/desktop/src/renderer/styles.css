@@ -424,9 +424,23 @@ button.primary {
   max-width: 55%;
 }
 
-.handle {
+.conn-handle {
   opacity: 0;
   pointer-events: none;
+}
+
+/* Alças de redimensionar (só no nó selecionado). A linha fica invisível: o contorno tracejado já marca a borda. */
+.react-flow__resize-control.resize-line {
+  border-color: transparent;
+}
+
+.react-flow__resize-control.resize-handle {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: var(--surface);
+  border: 1.5px solid var(--accent);
+  z-index: 2;
 }
 
 /* ───────── camada dos terminais (fora do zoom do xyflow) */
@@ -443,8 +457,13 @@ button.primary {
   position: absolute;
   pointer-events: auto;
   background: var(--term-bg);
-  padding: calc(var(--z) * 6px) 0 0 calc(var(--z) * 10px);
   overflow: hidden;
+}
+
+/* Onde o xterm mora: em escala 1 em repouso; escalado por CSS só durante um zoom (TerminalNode.tsx). */
+.term-host {
+  padding: calc(var(--z) * 6px) 0 0 calc(var(--z) * 10px);
+  transform-origin: 0 0;
 }
 
 .term-box[data-state='exited'] {

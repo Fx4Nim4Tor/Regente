@@ -6,13 +6,14 @@
  *   em pixels de tela. O xterm erra a seleção do mouse quando está dentro de um elemento
  *   escalado; assim o zoom só muda a fonte e cols × rows ficam fixos (o PTY não é redimensionado).
  */
-import { useEffect, useRef, type CSSProperties } from 'react';
-import { Handle, Position, useNodes, useViewport, type Node, type NodeProps } from '@xyflow/react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { Handle, NodeResizer, Position, useNodes, useViewport, type Node, type NodeProps } from '@xyflow/react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { Terminal } from '@xterm/xterm';
 import type { UiNode } from '@regente/protocol';
 import { STATE_LOOK, describeNode } from '../shared/model.ts';
+import { FOOT_H, HEAD_H, MIN_H, MIN_W, NODE_H, NODE_W, occlusion, type Stacking } from './canvas-layout.ts';
 import { Icon } from './Icon.tsx';
 import { session, useSession } from './session.ts';
 import { useTheme, xtermTheme } from './theme.ts';
@@ -20,13 +21,9 @@ import { useTheme, xtermTheme } from './theme.ts';
 export type TermData = { node: UiNode };
 export type TermFlowNode = Node<TermData, 'terminal'>;
 
-export const NODE_W = 560;
-export const NODE_H = 360;
-const HEAD_H = 34;
-const FOOT_H = 28;
 const FONT = 13;
 
-export function TerminalNode({ data }: NodeProps<TermFlowNode>) {
+export function TerminalNode({ data, selected }: NodeProps<TermFlowNode>) {
   const { presets } = useSession();
   const n = data.node;
   const look = STATE_LOOK[n.state];
@@ -38,38 +35,44 @@ export function TerminalNode({ data }: NodeProps<TermFlowNode>) {
   };
 
   return (
-    <div className="panel" data-state={n.state} data-node={n.id} style={{ '--state': look.color } as CSSProperties}>
-      <div className="panel-head">
-        <span className="dot" />
-        <span className="panel-name">{n.name}</span>
-        <span className="panel-preset">{preset}</span>
-        <button className="icon-btn panel-stop nodrag" title="Encerrar o processo deste agente" disabled={n.state === 'exited'} onClick={stop}>
-          <Icon name="close" size={14} />
-        </button>
+    <>
+      {/* Fora do .panel, que corta o que passa da borda (cantos arredondados). */}
+      <NodeResizer isVisible={!!selected} minWidth={MIN_W} minHeight={MIN_H} handleClassName="resize-handle" lineClassName="resize-line" />
+      <div className="panel" data-state={n.state} data-node={n.id} style={{ '--state': look.color } as CSSProperties}>
+        <div className="panel-head">
+          <span className="dot" />
+          <span className="panel-name">{n.name}</span>
+          <span className="panel-preset">{preset}</span>
+          <button className="icon-btn panel-stop nodrag" title="Encerrar o processo deste agente" disabled={n.state === 'exited'} onClick={stop}>
+            <Icon name="close" size={14} />
+          </button>
+        </div>
+        <div className="panel-body" />
+        <div className="panel-foot">
+          <Icon name="folder" size={13} />
+          <span className="panel-cwd" title={n.cwd ?? ''}>
+            {n.cwd ?? ''}
+          </span>
+          <span className="panel-state" title={describeNode(n)}>
+            {describeNode(n)}
+          </span>
+        </div>
+        <Handle type="target" position={Position.Left} className="conn-handle" isConnectable={false} />
+        <Handle type="source" position={Position.Right} className="conn-handle" isConnectable={false} />
       </div>
-      <div className="panel-body" />
-      <div className="panel-foot">
-        <Icon name="folder" size={13} />
-        <span className="panel-cwd" title={n.cwd ?? ''}>
-          {n.cwd ?? ''}
-        </span>
-        <span className="panel-state" title={describeNode(n)}>
-          {describeNode(n)}
-        </span>
-      </div>
-      <Handle type="target" position={Position.Left} className="handle" isConnectable={false} />
-      <Handle type="source" position={Position.Right} className="handle" isConnectable={false} />
-    </div>
+    </>
   );
 }
 
 export function TerminalLayer({ onFocus }: { onFocus: (id: string) => void }) {
   const nodes = useNodes<TermFlowNode>();
   const { x, y, zoom } = useViewport();
+  const stack = occlusion(nodes, zoom);
+  // Ordem do DOM fixa (mover um xterm no DOM tira o foco do teclado); a pilha é por z-index.
   return (
     <div className="term-layer">
       {nodes.map((n) => (
-        <TermView key={n.id} flow={n} x={x} y={y} zoom={zoom} onFocus={onFocus} />
+        <TermView key={n.id} flow={n} x={x} y={y} zoom={zoom} onFocus={onFocus} stack={stack.get(n.id)} />
       ))}
     </div>
   );
@@ -77,24 +80,43 @@ export function TerminalLayer({ onFocus }: { onFocus: (id: string) => void }) {
 
 interface Live {
   term: Terminal;
-  sent: { cols: number; rows: number };
+  /** Mede cols × rows em escala 1 (independe do zoom) e manda ao PTY sem pressa. */
+  measure(): void;
 }
 
-function TermView({ flow, x, y, zoom, onFocus }: { flow: TermFlowNode; x: number; y: number; zoom: number; onFocus: (id: string) => void }) {
-  const box = useRef<HTMLDivElement>(null);
+/** Espera o arrasto parar antes de redimensionar o PTY (o xterm já se ajusta na hora). */
+const RESIZE_DEBOUNCE_MS = 120;
+/**
+ * Trocar a fonte de muitos xterm a cada quadro de um zoom animado trava (12 terminais: p95 de
+ * 100 ms por quadro). Durante o gesto o terminal só é escalado por CSS; quando o zoom para,
+ * a fonte é trocada uma vez e a escala volta a 1 (e com ela a seleção exata do mouse).
+ */
+const ZOOM_SETTLE_MS = 150;
+
+interface TermViewProps {
+  flow: TermFlowNode;
+  x: number;
+  y: number;
+  zoom: number;
+  onFocus: (id: string) => void;
+  stack: Stacking | undefined;
+}
+
+function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
+  const host = useRef<HTMLDivElement>(null);
   const live = useRef<Live | null>(null);
-  const zoomNow = useRef(zoom);
-  zoomNow.current = zoom;
   const [theme] = useTheme();
-  const themeNow = useRef(theme);
-  themeNow.current = theme;
+  const [rz, setRz] = useState(zoom); // zoom em que a fonte do xterm está desenhada
   const node = flow.data.node;
   const id = node.id;
   const w = flow.width ?? NODE_W;
   const bodyH = (flow.height ?? NODE_H) - HEAD_H - FOOT_H;
+  // Valores atuais para o código imperativo do xterm, que vive mais que um render.
+  const now = useRef({ zoom, rz, theme, w, bodyH, exited: node.state === 'exited' });
+  now.current = { zoom, rz, theme, w, bodyH, exited: node.state === 'exited' };
 
   useEffect(() => {
-    const el = box.current;
+    const el = host.current;
     if (!el) return;
     const term = new Terminal({
       fontFamily: "'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace",
@@ -102,33 +124,47 @@ function TermView({ flow, x, y, zoom, onFocus }: { flow: TermFlowNode; x: number
       cursorBlink: true,
       scrollback: 5000,
       allowProposedApi: true,
-      theme: xtermTheme(themeNow.current),
+      theme: xtermTheme(now.current.theme),
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = '11';
 
-    // cols × rows saem da medida em escala 1, para não variarem com o zoom em que o nó nasceu.
-    const place = (z: number) => {
+    // Mesmos valores que o render escreve (ver `hostStyle`), para o React não ficar fora de sincronia.
+    const place = (z: number, scale: number) => {
       el.style.setProperty('--z', String(z));
-      el.style.width = `${w * z}px`;
-      el.style.height = `${bodyH * z}px`;
+      el.style.width = `${now.current.w * z}px`;
+      el.style.height = `${now.current.bodyH * z}px`;
+      el.style.transform = scale === 1 ? '' : `scale(${scale})`;
     };
-    place(1);
-    term.open(el);
-    fit.fit();
-    place(zoomNow.current);
-    term.options.fontSize = Math.max(3, FONT * zoomNow.current);
-
-    const state: Live = { term, sent: { cols: 0, rows: 0 } };
-    live.current = state;
     const sendSize = () => {
-      if (node.state === 'exited') return;
-      state.sent = { cols: term.cols, rows: term.rows };
-      session.resize(id, term.cols, term.rows);
+      if (!now.current.exited) session.resize(id, term.cols, term.rows);
     };
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    // Mede com fonte e caixa em escala 1 e volta ao zoom atual, tudo antes da próxima pintura;
+    // assim cols × rows dependem só do tamanho do nó, nunca do zoom.
+    const fitAtScale1 = () => {
+      const { rz: r, zoom: z } = now.current;
+      place(1, 1);
+      term.options.fontSize = FONT;
+      fit.fit();
+      place(r, z / r);
+      term.options.fontSize = fontAt(r);
+    };
+    term.open(el);
+    fitAtScale1();
     sendSize();
+    live.current = {
+      term,
+      measure: () => {
+        const before = `${term.cols}x${term.rows}`;
+        fitAtScale1();
+        if (`${term.cols}x${term.rows}` === before) return;
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(sendSize, RESIZE_DEBOUNCE_MS);
+      },
+    };
 
     // Teclado do humano vai para o daemon, que controla o rascunho e o PTY.
     term.onData((d) => session.input(id, d));
@@ -142,6 +178,7 @@ function TermView({ flow, x, y, zoom, onFocus }: { flow: TermFlowNode; x: number
       data: (data) => term.write(data),
     });
     return () => {
+      if (timer) clearTimeout(timer);
       detach();
       live.current = null;
       term.dispose();
@@ -149,30 +186,45 @@ function TermView({ flow, x, y, zoom, onFocus }: { flow: TermFlowNode; x: number
     // Só nasce de novo para outro nó; tamanho e zoom são tratados abaixo.
   }, [id]);
 
+  // Nó redimensionado: novo cols × rows (antes de pintar, para não piscar).
+  useLayoutEffect(() => {
+    live.current?.measure();
+  }, [w, bodyH]);
+
+  // Zoom parou: fonte nova uma vez só (antes de pintar, junto com a volta da escala a 1).
   useEffect(() => {
-    if (live.current) live.current.term.options.fontSize = Math.max(3, FONT * zoom);
-  }, [zoom]);
+    if (zoom === rz) return;
+    const t = setTimeout(() => setRz(zoom), ZOOM_SETTLE_MS);
+    return () => clearTimeout(t);
+  }, [zoom, rz]);
+
+  useLayoutEffect(() => {
+    if (live.current) live.current.term.options.fontSize = fontAt(rz);
+  }, [rz]);
 
   useEffect(() => {
     if (live.current) live.current.term.options.theme = xtermTheme(theme);
   }, [theme]);
 
-  const style: CSSProperties & Record<'--z', number> = {
-    '--z': zoom,
+  const boxStyle: CSSProperties = {
     left: x + flow.position.x * zoom,
     top: y + (flow.position.y + HEAD_H) * zoom,
     width: w * zoom,
     height: bodyH * zoom,
+    zIndex: stack?.z,
+    clipPath: stack?.clip,
+  };
+  const hostStyle: CSSProperties & Record<'--z', number> = {
+    '--z': rz,
+    width: w * rz,
+    height: bodyH * rz,
+    transform: zoom === rz ? '' : `scale(${zoom / rz})`,
   };
   return (
-    <div
-      ref={box}
-      className="term-box"
-      data-node={id}
-      data-name={node.name}
-      data-state={node.state}
-      style={style}
-      onPointerDown={() => onFocus(id)}
-    />
+    <div className="term-box" data-node={id} data-name={node.name} data-state={node.state} style={boxStyle} onPointerDown={() => onFocus(id)}>
+      <div ref={host} className="term-host" style={hostStyle} />
+    </div>
   );
 }
+
+const fontAt = (zoom: number) => Math.max(3, FONT * zoom);

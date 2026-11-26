@@ -16,7 +16,8 @@ import {
 } from '@xyflow/react';
 import { ChatPanel } from './ChatPanel.tsx';
 import { Icon } from './Icon.tsx';
-import { NODE_H, NODE_W, TerminalLayer, TerminalNode, type TermFlowNode } from './TerminalNode.tsx';
+import { NODE_H, NODE_W } from './canvas-layout.ts';
+import { TerminalLayer, TerminalNode, type TermFlowNode } from './TerminalNode.tsx';
 import { Toolbar } from './Toolbar.tsx';
 import { useSession } from './session.ts';
 import { useTheme } from './theme.ts';

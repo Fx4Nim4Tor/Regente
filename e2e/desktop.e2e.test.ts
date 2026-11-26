@@ -104,6 +104,38 @@ describe('janela do Regente', () => {
     await expect.poll(() => existsSync(daemonInfoFile(r)), { timeout: 15_000 }).toBe(false);
   });
 
+  it('canvas: redimensionar o nó muda linhas do terminal; zoom não muda', async () => {
+    const page = await launch();
+    await addNode(page, 'Dev', 'fakeagent');
+    const dev = panel(page, 'Dev');
+    await expect.poll(() => dev.getAttribute('data-state'), { timeout: 20_000 }).toBe('idle');
+    const rows = () => term(page, 'Dev').locator('.xterm-rows > div').count();
+    const before = await rows();
+
+    // Seleciona pelo título e arrasta a alça do canto inferior direito.
+    await dev.locator('.panel-name').click();
+    const id = await dev.getAttribute('data-node');
+    const handle = page.locator(`.react-flow__node[data-id="${id}"] .react-flow__resize-control.handle.bottom.right`);
+    const hb = (await handle.boundingBox())!;
+    await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(hb.x + 150, hb.y + 120, { steps: 10 });
+    await page.mouse.up();
+    await expect.poll(rows).toBeGreaterThan(before);
+    const grown = await rows();
+
+    // Moldura e terminal continuam alinhados, e o zoom não muda o tamanho do terminal.
+    await page.click('button[aria-label="Menos zoom"]');
+    await page.click('button[aria-label="Menos zoom"]');
+    await page.waitForTimeout(500);
+    expect(await rows()).toBe(grown);
+    const body = (await dev.locator('.panel-body').boundingBox())!;
+    const box = (await term(page, 'Dev').boundingBox())!;
+    expect(Math.abs(body.x - box.x)).toBeLessThan(2);
+    expect(Math.abs(body.width - box.width)).toBeLessThan(3);
+    await shot(page, 'canvas-resize');
+  });
+
   it.runIf(process.env['REGENTE_REAL_CLAUDE'] === '1')(
     'M1 na janela: Líder (Claude Code) pergunta ao Dev pelo regente e devolve a resposta',
     async () => {
