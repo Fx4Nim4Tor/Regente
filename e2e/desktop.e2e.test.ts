@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -70,6 +71,15 @@ async function link(page: Page, from: string, to: string): Promise<void> {
 
 async function openChat(page: Page): Promise<void> {
   if ((await page.getAttribute('#toggle-chat', 'aria-pressed')) !== 'true') await page.click('#toggle-chat');
+}
+
+function hasGit(): boolean {
+  try {
+    execFileSync('git', ['--version']);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function shot(page: Page, name: string): Promise<void> {
@@ -325,6 +335,115 @@ describe('janela do Regente', () => {
     }
     expect(await term(page, 'Dev').locator('.xterm-rows').innerText()).toContain('fakeagent');
     await shot(page, 'canvas-reaberto');
+  });
+
+  it('workspaces: cada um com seus agentes e enquadramento; organizar; trocar, renomear e reabrir', async () => {
+    let page = await launch();
+    await addNode(page, 'Dev', 'fakeagent');
+    await expect.poll(() => panel(page, 'Dev').getAttribute('data-state'), { timeout: 20_000 }).toBe('idle');
+    const items = page.locator('#rail .rail-item[data-ws]');
+    expect(await items.count()).toBe(1);
+
+    // Workspace novo: abre vazio; o Dev do outro fica escondido, mas vivo.
+    await page.click('#rail-new');
+    await page.fill('#ws-new-name', 'Backend API');
+    await page.click('#ws-new-submit');
+    await expect.poll(() => page.innerText('#ws-switch .ws-name')).toBe('Backend API');
+    expect(await items.count()).toBe(2);
+    expect(await page.innerText('#rail .rail-item.active')).toBe('BA');
+    await page.locator('#empty').waitFor();
+    expect(await page.locator('.panel').count()).toBe(0);
+    expect(await term(page, 'Dev').evaluate((e) => getComputedStyle(e).visibility)).toBe('hidden');
+
+    // O mesmo nome pode existir em outro workspace.
+    await addNode(page, 'Dev', 'fakeagent');
+    await addNode(page, 'Ops', 'fakeagent');
+    await expect.poll(() => panel(page, 'Ops').getAttribute('data-state'), { timeout: 20_000 }).toBe('idle');
+
+    // Bagunça: Ops em cima do Dev; Organizar põe lado a lado, sem sobrepor.
+    const dev = (await panel(page, 'Dev').boundingBox())!;
+    const head = (await panel(page, 'Ops').locator('.panel-head').boundingBox())!;
+    await page.mouse.move(head.x + 120, head.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(dev.x + 140, dev.y + 40, { steps: 10 });
+    await page.mouse.up();
+    await page.click('#organize');
+    await page.waitForTimeout(500);
+    const [a, b] = [(await panel(page, 'Dev').boundingBox())!, (await panel(page, 'Ops').boundingBox())!];
+    expect(Math.abs(a.y - b.y)).toBeLessThan(2);
+    expect(a.x + a.width < b.x || b.x + b.width < a.x).toBe(true);
+    await link(page, 'Dev', 'Ops');
+    await shot(page, 'workspace-backend');
+
+    // De volta ao primeiro: só o Dev de lá, com a tela que continuou viva.
+    await items.nth(0).click();
+    await expect.poll(() => page.innerText('#ws-switch .ws-name')).toBe('Regente');
+    expect(await page.locator('.panel').count()).toBe(1);
+    expect(await page.locator('.react-flow__edge.link').count()).toBe(0);
+    expect(await page.locator('.term-box[data-name="Dev"]:visible .xterm-rows').innerText()).toContain('fakeagent');
+
+    // Renomear e trocar a cor pelo seletor.
+    await page.click('#ws-switch');
+    await page.fill('#ws-name', 'Principal');
+    await page.press('#ws-name', 'Enter');
+    await page.locator('.ws-color').nth(3).click();
+    await expect.poll(() => page.innerText('#ws-switch .ws-name')).toBe('Principal');
+    await page.keyboard.press('Escape');
+    await expect.poll(() => page.innerText('#rail .rail-item.active')).toBe('Pr');
+    await page.waitForTimeout(1200);
+
+    // Reabrir: volta no último workspace aberto, com os dois na lista.
+    await app!.close();
+    app = undefined;
+    page = await launch(true);
+    await expect.poll(() => page.innerText('#ws-switch .ws-name'), { timeout: 20_000 }).toBe('Principal');
+    expect(await page.locator('#rail .rail-item[data-ws]').count()).toBe(2);
+    await page.locator('.panel').waitFor();
+    expect(await page.locator('.panel').count()).toBe(1);
+    await page.locator('#rail .rail-item[data-ws]').nth(1).click();
+    await expect.poll(() => page.locator('.panel').count()).toBe(2);
+    await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);
+    await shot(page, 'workspaces-reaberto');
+  });
+
+  it.runIf(hasGit())('andar: worktree do git num branch novo; agentes nascem nele; remover apaga o worktree e mantém o branch', async () => {
+    const page = await launch();
+    const repo = join(root!, 'projeto');
+    mkdirSync(repo, { recursive: true });
+    const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+    git('init', '-q');
+    writeFileSync(join(repo, 'leia.txt'), 'oi\n');
+    git('add', '.');
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'inicio');
+
+    await page.click('#ws-switch');
+    expect(await page.isDisabled('#ws-floor-new')).toBe(true); // sem pasta do projeto
+    await page.fill('#ws-folder', repo);
+    await page.press('#ws-folder', 'Tab');
+    await expect.poll(() => page.isDisabled('#ws-floor-new')).toBe(false);
+    await page.click('#ws-floor-new');
+    await page.fill('#ws-floor-name', 'Correção do login');
+    await page.click('#ws-floor-submit');
+    await expect.poll(() => page.innerText('#ws-switch .ws-branch')).toBe('regente/correcao-do-login');
+    expect(await page.innerText('#ws-switch .ws-parent')).toBe('Regente /');
+    expect(await page.locator('#rail .rail-item.floor.active').count()).toBe(1);
+
+    await addNode(page, 'Sh', 'shell');
+    const cwd = await panel(page, 'Sh').locator('.panel-cwd').innerText();
+    expect(cwd.toLowerCase().startsWith(join(root!, 'floors').toLowerCase())).toBe(true);
+    expect(existsSync(join(cwd, 'leia.txt'))).toBe(true);
+    await shot(page, 'andar');
+    await page.click('button[aria-label="Alternar tema"]');
+    await page.click('#ws-switch');
+    await page.locator('#ws-menu').waitFor();
+    await shot(page, 'andar-menu-escuro');
+
+    page.on('dialog', (d) => void d.accept());
+    await page.click('#ws-remove');
+    await expect.poll(() => page.innerText('#ws-switch .ws-name'), { timeout: 20_000 }).toBe('Regente');
+    await expect.poll(() => existsSync(cwd), { timeout: 20_000 }).toBe(false);
+    expect(git('branch', '--list', 'regente/correcao-do-login')).toContain('regente/correcao-do-login');
+    expect(await page.locator('#rail .rail-item[data-ws]').count()).toBe(1);
   });
 
   it.runIf(process.env['REGENTE_REAL_CLAUDE'] === '1')(

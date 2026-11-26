@@ -7,7 +7,7 @@
  * se ligar; sem isso a primeira tela do agente se perderia.
  */
 import { useSyncExternalStore } from 'react';
-import type { UiConnection, UiDrawing, UiHelloResult, UiLayout, UiNode, UiNote, UiNotification, UiPreset, UiSubscribeResult } from '@regente/protocol';
+import type { UiConnection, UiDrawing, UiHelloResult, UiLayout, UiNode, UiNote, UiNotification, UiPreset, UiSubscribeResult, UiWorkspace } from '@regente/protocol';
 import { UiClient, type ClientStatus, type Connection, type SocketLike } from '../shared/client.ts';
 import { MessageLog, type MessageView } from '../shared/model.ts';
 
@@ -37,8 +37,11 @@ export interface SessionState {
   /** Layout salvo, como veio na assinatura (objeto novo a cada sessão). */
   layout: UiLayout | null;
   notes: UiNote[];
-  /** Desenhos como vieram na assinatura (depois, só a janela os muda). */
-  drawings: UiDrawing[];
+  /** Desenhos por workspace, como vieram na assinatura (depois, só a janela os muda). */
+  drawings: Record<string, UiDrawing[]>;
+  workspaces: UiWorkspace[];
+  /** O workspace aberto (nulo antes da primeira assinatura). */
+  active: string | null;
   notice: string;
 }
 
@@ -62,7 +65,9 @@ class Session {
     connectionsRequired: false,
     layout: null,
     notes: [],
-    drawings: [],
+    drawings: {},
+    workspaces: [],
+    active: null,
     notice: '',
   };
   readonly #listeners = new Set<() => void>();
@@ -99,6 +104,13 @@ class Session {
 
   input(node: string, data: string): void {
     this.#client.notify('pty.input', { node, data });
+  }
+
+  /** Abre outro workspace na janela (na hora; o daemon guarda para reabrir). */
+  open(ws: string): void {
+    if (this.#state.active === ws) return;
+    this.#set({ active: ws });
+    this.#client.request('workspace.open', { ws }).catch((e: Error) => this.say(`não consegui abrir o workspace: ${e.message}`));
   }
 
   resize(node: string, cols: number, rows: number): void {
@@ -152,6 +164,8 @@ class Session {
       layout: state.layout,
       notes: state.notes,
       drawings: state.drawings,
+      workspaces: state.workspaces,
+      active: state.active,
     });
   }
 
@@ -185,6 +199,9 @@ class Session {
       }
       case 'note.removed':
         this.#set({ notes: this.#state.notes.filter((x) => x.id !== n.params.id) });
+        break;
+      case 'workspaces':
+        this.#set({ workspaces: n.params.workspaces, active: n.params.active });
         break;
     }
   }

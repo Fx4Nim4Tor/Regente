@@ -17,6 +17,10 @@ const PATHS = {
   close: 'M6 6l12 12M18 6L6 18',
   compose: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
   send: 'M12 19V5M6 11l6-6 6 6',
+  arrange: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+  chevron: 'M7 10l5 5 5-5',
+  branch: 'M6 7v10M4 5a2 2 0 104 0 2 2 0 10-4 0M4 19a2 2 0 104 0 2 2 0 10-4 0M16 7a2 2 0 104 0 2 2 0 10-4 0M18 9c0 4-6 4-12 8',
+  layers: 'M12 3l9 5-9 5-9-5zM3 13l9 5 9-5',
 } as const;
 
 export type IconName = keyof typeof PATHS;

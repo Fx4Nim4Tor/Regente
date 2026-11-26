@@ -24,7 +24,8 @@ export function Composer() {
   const nodes = useNodes<TermFlowNode>();
   const { x, y, zoom } = useViewport();
   const flow = nodes.find((n) => n.id === target);
-  if (!target || !flow) return null;
+  // Terminal de outro workspace (escondido): o rascunho fica guardado até voltar a ele.
+  if (!target || !flow || flow.hidden) return null;
   const w = (flow.width ?? NODE_W) * zoom;
   const left = x + flow.position.x * zoom;
   const bottom = y + (flow.position.y + (flow.height ?? NODE_H) - FOOT_H) * zoom;
@@ -64,7 +65,9 @@ function ComposerCard({ node, name }: { node: string; name: string }) {
     const el = editor.current;
     const q = el && queryAtCaret(el);
     if (!q) return setMenu(null);
-    const items = mentionCandidates(node, q.query, nodes, connections);
+    // Só agentes do mesmo workspace: ligações entre workspaces não existem.
+    const ws = nodes.find((n) => n.id === node)?.ws;
+    const items = mentionCandidates(node, q.query, nodes.filter((n) => n.ws === ws), connections);
     setMenu(items.length ? { items, index: 0 } : null);
   };
 

@@ -148,8 +148,8 @@ describe('regente (agentes)', () => {
 
 describe('regente note (L6)', () => {
   it('agente só vê, lê e escreve notas ligadas a ele; o humano vê todas', async () => {
-    const plano = daemon.notes.add({ title: 'Plano', text: '- tarefa 1' });
-    daemon.notes.add({ title: 'Segredo do QA', text: 'x' });
+    const plano = daemon.notes.add({ ws: WS, title: 'Plano', text: '- tarefa 1' });
+    daemon.notes.add({ ws: WS, title: 'Segredo do QA', text: 'x' });
     daemon.connect(tokens['Dev']!.node, plano.id);
 
     expect((await cli(['note'], agentEnv('Dev'))).out).toBe('Plano\t10 chars\t-\n');

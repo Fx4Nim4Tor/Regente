@@ -17,7 +17,7 @@ interface ChatPanelProps {
 
 /** Conversas entre agentes e as suas. Painel que desliza sobre o canvas (a L5 troca o campo por um compositor com menções). */
 export function ChatPanel({ open, filter, onFilter }: ChatPanelProps) {
-  const { messages: all, nodes, notice, connections, notes } = useSession();
+  const { messages: all, nodes, notice, connections, notes, active } = useSession();
   // Ligação com nota: o nome é o título (não há mensagens entre agente e nota; o painel serve para desligar).
   const nameOf = (id: string) => nodes.find((n) => n.id === id)?.name ?? notes.find((n) => n.id === id)?.title;
   const pair = filter && nameOf(filter.a) && nameOf(filter.b) ? ([nameOf(filter.a)!, nameOf(filter.b)!] as const) : null;
@@ -35,8 +35,9 @@ export function ChatPanel({ open, filter, onFilter }: ChatPanelProps) {
   const list = useRef<HTMLOListElement>(null);
   const stick = useRef(true);
 
-  const targets = nodes.filter((n) => n.state !== 'exited');
-  const target = targets.some((n) => n.name === to) ? to : (targets[0]?.name ?? '');
+  // Destinatários: os agentes do workspace aberto, pelo id (o mesmo nome pode existir em outro workspace).
+  const targets = nodes.filter((n) => n.state !== 'exited' && n.ws === active);
+  const target = targets.some((n) => n.id === to) ? to : (targets[0]?.id ?? '');
 
   useEffect(() => {
     const el = list.current;
@@ -100,7 +101,7 @@ export function ChatPanel({ open, filter, onFilter }: ChatPanelProps) {
       <form id="compose" className="compose" autoComplete="off" onSubmit={submit}>
         <select id="compose-to" aria-label="Destinatário" value={target} onChange={(e) => setTo(e.target.value)}>
           {targets.map((n) => (
-            <option key={n.id} value={n.name}>
+            <option key={n.id} value={n.id}>
               {n.name}
             </option>
           ))}

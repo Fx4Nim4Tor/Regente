@@ -173,7 +173,8 @@ describe('ponte da UI: terminais, estados e mensagens', () => {
     const hello = await c.call('ui.hello', { token: t.ui.token });
     expect((hello.result as { presets: Array<{ id: string }> }).presets.map((p) => p.id)).toEqual(['shell', 'fake']);
     const sub = await c.call('ui.subscribe');
-    expect(sub.result).toEqual({ nodes: [], messages: [], connections: [], layout: { nodes: {}, viewport: null }, notes: [], drawings: [] });
+    expect(sub.result).toMatchObject({ nodes: [], messages: [], connections: [], layout: { nodes: {}, viewports: {} }, notes: [], drawings: {}, active: t.daemon.workspace });
+    expect((sub.result as { workspaces: unknown[] }).workspaces).toEqual([expect.objectContaining({ id: t.daemon.workspace, name: 'Regente', parent: null })]);
 
     const add = await c.call('node.add', { preset: 'fake', name: 'Dev' });
     const node = (add.result as { id: string; name: string; terminal: boolean }).id;

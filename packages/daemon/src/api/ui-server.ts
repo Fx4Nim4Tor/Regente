@@ -51,6 +51,7 @@ export function toUiNode(daemon: Daemon, info: NodeInfo): UiNode {
   const s = info.runtime?.status;
   return {
     id: info.ref.node,
+    ws: info.ref.ws,
     name: info.ref.name,
     preset: info.preset,
     role: info.role,
@@ -255,6 +256,8 @@ class UiConnection {
           layout: d.layout(),
           notes: d.notes.all(),
           drawings: d.drawings(),
+          workspaces: d.workspaces(),
+          active: d.workspace,
         };
         // Escutas antes de responder: nada que aconteça daqui em diante se perde.
         this.#offs.push(
@@ -272,6 +275,7 @@ class UiConnection {
           d.notes.onChange((e) =>
             this.#notify(e.type === 'note' ? { method: 'note', params: { note: e.note } } : { method: 'note.removed', params: { id: e.id } }),
           ),
+          d.onWorkspacesChanged((workspaces, active) => this.#notify({ method: 'workspaces', params: { workspaces, active } })),
         );
         for (const n of d.nodes()) this.#watchNode(n);
         return result;
@@ -319,14 +323,26 @@ class UiConnection {
         return { ok: d.notes.remove(note) };
       }
       case 'drawings.set': {
-        d.setDrawings((params as UiParamsOf<'drawings.set'>).drawings);
+        const { drawings, ws } = params as UiParamsOf<'drawings.set'>;
+        d.setDrawings(drawings, ws);
         return { ok: true };
       }
       case 'layout.set': {
-        const { nodes, viewport } = params as UiParamsOf<'layout.set'>;
-        d.setLayout(nodes, viewport);
+        const { nodes, viewport, ws } = params as UiParamsOf<'layout.set'>;
+        d.setLayout(nodes, viewport, ws);
         return { ok: true };
       }
+      case 'workspace.add':
+        return d.addWorkspace(params as UiParamsOf<'workspace.add'>);
+      case 'workspace.update': {
+        const { ws, ...patch } = params as UiParamsOf<'workspace.update'>;
+        return d.updateWorkspace(ws, patch);
+      }
+      case 'workspace.remove':
+        return d.removeWorkspace((params as UiParamsOf<'workspace.remove'>).ws);
+      case 'workspace.open':
+        d.openWorkspace((params as UiParamsOf<'workspace.open'>).ws);
+        return { ok: true };
     }
   }
 

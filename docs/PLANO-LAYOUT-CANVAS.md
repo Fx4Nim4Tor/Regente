@@ -92,7 +92,7 @@ Cada etapa termina com algo visível e um critério testável. Ordem pensada par
 | **L4 — Persistência do layout** | `workspace.json` guarda posição, tamanho, viewport e conexões; restaura ao abrir; mudanças vão ao daemon (fonte única) | Fechar e abrir o app devolve o mesmo canvas, inclusive com o zoom e a posição |
 | **L5 — Compositor flutuante e painel de conversas** | Compositor sobre o terminal selecionado com `@` (chip de menção a agente conectado) e botão azul de enviar; painel lateral deslizante com as threads (ex-coluna de mensagens), aberto pelo ícone do canto direito | Enviar pergunta de um nó a outro pelo compositor; menção vira chip; painel mostra o mesmo histórico de hoje |
 | **L6 — Notas e desenho** | Nota adesiva amarela (markdown simples, lida/escrita por CLI), seta e forma livres com `perfect-freehand`, texto `Aa` | Nota conectada a um agente é legível por `regente note` (depende da CLI; comandos de nota entram aqui) |
-| **L7 — Workspaces e andares** | Trilho vertical de ícones, seletor superior, "Organizar" automático, atalho "enquadrar tudo" | Fica para depois do MVP do plano; só se L0 a L6 estiverem estáveis |
+| **L7 — Workspaces e andares** | Trilho vertical de ícones, seletor superior, "Organizar" automático, atalho "enquadrar tudo" | Trocar de workspace sem parar os agentes; andar = worktree do git; reabrir volta no mesmo workspace |
 
 ### Resultado da L1 (2026-11-26) [F]
 
@@ -184,6 +184,30 @@ Feita. Desvio pedido por você: a nota **não é amarela**; segue o tema (branca
 Bugs achados pelo e2e e corrigidos antes de fechar: o título como campo ocupava o cabeçalho e impedia arrastar a nota; o traço era descartado ao soltar o mouse (ref zerado antes do uso); o campo de texto perdia o foco logo ao aparecer; e `regente note append Plano "- item"` era lido como opção.
 
 Verificado: `pnpm check` (297 testes; novos: catálogo de métodos, notas na CLI com acesso só às ligadas, geometria do desenho) e `pnpm test:e2e` (novo: criar, renomear e ligar nota a um PowerShell; o agente lê e acrescenta pela CLI real e a nota atualiza; traço, seta e texto; escolher e apagar; tudo volta ao reabrir). **Não verificado:** com Claude Code real; tema escuro das notas só pela cor de fundo (não houve captura no escuro). **Atenção:** `pnpm desktop` só monta a CLI se ela faltar; depois de mudar a CLI, rode `pnpm build:cli` (aconteceu neste e2e).
+
+### Resultado da L7 (2026-11-26) [F]
+
+Feita. O daemon passou a ter **vários workspaces**, cada um com o próprio canvas; um **andar** é um workspace filho que trabalha numa cópia isolada do projeto (worktree do git).
+
+**Workspaces**
+- Trilho vertical à esquerda com um ícone colorido por workspace (iniciais) e os andares logo abaixo do pai (ícone de branch). Um pontinho mostra agente trabalhando (azul, pulsando) ou esperando você (âmbar). O botão de barra lateral do canto esquerdo esconde e mostra o trilho (lembrado entre aberturas). "+" cria um workspace (nome e pasta do projeto, opcional).
+- O seletor do canto superior esquerdo mostra o aberto (num andar: `Pai / Andar` e o branch) e abre as opções: renomear, cor (8), pasta do projeto, novo andar, remover.
+- Cada workspace tem seus agentes, notas, desenhos e enquadramento; trocar volta ao enquadramento de cada um. O mesmo nome de agente pode existir em dois workspaces. Ligações só dentro do mesmo workspace (o daemon recusa entre workspaces), e o `@` do compositor e o destinatário do painel só mostram agentes do workspace aberto.
+- Os agentes dos outros workspaces **continuam rodando**: os nós ficam `hidden` no xyflow e o xterm fica montado com `visibility: hidden`, então a tela segue viva e trocar é instantâneo.
+- Terminal novo sem pasta nasce na pasta do projeto do workspace (num andar, no worktree).
+- Remover um workspace encerra os agentes dele e o tira da lista; conversas, notas e canvas ficam no disco. Não remove o único, nem um que ainda tem andares.
+- Guardado: `workspaces.json` (lista, cores, pastas, andares e qual estava aberto) e um `workspaces/<ws>/workspace.json` por workspace. Quem já tinha um canvas da L4 continua com ele: vira o workspace "Regente".
+
+**Andares**
+- "Novo andar" (precisa da pasta do projeto num repositório git com pelo menos um commit) roda `git worktree add -b regente/<nome>` em `<raiz>/floors/<id>`, a partir do commit atual. Nome repetido ganha sufixo (`-2`). Pasta do projeto numa subpasta do repositório: o andar usa a mesma subpasta dentro do worktree.
+- Remover o andar: recusa se houver mudanças não salvas no git (inclusive arquivos novos), para não perder trabalho; senão encerra os agentes e roda `git worktree remove` (tenta de novo por alguns segundos, porque no Windows a pasta fica presa logo depois de o processo sair). **O branch fica** no repositório.
+- **Não há "juntar ao principal"**: o merge do branch do andar é com você, pelo git. Também não há andar de andar.
+
+**Organizar e enquadrar**
+- Botão **Organizar** (canto inferior direito): agentes em grade (até 4 colunas, na ordem de leitura, colunas alinhadas pelo maior), notas numa coluna à direita na ordem dos agentes a que estão ligadas; depois enquadra. Regra em `shared/arrange.ts`, com teste.
+- **Shift+1** enquadra tudo (fora de campos de texto e terminais), além do botão.
+
+Verificado: `pnpm check` (302 testes; novos: dois workspaces com nós, notas, desenhos, enquadramento e ligações que voltam ao reabrir no workspace aberto, ligação entre workspaces recusada, remover; andar com git de verdade, com branch, subpasta, sufixo, recusa com mudança e branch mantido; Organizar) e `pnpm test:e2e` (8 passaram; novos: criar workspace, agente escondido mas vivo, mesmo nome em dois, Organizar sem sobrepor, voltar ao primeiro com a tela viva, renomear e cor, reabrir no último aberto; andar pelo menu, terminal nascendo no worktree, remover apagando o worktree e mantendo o branch). Capturas claro e escuro conferidas. **Não verificado:** remover um andar com um Claude Code real rodando nele (o teste usa PowerShell); muitos workspaces com muitos terminais escondidos ao mesmo tempo (todos seguem montados). **Atenção:** numa das rodadas completas do e2e, o teste antigo das notas falhou uma vez ao ligar a nota ao terminal pelo mouse; não se repetiu em outras cinco rodadas.
 
 L1 a L2 já dão a **aparência** do Maestri. L3 a L5 dão o **comportamento**. Quem quiser só "parecer", pode parar em L2 e ainda ter o hub funcionando.
 

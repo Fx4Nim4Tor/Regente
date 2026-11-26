@@ -24,17 +24,22 @@ import {
   type UiDrawing,
   type UiNote,
   type UiPreset,
+  type UiWorkspace,
+  WORKSPACE_COLORS,
 } from '@regente/protocol';
 import {
   CANVAS_SCHEMA_VERSION,
   daemonInfoFile,
   readCanvas,
+  readWorkspaceIndex,
   runDir,
   writeCanvas,
+  writeWorkspaceIndex,
   type SavedNode,
   type SavedRect,
   type SavedViewport,
 } from '@regente/storage';
+import { createFloor, floorDirty, floorRepo, removeFloor } from './floors.ts';
 import { dispatch, type ApiContext, type NodeInfo } from './api/dispatch.ts';
 import { RpcServer, defaultSocketPath } from './api/server.ts';
 import { TokenRegistry } from './api/tokens.ts';
@@ -67,7 +72,10 @@ export interface DaemonOptions {
   requireConnections?: boolean;
   /** Abre a ponte WebSocket da UI em 127.0.0.1 (porta livre) e a anuncia no `daemon.json`. */
   ui?: boolean;
-  /** Workspace dos nós criados pela UI (padrão: um novo a cada execução). */
+  /**
+   * Workspace inicial, quando ainda não há `workspaces.json` (padrão: um novo a cada execução).
+   * Com `persistCanvas`, a lista salva de workspaces e andares manda.
+   */
   workspace?: string;
   /** Presets além de `claude-code` e `shell` (ex.: o fakeagent na demonstração). */
   extraPresets?: readonly ExtraPreset[];
@@ -147,15 +155,18 @@ export class Daemon {
   #nodeListeners = new Set<(info: NodeInfo) => void>();
   #connectionListeners = new Set<(connections: Array<[string, string]>) => void>();
   #layout = new Map<string, SavedRect>();
-  #viewport: SavedViewport | null = null;
+  /** Por workspace (L7): enquadramento e desenhos. */
+  #viewports = new Map<string, SavedViewport>();
+  #drawings = new Map<string, UiDrawing[]>();
+  #workspaces = new Map<string, UiWorkspace>();
+  #active: string;
+  #workspaceListeners = new Set<(list: UiWorkspace[], active: string) => void>();
   #saveTimer: NodeJS.Timeout | null = null;
   #restoring = false;
   #stopping = false;
-  #drawings: UiDrawing[] = [];
   #ctx: ApiContext | null = null;
   #ui: UiServer | null = null;
   #claudePath: string | null | undefined;
-  readonly workspace: string;
   #timer: NodeJS.Timeout | null = null;
   #ticking = new Set<string>();
   #lastBusTick = 0;
@@ -166,9 +177,11 @@ export class Daemon {
     this.socketPath = opts.socketPath ?? defaultSocketPath(runDir(opts.root));
     this.directory = new StaticDirectory({ requireConnections: opts.requireConnections ?? false });
     this.manager = new PtyManager(opts.spawner ? { spawner: opts.spawner } : {});
-    this.workspace = opts.workspace ?? newId('workspace');
+    const first = opts.workspace ?? newId('workspace');
+    this.#workspaces.set(first, { id: first, name: 'Regente', color: 0, folder: null, parent: null, branch: null, worktree: null });
+    this.#active = first;
     this.#claudePath = opts.claudePath;
-    this.notes = new NoteStore(opts.persistCanvas ? { root: opts.root, ws: this.workspace } : null);
+    this.notes = new NoteStore(opts.persistCanvas ? opts.root : null, () => this.#active);
     this.notes.onChange((e) => {
       // Nota apagada leva junto as ligações dela.
       if (e.type === 'removed') {
@@ -209,6 +222,7 @@ export class Daemon {
   connect(a: string, b: string): Array<[string, string]> {
     if (a === b) throw new Error('um nó não se conecta a si mesmo');
     for (const id of [a, b]) if (!this.#nodes.has(id) && !this.notes.has(id)) throw new Error(`nó inexistente: ${id}`);
+    if (this.#wsOf(a) !== this.#wsOf(b)) throw new Error('só dá para ligar itens do mesmo workspace');
     if (!this.directory.connected(a, b)) {
       this.directory.connect(a, b);
       this.#emitConnections();
@@ -293,64 +307,196 @@ export class Daemon {
 
   // ───────────────────────────── canvas salvo (docs/PLANO-LAYOUT-CANVAS.md, L4)
 
-  /** Posição e tamanho dos nós e o enquadramento, como a UI os deixou. */
-  layout(): { nodes: Record<string, SavedRect>; viewport: SavedViewport | null } {
-    return { nodes: Object.fromEntries(this.#layout), viewport: this.#viewport };
+  /** Posição e tamanho dos nós e o enquadramento de cada workspace, como a UI os deixou. */
+  layout(): { nodes: Record<string, SavedRect>; viewports: Record<string, SavedViewport> } {
+    return { nodes: Object.fromEntries(this.#layout), viewports: Object.fromEntries(this.#viewports) };
   }
 
   /** Nota nova na posição dada (pedido da UI). */
-  addNote(input: { title?: string | undefined; x: number; y: number }): UiNote {
-    const note = this.notes.add({ ...(input.title && { title: input.title }), by: this.humanName });
+  addNote(input: { ws?: string | undefined; title?: string | undefined; x: number; y: number }): UiNote {
+    const ws = this.#workspace(input.ws).id;
+    const note = this.notes.add({ ws, ...(input.title && { title: input.title }), by: this.humanName });
     this.#layout.set(note.id, { x: input.x, y: input.y, w: NOTE_W, h: NOTE_H });
     this.#scheduleSave();
     return note;
   }
 
-  drawings(): UiDrawing[] {
-    return this.#drawings;
+  /** Desenhos por workspace. */
+  drawings(): Record<string, UiDrawing[]> {
+    return Object.fromEntries(this.#drawings);
   }
 
-  /** A UI manda a lista inteira de desenhos quando ela para de mudar. */
-  setDrawings(list: UiDrawing[]): void {
-    this.#drawings = list;
+  /** A UI manda a lista inteira de desenhos de um workspace quando ela para de mudar. */
+  setDrawings(list: UiDrawing[], ws?: string): void {
+    this.#drawings.set(this.#workspace(ws).id, list);
     this.#scheduleSave();
   }
 
   /** A UI manda o layout quando ele para de mudar. Ids desconhecidos são ignorados. */
-  setLayout(nodes: ReadonlyArray<{ node: string } & SavedRect>, viewport: SavedViewport | null): void {
+  setLayout(nodes: ReadonlyArray<{ node: string } & SavedRect>, viewport: SavedViewport | null, ws?: string): void {
     for (const n of nodes) if (this.#nodes.has(n.node) || this.notes.has(n.node)) this.#layout.set(n.node, { x: n.x, y: n.y, w: n.w, h: n.h });
-    if (viewport) this.#viewport = viewport;
+    if (viewport) this.#viewports.set(this.#workspace(ws).id, viewport);
+    this.#scheduleSave();
+  }
+
+  // ───────────────────────────── workspaces e andares (docs/PLANO-LAYOUT-CANVAS.md, L7)
+
+  /** Workspaces e andares, na ordem de criação. */
+  workspaces(): UiWorkspace[] {
+    return [...this.#workspaces.values()];
+  }
+
+  /** O workspace aberto na janela (e onde a UI cria nós quando não diz outro). */
+  get workspace(): string {
+    return this.#active;
+  }
+
+  onWorkspacesChanged(listener: (list: UiWorkspace[], active: string) => void): () => void {
+    this.#workspaceListeners.add(listener);
+    return () => this.#workspaceListeners.delete(listener);
+  }
+
+  openWorkspace(ws: string): void {
+    const w = this.#workspace(ws);
+    if (this.#active === w.id) return;
+    this.#active = w.id;
+    this.#workspacesChanged();
+  }
+
+  /**
+   * Workspace novo. Com `parent`, um andar: worktree do git em `<raiz>/floors/<id>`, num
+   * branch novo a partir do commit atual da pasta do projeto do pai.
+   */
+  addWorkspace(input: { name: string; folder?: string | undefined; parent?: string | undefined }): UiWorkspace {
+    const id = newId('workspace');
+    const name = input.name.trim();
+    let ws: UiWorkspace;
+    if (input.parent) {
+      const parent = this.#workspace(input.parent);
+      if (parent.parent) throw new Error('um andar não tem andares; crie o andar no workspace principal');
+      if (!parent.folder) throw new Error(`defina a pasta do projeto de ${parent.name} antes de criar um andar`);
+      const path = join(this.root, 'floors', id);
+      const floor = createFloor(parent.folder, path, name);
+      ws = { id, name, color: parent.color, folder: floor.folder, parent: parent.id, branch: floor.branch, worktree: path };
+    } else {
+      const top = this.workspaces().filter((w) => !w.parent).length;
+      ws = { id, name, color: top % WORKSPACE_COLORS, folder: input.folder?.trim() || null, parent: null, branch: null, worktree: null };
+    }
+    this.#workspaces.set(id, ws);
+    this.#active = id;
+    this.#workspacesChanged();
+    return ws;
+  }
+
+  updateWorkspace(ws: string, patch: { name?: string | undefined; color?: number | undefined; folder?: string | null | undefined }): UiWorkspace {
+    const old = this.#workspace(ws);
+    if (patch.folder !== undefined && old.parent) throw new Error('a pasta de um andar é o worktree dele');
+    const next: UiWorkspace = {
+      ...old,
+      ...(patch.name?.trim() && { name: patch.name.trim() }),
+      ...(patch.color !== undefined && { color: patch.color }),
+      ...(patch.folder !== undefined && { folder: patch.folder?.trim() || null }),
+    };
+    this.#workspaces.set(ws, next);
+    this.#workspacesChanged();
+    return next;
+  }
+
+  /**
+   * Remove um workspace: encerra os agentes dele e o tira da lista. Os arquivos (conversas,
+   * notas, canvas) ficam no disco. Num andar, remove também o worktree; o branch fica, e um
+   * andar com mudanças não salvas no git é recusado (para não perder trabalho).
+   */
+  async removeWorkspace(ws: string): Promise<{ warning?: string }> {
+    const w = this.#workspace(ws);
+    if (this.#workspaces.size === 1) throw new Error('é o único workspace');
+    if (!w.parent && this.workspaces().some((x) => x.parent === w.id)) throw new Error(`remova os andares de ${w.name} antes`);
+    if (w.worktree && floorDirty(w.worktree)) {
+      throw new Error(`o andar ${w.name} tem mudanças não salvas no git (${w.worktree}); faça commit ou descarte antes de remover`);
+    }
+    const repo = w.worktree ? floorRepo(w.worktree, this.#workspaces.get(w.parent ?? '')?.folder ?? null) : null;
+
+    const nodes = this.nodes().filter((n) => n.ref.ws === ws);
+    for (const n of nodes) n.dismissed = true;
+    await Promise.all(nodes.map((n) => this.manager.get(n.ref.node)?.kill()));
+    const ids = new Set([...nodes.map((n) => n.ref.node), ...this.notes.of(ws).map((n) => n.id)]);
+    for (const note of this.notes.of(ws)) this.notes.forget(note.id);
+    for (const [a, b] of this.directory.connections()) if (ids.has(a) || ids.has(b)) this.directory.disconnect(a, b);
+    this.#emitConnections();
+    for (const id of ids) this.#layout.delete(id);
+    this.#viewports.delete(ws);
+    this.#drawings.delete(ws);
+    this.#workspaces.delete(ws);
+    if (this.#active === ws) this.#active = w.parent ?? this.workspaces()[0]!.id;
+    this.#workspacesChanged();
+
+    if (w.worktree && repo) {
+      try {
+        await removeFloor(repo, w.worktree);
+      } catch (e) {
+        return { warning: `o andar saiu da lista, mas o worktree ficou em ${w.worktree}: ${e instanceof Error ? e.message : String(e)}` };
+      }
+    }
+    return {};
+  }
+
+  #workspace(ws: string | undefined): UiWorkspace {
+    const w = this.#workspaces.get(ws ?? this.#active);
+    if (!w) throw new Error(`workspace inexistente: ${ws}`);
+    return w;
+  }
+
+  /** Workspace de um nó ou nota. */
+  #wsOf(id: string): string | undefined {
+    return this.#nodes.get(id)?.ref.ws ?? this.notes.get(id)?.ws;
+  }
+
+  #workspacesChanged(): void {
+    const list = this.workspaces();
+    for (const l of this.#workspaceListeners) l(list, this.#active);
     this.#scheduleSave();
   }
 
   #restoreCanvas(): string[] {
-    const { canvas, warning } = readCanvas(this.root, this.workspace);
-    const warnings = warning ? [warning] : [];
-    if (!canvas) return warnings;
+    const warnings: string[] = [];
+    const { index, warning: indexWarning } = readWorkspaceIndex(this.root);
+    if (indexWarning) warnings.push(indexWarning);
+    if (index) {
+      this.#workspaces = new Map(index.workspaces.map((w) => [w.id, w]));
+      this.#active = index.active;
+    }
     this.#restoring = true;
     try {
-      for (const n of canvas.nodes) {
-        try {
-          this.addFromPreset(
-            { preset: n.preset, name: n.name, ...(n.cwd && { cwd: n.cwd }), ...(n.model && { model: n.model }) },
-            { id: n.id, ...(n.sessionId && { sessionId: n.sessionId }) },
-          );
-          if (n.layout) this.#layout.set(n.id, n.layout);
-        } catch (e) {
-          warnings.push(`não recriei ${n.name}: ${e instanceof Error ? e.message : String(e)}`);
-        }
-      }
-      for (const n of canvas.notes) {
-        this.notes.restore(n.id, n.title);
-        if (n.layout) this.#layout.set(n.id, n.layout);
-      }
-      const known = (id: string) => this.#nodes.has(id) || this.notes.has(id);
-      for (const [a, b] of canvas.connections) if (known(a) && known(b)) this.directory.connect(a, b);
-      this.#viewport = canvas.viewport;
-      this.#drawings = canvas.drawings;
+      for (const ws of this.#workspaces.keys()) warnings.push(...this.#restoreWorkspace(ws));
     } finally {
       this.#restoring = false;
     }
+    return warnings;
+  }
+
+  #restoreWorkspace(ws: string): string[] {
+    const { canvas, warning } = readCanvas(this.root, ws);
+    const warnings = warning ? [warning] : [];
+    if (!canvas) return warnings;
+    for (const n of canvas.nodes) {
+      try {
+        this.addFromPreset(
+          { ws, preset: n.preset, name: n.name, ...(n.cwd && { cwd: n.cwd }), ...(n.model && { model: n.model }) },
+          { id: n.id, ...(n.sessionId && { sessionId: n.sessionId }) },
+        );
+        if (n.layout) this.#layout.set(n.id, n.layout);
+      } catch (e) {
+        warnings.push(`não recriei ${n.name}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    for (const n of canvas.notes) {
+      this.notes.restore(n.id, n.title, ws);
+      if (n.layout) this.#layout.set(n.id, n.layout);
+    }
+    const known = (id: string) => this.#wsOf(id) === ws;
+    for (const [a, b] of canvas.connections) if (known(a) && known(b)) this.directory.connect(a, b);
+    if (canvas.viewport) this.#viewports.set(ws, canvas.viewport);
+    if (canvas.drawings.length) this.#drawings.set(ws, canvas.drawings);
     return warnings;
   }
 
@@ -365,9 +511,18 @@ export class Daemon {
 
   #saveNow(): void {
     if (!this.#opts.persistCanvas) return;
+    try {
+      writeWorkspaceIndex(this.root, { v: 1, active: this.#active, workspaces: this.workspaces() });
+      for (const ws of this.#workspaces.keys()) this.#saveWorkspace(ws);
+    } catch (e) {
+      console.error('regented: não consegui gravar o canvas:', e);
+    }
+  }
+
+  #saveWorkspace(ws: string): void {
     const nodes: SavedNode[] = [];
     for (const info of this.#nodes.values()) {
-      if (!info.runtime || info.dismissed) continue;
+      if (!info.runtime || info.dismissed || info.ref.ws !== ws) continue;
       const layout = this.#layout.get(info.ref.node);
       nodes.push({
         id: info.ref.node,
@@ -379,24 +534,20 @@ export class Daemon {
         ...(layout && { layout }),
       });
     }
-    const notes = this.notes.all().map((n) => {
+    const notes = this.notes.of(ws).map((n) => {
       const layout = this.#layout.get(n.id);
       return { id: n.id, title: n.title, ...(layout && { layout }) };
     });
     const saved = new Set([...nodes.map((n) => n.id), ...notes.map((n) => n.id)]);
-    try {
-      writeCanvas(this.root, this.workspace, {
-        schemaVersion: CANVAS_SCHEMA_VERSION,
-        id: this.workspace,
-        nodes,
-        connections: this.directory.connections().filter(([a, b]) => saved.has(a) && saved.has(b)),
-        viewport: this.#viewport,
-        notes,
-        drawings: this.#drawings,
-      });
-    } catch (e) {
-      console.error('regented: não consegui gravar o canvas:', e);
-    }
+    writeCanvas(this.root, ws, {
+      schemaVersion: CANVAS_SCHEMA_VERSION,
+      id: ws,
+      nodes,
+      connections: this.directory.connections().filter(([a, b]) => saved.has(a) && saved.has(b)),
+      viewport: this.#viewports.get(ws) ?? null,
+      notes,
+      drawings: this.#drawings.get(ws) ?? [],
+    });
   }
 
   /** Cria um nó com terminal: identidade, token, PTY e runtime. */
@@ -456,8 +607,10 @@ export class Daemon {
    * recria um nó salvo: mesmo id e, no Claude Code, a mesma conversa se ela ainda existir.
    */
   addFromPreset(input: UiParamsOf<'node.add'>, restore: { id: string; sessionId?: string } | null = null): NodeInfo {
-    const ws = this.workspace;
-    const cwd = input.cwd?.trim() || homedir();
+    const w = this.#workspace(input.ws);
+    const ws = w.id;
+    // Sem pasta: a do projeto do workspace (num andar, o worktree dele) ou a do usuário.
+    const cwd = input.cwd?.trim() || w.folder || homedir();
     const id = restore ? { id: restore.id } : {};
     if (input.preset === 'claude-code') {
       const claudePath = this.#claude();

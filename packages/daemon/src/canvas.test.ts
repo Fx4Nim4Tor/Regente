@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GENERIC_PROFILE } from '@regente/adapters';
@@ -89,7 +90,7 @@ describe('canvas salvo e recriado ao reabrir', () => {
     expect(second.daemon.connections()).toEqual([[lider.node, dev.node].sort()]);
     expect(second.daemon.layout()).toEqual({
       nodes: { [lider.node]: { x: 10, y: 20, w: 600, h: 400 }, [dev.node]: { x: 700, y: 20, w: 560, h: 360 } },
-      viewport: { x: -30, y: 40, zoom: 0.8 },
+      viewports: { [ws]: { x: -30, y: 40, zoom: 0.8 } },
     });
     // A ligação recriada vale como regra: Líder ainda fala com Dev.
     expect(second.daemon.bus.send({ kind: 'ask', from: nodes[0]!.ref, to: 'Dev', text: 'oi' }).to).toMatchObject({ name: 'Dev' });
@@ -116,6 +117,102 @@ describe('canvas salvo e recriado ao reabrir', () => {
     expect(daemon.connections()).toEqual([]);
   });
 });
+
+describe('workspaces (L7)', () => {
+  it('cada workspace tem seus nós, notas, desenhos e enquadramento; tudo volta ao reabrir, no workspace aberto', async () => {
+    root = mkdtempSync(join(tmpdir(), 'regente-ws-'));
+    const first = await open();
+    const d = first.daemon;
+    const a = d.addFromPreset({ preset: 'fake', name: 'Dev' }).ref;
+    d.setLayout([], { x: 1, y: 2, zoom: 1 });
+    const api = d.addWorkspace({ name: 'API', folder: root });
+    expect(api).toMatchObject({ name: 'API', color: 1, folder: root, parent: null });
+    expect(d.workspace).toBe(api.id); // o novo fica aberto
+    // Mesmo nome em outro workspace pode; a pasta padrão é a do projeto.
+    const b = d.addFromPreset({ preset: 'fake', name: 'Dev' });
+    expect(b.ref.ws).toBe(api.id);
+    expect(b.cwd).toBe(root);
+    const note = d.addNote({ x: 0, y: 0, title: 'Plano' });
+    expect(note.ws).toBe(api.id);
+    d.setDrawings([{ id: 'd1', kind: 'rect', points: [0, 0, 10, 10] }]);
+    d.setLayout([], { x: 5, y: 6, zoom: 0.5 });
+    expect(() => d.connect(a.node, b.ref.node)).toThrow(/mesmo workspace/);
+    d.connect(b.ref.node, note.id);
+    d.updateWorkspace(api.id, { name: 'Backend', color: 5 });
+    await close(d);
+
+    const second = await open();
+    const e = second.daemon;
+    expect(second.warnings).toEqual([]);
+    expect(e.workspace).toBe(api.id);
+    expect(e.workspaces().map((w) => [w.name, w.color])).toEqual([
+      ['Regente', 0],
+      ['Backend', 5],
+    ]);
+    expect(e.nodes().map((n) => [n.ref.name, n.ref.ws])).toEqual([
+      ['Dev', ws],
+      ['Dev', api.id],
+    ]);
+    expect(e.notes.all().map((n) => [n.title, n.ws])).toEqual([['Plano', api.id]]);
+    expect(e.drawings()).toEqual({ [api.id]: [{ id: 'd1', kind: 'rect', points: [0, 0, 10, 10] }] });
+    expect(e.layout().viewports).toEqual({ [ws]: { x: 1, y: 2, zoom: 1 }, [api.id]: { x: 5, y: 6, zoom: 0.5 } });
+    expect(e.connections()).toEqual([[b.ref.node, note.id].sort()]);
+
+    // Remover: encerra os agentes, tira notas e ligações; o aberto volta a ser outro.
+    await e.removeWorkspace(api.id);
+    expect(e.workspaces().map((w) => w.id)).toEqual([ws]);
+    expect(e.workspace).toBe(ws);
+    expect(e.notes.all()).toEqual([]);
+    expect(e.connections()).toEqual([]);
+    await expect(e.removeWorkspace(ws)).rejects.toThrow(/único workspace/);
+    await close(e);
+    const third = await open();
+    expect(third.daemon.nodes().map((n) => n.ref.ws)).toEqual([ws]);
+  });
+
+  it.skipIf(!hasGit())('andar = worktree do git num branch novo; recusa remover com mudanças e mantém o branch', async () => {
+    root = mkdtempSync(join(tmpdir(), 'regente-floor-'));
+    const repo = join(root, 'projeto');
+    mkdirSync(join(repo, 'app'), { recursive: true });
+    const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+    git('init', '-q');
+    writeFileSync(join(repo, 'app', 'a.txt'), 'a\n');
+    git('add', '.');
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'inicio');
+
+    const { daemon: d } = await open();
+    await expect(Promise.resolve().then(() => d.addWorkspace({ name: 'X', parent: d.workspace }))).rejects.toThrow(/pasta do projeto/);
+    d.updateWorkspace(d.workspace, { folder: join(repo, 'app') });
+    const floor = d.addWorkspace({ name: 'Correção do Login', parent: ws });
+    expect(floor).toMatchObject({ parent: ws, branch: 'regente/correcao-do-login', worktree: join(root, 'floors', floor.id) });
+    expect(floor.folder).toBe(join(root, 'floors', floor.id, 'app'));
+    expect(existsSync(join(floor.folder!, 'a.txt'))).toBe(true);
+    // Segundo andar com o mesmo nome: branch com sufixo.
+    expect(d.addWorkspace({ name: 'Correção do Login', parent: ws }).branch).toBe('regente/correcao-do-login-2');
+    expect(() => d.addWorkspace({ name: 'Y', parent: floor.id })).toThrow(/andar não tem andares/);
+    await expect(d.removeWorkspace(ws)).rejects.toThrow(/remova os andares/);
+
+    const agent = d.addFromPreset({ ws: floor.id, preset: 'fake', name: 'Dev' });
+    expect(agent.cwd).toBe(floor.folder);
+    writeFileSync(join(floor.folder!, 'novo.txt'), 'x');
+    await expect(d.removeWorkspace(floor.id)).rejects.toThrow(/mudanças não salvas/);
+    rmSync(join(floor.folder!, 'novo.txt'));
+    d.openWorkspace(floor.id);
+    expect(await d.removeWorkspace(floor.id)).toEqual({});
+    expect(existsSync(floor.worktree!)).toBe(false);
+    expect(git('branch', '--list', 'regente/correcao-do-login')).toContain('regente/correcao-do-login');
+    expect(d.workspace).toBe(ws);
+  });
+});
+
+function hasGit(): boolean {
+  try {
+    execFileSync('git', ['--version']);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 describe('sessão do Claude Code para retomar', () => {
   it('existe só se houver o .jsonl em projects/<pasta>/', () => {

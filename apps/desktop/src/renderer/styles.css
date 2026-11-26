@@ -19,6 +19,15 @@
   --shadow-float: 0 1px 2px rgb(0 0 0 / 8%), 0 6px 20px rgb(0 0 0 / 10%);
   --radius: 12px;
   --ui-font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  /* Cores dos workspaces (L7): legíveis com texto branco nos dois temas. */
+  --ws-0: #5b6bd5;
+  --ws-1: #2f9e8f;
+  --ws-2: #d9822b;
+  --ws-3: #c2417d;
+  --ws-4: #7b55c7;
+  --ws-5: #3a8fd1;
+  --ws-6: #5e9e3a;
+  --ws-7: #8a8f98;
   color-scheme: light;
 }
 
@@ -206,6 +215,214 @@ button.primary {
   background: var(--surface);
   box-shadow: var(--shadow-float);
   font-weight: 600;
+}
+
+/* ───────── workspaces e andares (L7) */
+
+.ws-switch {
+  border: 0;
+  cursor: pointer;
+  max-width: min(460px, calc(50vw - 220px));
+}
+
+.ws-switch:hover:not(:disabled),
+.ws-switch.open {
+  background: var(--surface-3);
+}
+
+.ws-chip {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--ws);
+  flex: none;
+}
+
+.ws-switch > * {
+  flex: none;
+  white-space: nowrap;
+}
+
+.ws-parent {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.ws-switch > .ws-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font: 500 11px/1 'Cascadia Mono', Consolas, monospace;
+  color: var(--muted);
+  background: var(--surface-2);
+  border-radius: 6px;
+  padding: 3px 6px;
+}
+
+.ws-switch > svg:last-child {
+  color: var(--muted);
+}
+
+.popover.ws-pop {
+  left: 12px;
+  transform: none;
+  z-index: 40;
+  width: 320px;
+}
+
+.app[data-platform='darwin'] .popover.ws-pop {
+  left: 82px;
+}
+
+.ws-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ws-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ws-colors {
+  display: flex;
+  gap: 6px;
+}
+
+.ws-color {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 6px;
+  border: 2px solid transparent;
+  background: var(--ws);
+}
+
+.ws-color.active {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--ws);
+}
+
+.ws-floor-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font: 12px/1.4 'Cascadia Mono', Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+.ws-floor-info > span:last-child {
+  color: var(--muted);
+}
+
+#ws-floor-new {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+}
+
+button.danger {
+  color: var(--danger);
+}
+
+button.danger:hover:not(:disabled) {
+  border-color: var(--danger);
+}
+
+.rail {
+  position: absolute;
+  left: 12px;
+  top: 60px;
+  max-height: calc(100% - 140px);
+  overflow-y: auto;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-float);
+  z-index: 25;
+}
+
+.rail-item {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: var(--ws);
+  color: #fff;
+  font-weight: 650;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+
+.rail-item.floor {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--ws) 22%, var(--surface));
+  color: var(--ws);
+}
+
+.rail-item:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.rail-item.active {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--ws);
+}
+
+.rail-item.add {
+  background: transparent;
+  color: var(--muted);
+  border: 1px dashed var(--border);
+}
+
+.rail-item.add:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.rail-dot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid var(--surface);
+  background: var(--accent);
+}
+
+.rail-dot.waiting {
+  background: var(--warn);
+}
+
+.rail-dot.busy {
+  animation: rail-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes rail-pulse {
+  50% {
+    opacity: 0.35;
+  }
 }
 
 .conn {

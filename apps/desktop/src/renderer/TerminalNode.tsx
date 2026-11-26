@@ -77,10 +77,14 @@ export function TerminalNode({ data, selected }: NodeProps<TermFlowNode>) {
 export function TerminalLayer({ onFocus }: { onFocus: (id: string) => void }) {
   const nodes = useNodes();
   const { x, y, zoom } = useViewport();
-  // Notas também tampam terminais que ficam atrás delas.
-  const stack = occlusion(nodes, zoom);
+  // Notas também tampam terminais que ficam atrás delas. Nós de outros workspaces não contam.
+  const stack = occlusion(
+    nodes.filter((n) => !n.hidden),
+    zoom,
+  );
   const terms = nodes.filter((n): n is TermFlowNode => n.type === 'terminal');
   // Ordem do DOM fixa (mover um xterm no DOM tira o foco do teclado); a pilha é por z-index.
+  // Terminais de outros workspaces continuam montados (a tela segue viva), só invisíveis.
   return (
     <div className="term-layer">
       {terms.map((n) => (
@@ -235,6 +239,8 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
     height: bodyH * zoom,
     zIndex: stack?.z,
     clipPath: stack?.clip,
+    // `visibility` e não `display: none`: o xterm continua medindo a fonte certo enquanto escondido.
+    ...(flow.hidden && { visibility: 'hidden' }),
   };
   const hostStyle: CSSProperties & Record<'--z', number> = {
     '--z': rz,

@@ -103,7 +103,7 @@ export function removeNoteFile(root: string, ws: string, note: string): void {
   rmSync(noteFile(root, ws, note), { force: true });
 }
 
-function atomicWrite(file: string, data: string): void {
+export function atomicWrite(file: string, data: string): void {
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, data);

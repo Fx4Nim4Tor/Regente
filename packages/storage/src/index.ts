@@ -30,3 +30,4 @@ export {
   readCanvas,
   writeCanvas,
 } from './canvas-file.ts';
+export { WorkspaceIndex, readWorkspaceIndex, workspaceIndexFile, writeWorkspaceIndex } from './workspace-index.ts';

@@ -20,12 +20,20 @@ export class NoteError extends Error {
 export class NoteStore {
   #notes = new Map<string, UiNote>();
   #listeners = new Set<(e: NoteEvent) => void>();
-  readonly #files: { root: string; ws: string } | null;
+  readonly #root: string | null;
+  readonly #defaultWs: () => string;
   readonly #now: () => Date;
 
-  constructor(files: { root: string; ws: string } | null, now: () => Date = () => new Date()) {
-    this.#files = files;
+  /** `root`: onde gravar os textos (nulo = só em memória). `defaultWs`: workspace de uma nota criada sem dizer qual. */
+  constructor(root: string | null, defaultWs: () => string, now: () => Date = () => new Date()) {
+    this.#root = root;
+    this.#defaultWs = defaultWs;
     this.#now = now;
+  }
+
+  /** Notas de um workspace. */
+  of(ws: string): UiNote[] {
+    return this.all().filter((n) => n.ws === ws);
   }
 
   all(): UiNote[] {
@@ -49,9 +57,10 @@ export class NoteStore {
   }
 
   /** Nota nova; título repetido ganha um número ("Nota 2"), para o título servir de endereço na CLI. */
-  add(input: { title?: string; text?: string; by?: string | null }): UiNote {
+  add(input: { ws?: string; title?: string; text?: string; by?: string | null }): UiNote {
     const note: UiNote = {
       id: newId('note'),
+      ws: input.ws ?? this.#defaultWs(),
       title: this.#uniqueTitle(input.title?.trim() || 'Nota'),
       text: input.text ?? '',
       updatedAt: this.#now().toISOString(),
@@ -65,8 +74,8 @@ export class NoteStore {
   }
 
   /** Recria uma nota salva (sem gravar de novo nem avisar: o daemon está subindo). */
-  restore(id: string, title: string): UiNote {
-    const note: UiNote = { id, title, text: this.#files ? readNoteText(this.#files.root, this.#files.ws, id) : '', updatedAt: this.#now().toISOString(), updatedBy: null };
+  restore(id: string, title: string, ws: string): UiNote {
+    const note: UiNote = { id, ws, title, text: this.#root ? readNoteText(this.#root, ws, id) : '', updatedAt: this.#now().toISOString(), updatedBy: null };
     this.#notes.set(id, note);
     return note;
   }
@@ -92,8 +101,17 @@ export class NoteStore {
   }
 
   remove(id: string): boolean {
+    const note = this.#notes.get(id);
+    if (!note) return false;
+    this.#notes.delete(id);
+    if (this.#root) removeNoteFile(this.#root, note.ws, id);
+    this.#emit({ type: 'removed', id });
+    return true;
+  }
+
+  /** Tira a nota da memória sem apagar o arquivo (workspace removido: os arquivos ficam no disco). */
+  forget(id: string): boolean {
     if (!this.#notes.delete(id)) return false;
-    if (this.#files) removeNoteFile(this.#files.root, this.#files.ws, id);
     this.#emit({ type: 'removed', id });
     return true;
   }
@@ -117,7 +135,7 @@ export class NoteStore {
   }
 
   #write(note: UiNote): void {
-    if (this.#files) writeNoteText(this.#files.root, this.#files.ws, note.id, note.text);
+    if (this.#root) writeNoteText(this.#root, note.ws, note.id, note.text);
   }
 
   #emit(e: NoteEvent): void {

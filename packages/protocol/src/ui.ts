@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MessageKind, MessageStatus, ReplyStatus } from './envelope.ts';
-import { MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, ThreadId } from './ids.ts';
+import { MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, ThreadId, WorkspaceId } from './ids.ts';
 import { NodeState } from './states.ts';
 
 /**
@@ -40,9 +40,32 @@ export const UiDrawing = z.strictObject({
 export type UiDrawing = z.infer<typeof UiDrawing>;
 export const MAX_DRAWINGS = 2000;
 
+/** Cores do trilho de workspaces (índice numa paleta da UI). */
+export const WORKSPACE_COLORS = 8;
+
+/**
+ * Workspace (L7): um canvas próprio, com seus agentes, notas e desenhos. Um **andar** é um
+ * workspace filho (`parent`) que trabalha numa cópia isolada do projeto: um worktree do git
+ * (`worktree`) num branch próprio (`branch`).
+ */
+export const UiWorkspace = z.strictObject({
+  id: WorkspaceId,
+  name: z.string().trim().min(1).max(60),
+  color: z.number().int().min(0).max(WORKSPACE_COLORS - 1),
+  /** Pasta do projeto: pasta padrão dos terminais novos e base dos andares. */
+  folder: z.string().max(4096).nullable(),
+  parent: WorkspaceId.nullable(),
+  branch: z.string().max(200).nullable(),
+  /** Raiz do worktree do andar (para removê-lo). */
+  worktree: z.string().max(4096).nullable(),
+});
+export type UiWorkspace = z.infer<typeof UiWorkspace>;
+
 /** Nota como a UI a vê (o texto vai inteiro: notas são pequenas). */
 export interface UiNote {
   id: string;
+  /** Workspace em que a nota está. */
+  ws: string;
   title: string;
   text: string;
   updatedAt: string;
@@ -62,6 +85,8 @@ export const UiParams = {
     rows: z.number().int().min(1).max(500),
   }),
   'node.add': z.strictObject({
+    /** Workspace do nó (padrão: o aberto). */
+    ws: WorkspaceId.optional(),
     preset: z.string().min(1).max(64),
     name: NodeName,
     cwd: z.string().max(4096).optional(),
@@ -73,15 +98,33 @@ export const UiParams = {
   'connection.remove': z.strictObject({ a: LayoutTarget, b: LayoutTarget }),
   /** Posição/tamanho dos nós e enquadramento, quando param de mudar; o daemon guarda para reabrir. */
   'layout.set': z.strictObject({
-    nodes: z.array(z.strictObject({ node: LayoutTarget, x: z.number().finite(), y: z.number().finite(), w: z.number().finite().positive(), h: z.number().finite().positive() })).max(500),
+    nodes: z.array(z.strictObject({ node: LayoutTarget, x: z.number().finite(), y: z.number().finite(), w: z.number().finite().positive(), h: z.number().finite().positive() })).max(1000),
+    /** Enquadramento do workspace `ws` (cada workspace guarda o seu). */
+    ws: WorkspaceId.optional(),
     viewport: z.strictObject({ x: z.number().finite(), y: z.number().finite(), zoom: z.number().finite().positive() }).nullable(),
   }),
   /** Nota nova na posição dada do canvas. */
-  'note.add': z.strictObject({ title: NoteTitle.optional(), x: z.number().finite(), y: z.number().finite() }),
+  'note.add': z.strictObject({ ws: WorkspaceId.optional(), title: NoteTitle.optional(), x: z.number().finite(), y: z.number().finite() }),
   'note.update': z.strictObject({ note: NoteId, title: NoteTitle.optional(), text: NoteText.optional() }),
   'note.remove': z.strictObject({ note: NoteId }),
-  /** Todos os desenhos do canvas (substitui a lista). */
-  'drawings.set': z.strictObject({ drawings: z.array(UiDrawing).max(MAX_DRAWINGS) }),
+  /** Todos os desenhos de um workspace (substitui a lista). */
+  'drawings.set': z.strictObject({ ws: WorkspaceId.optional(), drawings: z.array(UiDrawing).max(MAX_DRAWINGS) }),
+  /** Workspace novo; com `parent`, um andar dele (worktree do git num branch novo). */
+  'workspace.add': z.strictObject({
+    name: UiWorkspace.shape.name,
+    folder: z.string().max(4096).optional(),
+    parent: WorkspaceId.optional(),
+  }),
+  'workspace.update': z.strictObject({
+    ws: WorkspaceId,
+    name: UiWorkspace.shape.name.optional(),
+    color: UiWorkspace.shape.color.optional(),
+    folder: z.string().max(4096).nullable().optional(),
+  }),
+  /** Encerra os agentes e tira o workspace da lista; num andar, remove o worktree (o branch fica). */
+  'workspace.remove': z.strictObject({ ws: WorkspaceId }),
+  /** O workspace aberto na janela (volta aberto ao reabrir o app). */
+  'workspace.open': z.strictObject({ ws: WorkspaceId }),
 } as const;
 export type UiMethod = keyof typeof UiParams;
 export const UI_METHODS = Object.keys(UiParams) as UiMethod[];
@@ -89,6 +132,7 @@ export const UI_METHODS = Object.keys(UiParams) as UiMethod[];
 /** Um nó como a UI o vê. */
 export const UiNode = z.strictObject({
   id: NodeId,
+  ws: WorkspaceId,
   name: NodeName,
   preset: z.string(),
   role: z.string().nullable(),
@@ -141,10 +185,16 @@ export interface UiRect {
   h: number;
 }
 
-/** Layout salvo: por id de nó, e o enquadramento (nulo antes do primeiro uso). */
+export interface UiViewport {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+/** Layout salvo: por id de nó, e o enquadramento de cada workspace (ausente antes do primeiro uso). */
 export interface UiLayout {
   nodes: Record<string, UiRect>;
-  viewport: { x: number; y: number; zoom: number } | null;
+  viewports: Record<string, UiViewport>;
 }
 
 export interface UiSubscribeResult {
@@ -153,7 +203,11 @@ export interface UiSubscribeResult {
   connections: UiConnection[];
   layout: UiLayout;
   notes: UiNote[];
-  drawings: UiDrawing[];
+  /** Desenhos por workspace. */
+  drawings: Record<string, UiDrawing[]>;
+  workspaces: UiWorkspace[];
+  /** O workspace aberto. */
+  active: string;
 }
 
 /** Notificações do daemon para a UI. */
@@ -168,7 +222,9 @@ export type UiNotification =
   /** Lista inteira a cada mudança (são poucas). */
   | { method: 'connections'; params: { connections: UiConnection[] } }
   | { method: 'note'; params: { note: UiNote } }
-  | { method: 'note.removed'; params: { id: string } };
+  | { method: 'note.removed'; params: { id: string } }
+  /** Lista inteira a cada mudança (criar, renomear, remover, abrir). */
+  | { method: 'workspaces'; params: { workspaces: UiWorkspace[]; active: string } };
 
 export type UiParamsOf<M extends UiMethod> = z.infer<(typeof UiParams)[M]>;
 

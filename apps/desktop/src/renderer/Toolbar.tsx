@@ -25,7 +25,8 @@ export function Toolbar() {
   const addNote = () => {
     setTool('select');
     const c = rf.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
-    session.request('note.add', { x: Math.round(c.x - 140), y: Math.round(c.y - 120) }).catch((e: Error) => session.say(`não consegui criar a nota: ${e.message}`));
+    const ws = session.getState().active;
+    session.request('note.add', { ...(ws && { ws }), x: Math.round(c.x - 140), y: Math.round(c.y - 120) }).catch((e: Error) => session.say(`não consegui criar a nota: ${e.message}`));
   };
 
   const tool = (icon: IconName, title: string, extra: { active?: boolean; onClick?: () => void; label?: string } = {}) => (
@@ -72,7 +73,9 @@ export function Toolbar() {
 }
 
 function AddPopover({ onClose }: { onClose: () => void }) {
-  const { presets, defaultCwd } = useSession();
+  const { presets, defaultCwd, workspaces, active } = useSession();
+  // Pasta sugerida: a do projeto do workspace aberto (num andar, o worktree dele).
+  const wsFolder = workspaces.find((w) => w.id === active)?.folder;
   const [name, setName] = useState('');
   const [preset, setPreset] = useState('');
   const [cwd, setCwd] = useState('');
@@ -88,12 +91,13 @@ function AddPopover({ onClose }: { onClose: () => void }) {
   }, [onClose]);
 
   const current = presets.find((p) => p.id === (preset || presets[0]?.id));
-  const dir = cwd || defaultCwd;
+  const dir = cwd || wsFolder || defaultCwd;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!current) return;
     const params: Record<string, string> = { preset: current.id, name: name.trim() };
+    if (active) params['ws'] = active;
     if (current.needsCwd && dir.trim()) params['cwd'] = dir.trim();
     if (current.id === 'claude-code' && model) params['model'] = model;
     setBusy(true);
