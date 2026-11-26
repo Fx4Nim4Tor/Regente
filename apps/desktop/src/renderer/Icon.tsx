@@ -15,6 +15,8 @@ const PATHS = {
   minus: 'M5 12h14',
   folder: 'M3 6h6l2 2h10v11H3z',
   close: 'M6 6l12 12M18 6L6 18',
+  compose: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
+  send: 'M12 19V5M6 11l6-6 6 6',
 } as const;
 
 export type IconName = keyof typeof PATHS;

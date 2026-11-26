@@ -19,6 +19,7 @@ import {
 } from '@xyflow/react';
 import { activePairs, pairKey } from '../shared/model.ts';
 import { ChatPanel, type PairFilter } from './ChatPanel.tsx';
+import { Composer } from './Composer.tsx';
 import { Icon } from './Icon.tsx';
 import { NODE_H, NODE_W } from './canvas-layout.ts';
 import { TerminalLayer, TerminalNode, type TermFlowNode } from './TerminalNode.tsx';
@@ -144,6 +145,7 @@ function Shell() {
           <Background variant={BackgroundVariant.Dots} gap={22} size={1.6} color="var(--dot)" />
         </ReactFlow>
         <TerminalLayer onFocus={focus} />
+        <Composer />
         {s.nodes.length === 0 && (
           <p id="empty" className="empty">
             Nenhum agente ainda. Clique em <Icon name="terminal" size={15} /> na barra para criar um.

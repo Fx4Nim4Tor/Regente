@@ -182,6 +182,41 @@ describe('janela do Regente', () => {
     await page.locator('.msg', { hasText: 'só para o Dev' }).first().waitFor();
   });
 
+  it('compositor: @ vira chip, envia ao terminal, liga o mencionado; Ctrl+K e rascunho por terminal', async () => {
+    const page = await launch();
+    for (const n of ['Líder', 'Dev', 'Revisor']) await addNode(page, n, 'fakeagent');
+    await expect.poll(() => panel(page, 'Revisor').getAttribute('data-state'), { timeout: 20_000 }).toBe('idle');
+    await link(page, 'Líder', 'Revisor');
+
+    await page.click('button[aria-label="Prompt para Líder"]');
+    const input = page.locator('#composer-input');
+    await expect.poll(() => input.evaluate((e) => e === document.activeElement)).toBe(true);
+    await page.keyboard.type('revise com @');
+    // Ligados primeiro; os outros avisam que serão ligados.
+    expect(await page.locator('.mention-menu li .mention-name').allInnerTexts()).toEqual(['@Revisor', '@Dev']);
+    await page.keyboard.type('De');
+    expect(await page.locator('.mention-menu li').allInnerTexts()).toEqual([expect.stringContaining('liga ao enviar')]);
+    await page.keyboard.press('Enter');
+    expect(await input.locator('.chip.to-link').innerText()).toBe('@Dev');
+    await page.keyboard.type('agora');
+    await shot(page, 'compositor');
+    await page.keyboard.press('Enter');
+
+    await expect.poll(() => page.locator('#composer-input').count()).toBe(0);
+    await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(2);
+    await expect.poll(() => term(page, 'Líder').locator('.xterm-rows').innerText(), { timeout: 10_000 }).toContain('revise com @Dev agora');
+
+    // Ctrl+K dentro do terminal do Dev abre o compositor dele; o rascunho fica guardado.
+    await term(page, 'Dev').click();
+    await page.keyboard.press('Control+k');
+    await page.locator('.composer[aria-label="Prompt para Dev"]').waitFor();
+    await page.keyboard.type('rascunho');
+    await page.keyboard.press('Escape');
+    await expect.poll(() => page.locator('#composer-input').count()).toBe(0);
+    await page.click('button[aria-label="Prompt para Dev"]');
+    expect(await page.locator('#composer-input').innerText()).toBe('rascunho');
+  });
+
   it('reabrir o app devolve o mesmo canvas: agentes, ligação, posições, tamanho e zoom', async () => {
     let page = await launch();
     await addNode(page, 'Líder', 'fakeagent');

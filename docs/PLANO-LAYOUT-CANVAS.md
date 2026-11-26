@@ -153,6 +153,18 @@ Feita. Fechar e abrir o app devolve o mesmo canvas.
 
 Verificado: `pnpm check` (290 testes; novos: arquivo do canvas, reabrir o daemon com nós, ligações, layout e enquadramento, nó parado que não volta, nó impossível que vira aviso, detecção da sessão do Claude) e `pnpm test:e2e` (novo: criar, ligar, arrastar e dar zoom, fechar, abrir na mesma pasta de dados; volta tudo, com posições a menos de 2 px). **Não verificado:** a retomada real de uma conversa do Claude Code (o caminho do arquivo da sessão é o que observei no Claude Code; o teste usa um arquivo falso). A tela do terminal não é restaurada: o agente recomeça, e só a conversa do Claude Code continua.
 
+### Resultado da L5 (2026-11-26) [F]
+
+Feita. O painel de conversas deslizante já vinha da L1 (com o filtro por ligação da L3); a novidade é o **compositor de prompt**.
+
+- Abre pelo ícone de lápis no título do nó ou por **Ctrl+K** com o foco no terminal (o atalho não chega ao agente). Flutua sobre a parte de baixo do terminal, na camada de tela (fora do zoom), com cantos arredondados e botão azul redondo de enviar.
+- **`@` menciona outro agente** e vira um chip. A lista mostra os outros agentes vivos, os ligados primeiro; filtra pelo começo do nome, sem diferenciar acento nem maiúscula; setas, Enter/Tab e clique escolhem. Agente ainda não ligado aparece como "liga ao enviar" (chip tracejado): ao enviar, o Regente liga os dois, porque sem ligação o agente não conseguiria falar com ele (L3).
+- **Enviar** = colar o texto no terminal (respeitando o bracketed paste do TUI) e dar Enter 400 ms depois, como o adaptador do Claude Code já fazia. Chips viram `@Nome` no texto; Shift+Enter quebra a linha; colar no compositor entra só como texto.
+- **Rascunho por terminal**: fechar (Esc ou clique fora) guarda o que estava escrito; reabrir no mesmo terminal devolve.
+- Ficou de fora o `$` para prompts salvos (não há biblioteca de prompts ainda).
+
+Verificado: `pnpm check` (292 testes; novos de unidade para o `@` e a lista de agentes) e `pnpm test:e2e` (novo: lista com ligados primeiro, filtro, chip "liga ao enviar", envio aparece no terminal do Líder, Líder e Dev ficam ligados, Ctrl+K no terminal do Dev, rascunho volta). **Não verificado:** com o Claude Code real (o envio usa o mesmo caminho de colar + Enter que o M1 já provou, mas pelo compositor não testei) e IME/tecla morta dentro do compositor.
+
 L1 a L2 já dão a **aparência** do Maestri. L3 a L5 dão o **comportamento**. Quem quiser só "parecer", pode parar em L2 e ainda ter o hub funcionando.
 
 ## 6. Mudanças por pacote

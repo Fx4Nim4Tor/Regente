@@ -14,6 +14,7 @@ import { Terminal } from '@xterm/xterm';
 import type { UiNode } from '@regente/protocol';
 import { STATE_LOOK, describeNode } from '../shared/model.ts';
 import { FOOT_H, HEAD_H, MIN_H, MIN_W, NODE_H, NODE_W, occlusion, type Stacking } from './canvas-layout.ts';
+import { openComposer } from './composer-store.ts';
 import { Icon } from './Icon.tsx';
 import { session, useSession } from './session.ts';
 import { useTheme, xtermTheme } from './theme.ts';
@@ -43,6 +44,15 @@ export function TerminalNode({ data, selected }: NodeProps<TermFlowNode>) {
           <span className="dot" />
           <span className="panel-name">{n.name}</span>
           <span className="panel-preset">{preset}</span>
+          <button
+            className="icon-btn panel-compose nodrag"
+            title="Escrever um prompt (Ctrl+K no terminal)"
+            aria-label={`Prompt para ${n.name}`}
+            disabled={n.state === 'exited'}
+            onClick={() => openComposer(n.id)}
+          >
+            <Icon name="compose" size={14} />
+          </button>
           <button className="icon-btn panel-stop nodrag" title="Encerrar o processo deste agente" disabled={n.state === 'exited'} onClick={stop}>
             <Icon name="close" size={14} />
           </button>
@@ -169,6 +179,15 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
     // Teclado do humano vai para o daemon, que controla o rascunho e o PTY.
     term.onData((d) => session.input(id, d));
     term.onBinary((d) => session.input(id, d));
+    // Ctrl+K abre o compositor deste terminal em vez de ir para o agente.
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type === 'keydown' && e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        openComposer(id);
+        return false;
+      }
+      return true;
+    });
+    terminals.set(id, term);
     const detach = session.attach(id, {
       snapshot: (data) => {
         term.reset();
@@ -180,6 +199,7 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
     return () => {
       if (timer) clearTimeout(timer);
       detach();
+      if (terminals.get(id) === term) terminals.delete(id);
       live.current = null;
       term.dispose();
     };
@@ -228,3 +248,22 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
 }
 
 const fontAt = (zoom: number) => Math.max(3, FONT * zoom);
+
+/** Terminais montados, para o compositor escrever neles. */
+const terminals = new Map<string, Terminal>();
+
+/**
+ * Manda um prompt ao agente como se você o colasse e desse Enter: `paste` respeita o
+ * bracketed paste do TUI (linhas não viram Enter no meio). O Enter vai depois de uma
+ * pausa, como no adaptador do Claude Code (ele ignora um Enter colado junto do texto).
+ */
+export function typeInto(node: string, text: string): boolean {
+  const term = terminals.get(node);
+  if (!term) return false;
+  term.paste(text);
+  setTimeout(() => session.input(node, '\r'), ENTER_AFTER_PASTE_MS);
+  term.focus();
+  return true;
+}
+
+const ENTER_AFTER_PASTE_MS = 400;
