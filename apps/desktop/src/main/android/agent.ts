@@ -122,6 +122,18 @@ export class DeviceAgent {
     return this.#uiautomator();
   }
 
+  /** Troca o texto do campo com foco (só com o ajudante; falso se não deu). */
+  async setText(text: string): Promise<boolean> {
+    if (this.#broken) return false;
+    try {
+      await this.#ensure();
+      const r = await this.#ask({ op: 'settext', text });
+      return r['ok'] === true;
+    } catch {
+      return false;
+    }
+  }
+
   /** Esquece a falha e tenta o ajudante de novo na próxima leitura. */
   reset(): void {
     this.#broken = null;

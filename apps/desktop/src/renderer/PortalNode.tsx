@@ -263,6 +263,8 @@ async function runCommand(v: WebviewEl, c: PortalCommand): Promise<{ ok: boolean
     }
     case 'url':
       return { ok: true, output: `${v.getURL()}\n${v.getTitle()}` };
+    case 'android':
+      return { ok: false, output: 'este portal é um navegador, não um Android' };
     case 'back':
       if (!v.canGoBack()) return { ok: false, output: 'não há página anterior' };
       v.goBack();

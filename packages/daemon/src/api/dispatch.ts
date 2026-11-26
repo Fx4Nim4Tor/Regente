@@ -206,6 +206,7 @@ const HANDLERS: { [M in MethodName]: Handler<M> } = {
 
   'portal.do': async (ctx, c, p) => {
     const portal = portalFor(ctx, c, p.portal);
+    if (p.command.cmd === 'android' && portal.device !== 'android') throw new RpcFailure(RpcErrorCode.INVALID_PARAMS, `${portal.title} é um navegador, não um Android (use regente portal ${portal.title} ...)`);
     const r = await ctx.portalCommand(portal.id, p.command);
     return { portal: portalInfo(ctx.portals.get(portal.id) ?? portal), ok: r.ok, output: r.output };
   },

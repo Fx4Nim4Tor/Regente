@@ -997,11 +997,30 @@ describe('D: confirmação, chat, imagens e Android', () => {
         const t = Date.now();
         const d = (await page.evaluate((a) => (window as unknown as { regente: { android: { run(x: string, op: string): Promise<unknown> } } }).regente.android.run(a, 'dump'), avd)) as { via: string; nodes: unknown[] };
         timings.push(Date.now() - t);
+        if (d.via !== 'agent') console.warn(`[android] registro:\n${readFileSync(join(root!, 'run', 'android.log'), 'utf8')}`);
         expect(d.via).toBe('agent');
         expect(d.nodes.length).toBeGreaterThan(0);
       }
       console.warn(`[android] leitura da tela: ${timings.join(', ')} ms`);
       expect(Math.min(...timings)).toBeLessThan(1000);
+      // E4: comandos dos agentes. Cada ação devolve a tela nova; `type` troca o texto do campo.
+      const exec = async (script: string) => {
+        const t = Date.now();
+        const r = (await page.evaluate(([a, s]) => (window as unknown as { regente: { android: { run(x: string, op: string, arg: unknown): Promise<unknown> } } }).regente.android.run(a!, 'exec', { script: s }), [avd, script])) as { ok: boolean; output: string };
+        console.warn(`[android] ${script} → ${Date.now() - t} ms\n${r.output.split('\n').slice(0, 6).join('\n')}`);
+        expect(r.ok, r.output).toBe(true);
+        return r.output;
+      };
+      expect(await exec('launch settings')).toContain('com.android.settings');
+      const settings = await exec('read');
+      const search = settings.split('\n').find((l) => /search/i.test(l))?.match(/^\[(\d+)\]/)?.[1];
+      if (search) {
+        await exec(`tap ${search}`);
+        const typed = await exec(`type - "wifi"`);
+        expect(typed).toMatch(/wifi|Wi.?Fi/i);
+      }
+      await exec(`do 'key back; key back; home'`);
+
       // E2: tocar no ícone de um app pela tela do nó (toque pelo fluxo de entrada) abre o app.
       const run = (op: string) => page.evaluate(([a, o]) => (window as unknown as { regente: { android: { run(x: string, op: string): Promise<unknown> } } }).regente.android.run(a!, o!), [avd, op]);
       const icon = (texts as Array<{ text: string; x: number; y: number }>).find((t) => t.text === 'Play Store' || t.text === 'Chrome');

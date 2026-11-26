@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import {
   ExitCode,
@@ -60,6 +60,9 @@ export const USAGE = `regente ${REGENTE_VERSION} — talk to other agents throug
   regente portal <title|id> read|url|back|screenshot   (screenshot prints the PNG path)
   regente portal <title|id> click <css selector>
   regente portal <title|id> type <css selector> [text] [--stdin|--file F]
+  regente android [list]                          Android simulators connected to you
+  regente android [name] <command> [--quiet]      read | tap N | type N "text" | scroll down | key back | launch App
+                                                  | do 'tap 1; type 1 "x"; key enter' | screenshot ... (regente android help)
   regente debug [--json]
   regente hook <Event>          (internal: hooks pass JSON on stdin)
 
@@ -80,6 +83,21 @@ export function parseDuration(text: string): number {
 
 type Options = NonNullable<ParseArgsConfig['options']>;
 const TEXT_OPTS: Options = { stdin: { type: 'boolean' }, file: { type: 'string' } };
+
+/** Comandos do `regente android` (os mesmos de apps/desktop/src/main/android/commands.ts). */
+const ANDROID_COMMANDS = new Set([
+  'read', 'screen', 'tap', 'click', 'long', 'longpress', 'type', 'clear', 'key', 'press', 'back', 'home', 'recents', 'scroll', 'swipe',
+  'open', 'launch', 'start', 'apps', 'url', 'wait', 'sleep', 'install', 'rotate', 'screenshot', 'do', 'help', 'guide',
+]);
+
+/** Junta palavras num roteiro do Android, com aspas onde precisa. */
+function quoteArgs(args: string[]): string {
+  return args.map((a) => (a !== '' && /^[^\s"';\\]+$/.test(a) ? a : `"${a.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n')}"`)).join(' ');
+}
+
+function resolvePath(p: string): string {
+  return isAbsolute(p) ? p : resolve(process.cwd(), p);
+}
 const JSON_OPT: Options = { json: { type: 'boolean' } };
 
 function parse(args: string[], options: Options) {
@@ -272,6 +290,45 @@ const COMMANDS: Record<string, Command> = {
     if (values['json']) printJson(io, r);
     else if (r.ok) io.stdout(r.output.endsWith('\n') || r.output === '' ? r.output : `${r.output}\n`);
     if (!r.ok) throw new CliError(ExitCode.REMOTE_ERROR, `portal ${r.portal.title}: ${r.output}`);
+    return ExitCode.OK;
+  },
+
+  /**
+   * Simulador Android ligado a você (E4). O nome do aparelho é opcional quando só há um. Cada ação
+   * já devolve a tela nova; `do '<a>; <b>'` roda vários passos numa chamada.
+   */
+  async android(client, args, io) {
+    let quiet = false;
+    let json = false;
+    const words = args.filter((a) => {
+      if (a === '--quiet' || a === '-q') return !(quiet = true);
+      if (a === '--json') return !(json = true);
+      return true;
+    });
+    const r = await client.call('portal.list', {});
+    const androids = r.portals.filter((p) => p.device === 'android');
+    if (words.length === 0 || (words.length === 1 && words[0] === 'list')) {
+      if (json) printJson(io, { portals: androids });
+      else if (androids.length === 0) io.stdout('no Android connected to you (ask the human to connect one on the canvas)\n');
+      else for (const p of androids) io.stdout(`${p.title}\n`);
+      return ExitCode.OK;
+    }
+    // O primeiro argumento é o aparelho se não for um comando e houver mais depois dele.
+    let ref: string | undefined;
+    if (words.length > 1 && !ANDROID_COMMANDS.has(words[0]!.toLowerCase())) ref = words.shift();
+    if (!ref) {
+      if (androids.length === 0) throw new CliError(ExitCode.TARGET_NOT_FOUND, 'no Android connected to you (ask the human to connect one on the canvas)');
+      if (androids.length > 1) throw new CliError(ExitCode.USAGE, `several Androids are connected to you; say which: regente android <name> ${words.join(' ')} (${androids.map((p) => p.title).join(', ')})`);
+      ref = androids[0]!.id;
+    }
+    // Caminhos de arquivo relativos à pasta de quem chamou (o app roda em outra).
+    if (words[0]?.toLowerCase() === 'install' && words[1]) words[1] = resolvePath(words[1]);
+    const script = words[0]?.toLowerCase() === 'do' ? words.slice(1).join('; ') : quoteArgs(words);
+    const command: PortalCommand = quiet ? { cmd: 'android', script, quiet: true } : { cmd: 'android', script };
+    const res = await client.call('portal.do', { portal: ref, command });
+    if (json) printJson(io, res);
+    else io.stdout(res.output.endsWith('\n') || res.output === '' ? res.output : `${res.output}\n`);
+    if (!res.ok) throw new CliError(ExitCode.REMOTE_ERROR, `android ${res.portal.title}: the command failed (see above)`);
     return ExitCode.OK;
   },
 

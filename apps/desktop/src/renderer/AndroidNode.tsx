@@ -292,55 +292,45 @@ export function AndroidNode({ data, selected, width, height }: NodeProps<PortalF
   );
 }
 
-const run = (avd: string, op: string, arg?: unknown) => window.regente.android.run(avd, op, arg);
-
-/** Acha um texto na tela (como aparece, sem diferenciar maiúsculas) ou aceita "x,y" em pixels do aparelho. */
-async function target(avd: string, sel: string): Promise<{ x: number; y: number } | null> {
-  const xy = sel.match(/^\s*(\d+)\s*,\s*(\d+)\s*$/);
-  if (xy) return { x: Number(xy[1]), y: Number(xy[2]) };
-  const items = (await run(avd, 'read')) as Array<{ text: string; x: number; y: number }>;
-  const s = sel.trim().toLowerCase();
-  return items.find((i) => i.text.toLowerCase() === s) ?? items.find((i) => i.text.toLowerCase().includes(s)) ?? null;
-}
+/** Aspas para o roteiro (o mesmo formato de `quoteArgs` no processo principal). */
+const q = (s: string) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n')}"`;
 
 /**
- * Comandos dos agentes ligados a um Android (E3). Ficam registrados pelo App, não pelo nó: o agente
- * usa o aparelho mesmo com o workspace dele em outra aba (o nó não está montado). Liga o aparelho se
- * ainda estiver desligado.
+ * Comandos dos agentes ligados a um Android (E3/E4). Ficam registrados pelo App, não pelo nó: o
+ * agente usa o aparelho mesmo com o workspace dele em outra aba (o nó não está montado). Liga o
+ * aparelho se ainda estiver desligado. Tudo vira um roteiro executado no processo principal
+ * (`android/commands.ts`); os comandos de portal antigos (`click`, `type`...) também.
  */
 export async function runAndroid(avd: string, c: PortalCommand): Promise<{ ok: boolean; output: string }> {
   await window.regente.android.start(avd);
+  let script: string;
+  let quiet = false;
   switch (c.cmd) {
+    case 'android':
+      script = c.script;
+      quiet = !!c.quiet;
+      break;
     case 'open':
-      await run(avd, 'open', c.url);
-      return { ok: true, output: `aberto no Android: ${c.url}` };
+      script = `open ${q(c.url)}`;
+      break;
     case 'url':
-      return { ok: true, output: String(await run(avd, 'top')) };
+      script = 'url';
+      break;
     case 'back':
-      await window.regente.android.input(avd, { kind: 'key', key: 'GoBack' });
-      return { ok: true, output: 'voltou' };
+      script = 'back';
+      break;
     case 'screenshot':
-      return { ok: true, output: String(await run(avd, 'screenshot')) };
-    case 'read': {
-      const d = (await run(avd, 'dump')) as { pkg: string | null; nodes: Array<{ t?: string; d?: string; b: [number, number, number, number] }> };
-      const items = d.nodes.filter((n) => n.t || n.d).map((n) => `${n.t || n.d}\t(${Math.round((n.b[0] + n.b[2]) / 2)},${Math.round((n.b[1] + n.b[3]) / 2)})`);
-      return { ok: true, output: `${d.pkg ?? ''}\n\n${items.join('\n')}` };
-    }
-    case 'click': {
-      const t = await target(avd, c.selector);
-      if (!t) return { ok: false, output: `nada na tela com o texto "${c.selector}" (use regente portal … read para ver os textos, ou passe x,y)` };
-      await run(avd, 'tap', t);
-      return { ok: true, output: `tocou em ${t.x},${t.y}` };
-    }
-    case 'type': {
-      if (c.selector.trim() && c.selector.trim() !== '-') {
-        const t = await target(avd, c.selector);
-        if (!t) return { ok: false, output: `nada na tela com o texto "${c.selector}"` };
-        await run(avd, 'tap', t);
-        await new Promise((r) => setTimeout(r, 300));
-      }
-      await window.regente.android.input(avd, { kind: 'text', text: c.text });
-      return { ok: true, output: 'digitado' };
-    }
+      // A janela devolve só o base64 (o daemon salva o arquivo, como no navegador).
+      return { ok: true, output: String(await window.regente.android.run(avd, 'screenshot')) };
+    case 'read':
+      script = 'read';
+      break;
+    case 'click':
+      script = `tap ${q(c.selector)}`;
+      break;
+    case 'type':
+      script = `type ${c.selector.trim() === '-' ? '-' : q(c.selector)} ${q(c.text)}`;
+      break;
   }
+  return (await window.regente.android.run(avd, 'exec', { script, quiet })) as { ok: boolean; output: string };
 }

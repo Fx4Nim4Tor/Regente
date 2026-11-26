@@ -217,6 +217,42 @@ describe('regente portal (C4)', () => {
   });
 });
 
+describe('regente android (E4)', () => {
+  it('aparelho opcional quando só há um; roteiro com aspas; capturas viram arquivos; navegador recusa', async () => {
+    const phone = daemon.portals.add({ ws: WS, url: 'about:blank', title: 'Pixel', device: 'android', avd: 'Pixel_7' });
+    const site = daemon.portals.add({ ws: WS, url: 'https://exemplo.dev/', title: 'Loja' });
+    daemon.connect(tokens['Dev']!.node, phone.id);
+    daemon.connect(tokens['Dev']!.node, site.id);
+    const seen: unknown[] = [];
+    const off = daemon.portalBroker.addSink((req, portal, command) => {
+      seen.push({ portal, command });
+      const script = command.cmd === 'android' ? command.script : '';
+      const output = script === 'screenshot' ? `[[regente-image:${Buffer.from('JPG!').toString('base64')}]]` : script.startsWith('tap 9') ? 'error: nothing on screen matches "9"' : `tela depois de: ${script}`;
+      daemon.portalBroker.result(req, { ok: !script.startsWith('tap 9'), output });
+    });
+    try {
+      expect((await cli(['android'], agentEnv('Dev'))).out).toBe('Pixel\n');
+      expect((await cli(['android', 'list'], agentEnv('Líder'))).out).toMatch(/no Android connected/);
+      // Sem nome: o único Android ligado.
+      expect(await cli(['android', 'type', '1', 'olá mundo'], agentEnv('Dev'))).toMatchObject({ code: ExitCode.OK, out: 'tela depois de: type 1 "olá mundo"\n' });
+      expect(seen.at(-1)).toEqual({ portal: phone.id, command: { cmd: 'android', script: 'type 1 "olá mundo"' } });
+      // Com nome, --quiet e do.
+      await cli(['android', 'Pixel', 'do', 'tap 1; key enter', '--quiet'], agentEnv('Dev'));
+      expect(seen.at(-1)).toEqual({ portal: phone.id, command: { cmd: 'android', script: 'tap 1; key enter', quiet: true } });
+      const shot = await cli(['android', 'screenshot'], agentEnv('Dev'));
+      expect(readFileSync(shot.out.trim(), 'utf8')).toBe('JPG!');
+      expect(shot.out.trim()).toMatch(/\.png$|\.jpg$/);
+      const miss = await cli(['android', 'tap', '9'], agentEnv('Dev'));
+      expect(miss.code).toBe(ExitCode.REMOTE_ERROR);
+      expect(miss.out).toMatch(/nothing on screen matches/);
+      // Roteiro do Android num navegador: recusado antes de ir à janela.
+      expect((await cli(['android', 'Loja', 'read'], agentEnv('Dev'))).code).toBe(ExitCode.USAGE);
+    } finally {
+      off();
+    }
+  });
+});
+
 describe('regente attach (C5)', () => {
   it('só anexos ligados; texto sai direto, imagem dá o caminho; a cópia não depende do original', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'regente-anexo-'));

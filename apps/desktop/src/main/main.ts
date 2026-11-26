@@ -6,7 +6,7 @@
  * não abre janelas e não recebe permissões do Chromium. Os dados do Chromium
  * ficam em `<raiz>/electron`, junto com o resto do Regente.
  */
-import { existsSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, delimiter, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -18,7 +18,15 @@ import { AndroidManager, type AndroidInput } from './android.ts';
 
 const OUT = __dirname;
 
-const android = new AndroidManager(join(OUT, 'regente-agent.dex'));
+const android = new AndroidManager(join(OUT, 'regente-agent.dex'), (line) => {
+  // Registro do simulador em `<raiz>/run/android.log` (ajudante, boot, falhas).
+  try {
+    mkdirSync(join(regenteHome(), 'run'), { recursive: true });
+    appendFileSync(join(regenteHome(), 'run', 'android.log'), `${new Date().toISOString()} ${line}\n`);
+  } catch {
+    // sem registro
+  }
+});
 /** Raiz do repositório em desenvolvimento (`apps/desktop/out` → três acima). */
 const REPO = join(OUT, '..', '..', '..');
 const EXE = process.platform === 'win32' ? '.exe' : '';
@@ -246,6 +254,11 @@ if (!app.requestSingleInstanceLock()) {
           return android.screenshot(avd, arg === 'full');
         case 'dump':
           return android.dump(avd, typeof arg === 'number' ? arg : 300);
+        case 'exec': {
+          const { script, quiet } = (arg ?? {}) as { script?: unknown; quiet?: unknown };
+          if (typeof script !== 'string') throw new Error('pedido inválido');
+          return android.exec(avd, script, quiet === true);
+        }
         case 'read':
           return android.read(avd);
         case 'tap': {

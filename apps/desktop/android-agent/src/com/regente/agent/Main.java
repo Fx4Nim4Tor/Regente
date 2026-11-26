@@ -121,7 +121,22 @@ public final class Main {
     String op = req.optString("op");
     if ("ping".equals(op)) return new JSONObject().put("ok", true);
     if ("dump".equals(op)) return dump(req.optLong("idle", 300), req.optLong("timeout", 3000));
+    if ("settext".equals(op)) return setText(req.optString("text", ""));
     return new JSONObject().put("ok", false).put("error", "unknown op " + op);
+  }
+
+  /**
+   * Troca o texto do campo com foco de uma vez (ACTION_SET_TEXT): rápido, aceita qualquer
+   * caractere e substitui o que havia (digitar tecla a tecla só acrescenta).
+   */
+  private static JSONObject setText(String text) throws Exception {
+    AccessibilityNodeInfo root = ui.getRootInActiveWindow();
+    AccessibilityNodeInfo field = root == null ? null : root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+    if (field == null || !field.isEditable()) return new JSONObject().put("ok", false).put("error", "no focused text field");
+    android.os.Bundle args = new android.os.Bundle();
+    args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+    boolean done = field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+    return new JSONObject().put("ok", done);
   }
 
   private static JSONObject dump(long idle, long timeout) throws Exception {
@@ -152,10 +167,10 @@ public final class Main {
       res.put("pkg", String.valueOf(root.getPackageName()));
       walk(root, nodes, 0);
     }
-    // Diálogos de sistema e o teclado ficam em outras janelas: junta as que não são a ativa.
+    // Janelas de app que não são a ativa (um diálogo por cima, a outra metade da tela dividida).
+    // As do sistema (barra de status, de navegação) ficam de fora: só ruído para quem lê.
     for (AccessibilityWindowInfo w : windows) {
-      if (w.isActive() || w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
-      if (w.getType() != AccessibilityWindowInfo.TYPE_SYSTEM && w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+      if (w.isActive() || w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
       AccessibilityNodeInfo r = w.getRoot();
       if (r != null) walk(r, nodes, 0);
     }

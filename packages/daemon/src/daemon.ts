@@ -481,15 +481,23 @@ export class Daemon {
    * de tela volta como PNG em base64 e vira arquivo em `run/portal-shots/`; o agente recebe o caminho.
    */
   async portalCommand(portal: string, command: PortalCommand): Promise<PortalReply> {
-    const reply = await this.portalBroker.request(portal, command);
+    // Roteiros do Android podem ligar o aparelho, esperar textos (`wait`) ou instalar um app.
+    const reply = await this.portalBroker.request(portal, command, command.cmd === 'android' ? 180_000 : 30_000);
+    const save = (b64: string) => {
+      const dir = join(runDir(this.root), 'portal-shots');
+      mkdirSync(dir, { recursive: true });
+      // O Android manda a captura reduzida em JPEG (E3); o navegador, em PNG.
+      const file = join(dir, `${portal}-${Date.now()}-${++this.#shots}.${b64.startsWith('/9j/') ? 'jpg' : 'png'}`);
+      writeFileSync(file, Buffer.from(b64, 'base64'));
+      return file;
+    };
+    // Capturas dentro da saída de um roteiro do Android viram arquivos; o agente recebe o caminho.
+    if (command.cmd === 'android') return { ...reply, output: reply.output.replace(/\[\[regente-image:([A-Za-z0-9+/=]+)\]\]/g, (_, b64: string) => save(b64)) };
     if (command.cmd !== 'screenshot' || !reply.ok) return reply;
-    const dir = join(runDir(this.root), 'portal-shots');
-    mkdirSync(dir, { recursive: true });
-    // O Android manda a captura reduzida em JPEG (E3); o navegador, em PNG.
-    const file = join(dir, `${portal}-${Date.now()}.${reply.output.startsWith('/9j/') ? 'jpg' : 'png'}`);
-    writeFileSync(file, Buffer.from(reply.output, 'base64'));
-    return { ok: true, output: file };
+    return { ok: true, output: save(reply.output) };
   }
+
+  #shots = 0;
 
   /** Anexa um arquivo do computador ao workspace (C5), no ponto dado, com um tamanho pelo tipo. */
   addAttachment(input: { ws?: string | undefined; path: string; x: number; y: number }): UiAttachment {

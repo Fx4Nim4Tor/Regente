@@ -129,6 +129,11 @@ export const PortalCommand = z.discriminatedUnion('cmd', [
   z.strictObject({ cmd: z.literal('click'), selector: z.string().min(1).max(1000) }),
   z.strictObject({ cmd: z.literal('type'), selector: z.string().min(1).max(1000), text: z.string().max(20_000) }),
   z.strictObject({ cmd: z.literal('back') }),
+  /**
+   * Só no Android (E4): um roteiro de comandos (`tap 3; type 1 "oi"; key enter`), com a tela nova
+   * no fim. `quiet` não lê a tela depois das ações.
+   */
+  z.strictObject({ cmd: z.literal('android'), script: z.string().trim().min(1).max(20_000), quiet: z.boolean().optional() }),
 ]);
 export type PortalCommand = z.infer<typeof PortalCommand>;
 

@@ -20,6 +20,7 @@ import * as loader from '@grpc/proto-loader';
 import { nativeImage } from 'electron';
 import { Adb } from './android/adb.ts';
 import { DeviceAgent, type UiDump } from './android/agent.ts';
+import { DeviceSession, runScript, type Device } from './android/commands.ts';
 import { alive, consoleCommand, killTree, listAvds, quickBoot, runningEmulators, sdkDir } from './android/emulator.ts';
 
 export { sdkDir };
@@ -173,9 +174,14 @@ export class AndroidManager {
   readonly #dexPath: string;
   #adbTcp: Adb | null = null;
   #agents = new Map<string, DeviceAgent>();
+  /** Última tela lida por aparelho (para `tap 3` e "screen unchanged"). */
+  #sessions = new Map<string, DeviceSession>();
 
-  constructor(dexPath: string) {
+  readonly #log: (line: string) => void;
+
+  constructor(dexPath: string, log: (line: string) => void = () => {}) {
     this.#dexPath = dexPath;
+    this.#log = log;
   }
 
   #ctor: grpc.ServiceClientConstructor | null = null;
@@ -293,7 +299,12 @@ export class AndroidManager {
     }
     // Já sobe o ajudante no aparelho (leva alguns segundos logo depois do boot), para a primeira
     // leitura de um agente não esperar por ele.
-    if (!this.#agents.has(emu.serial)) void this.#agent(emu).dump(0).catch(() => {});
+    if (!this.#agents.has(emu.serial)) {
+      this.#log(`${avd} pronto (${emu.proc ? `boot, vídeo ${this.#gpu}` : 'já estava ligado'}) em ${emu.serial}`);
+      void this.#agent(emu)
+        .dump(0)
+        .catch((e: unknown) => this.#log(`primeira leitura falhou: ${e instanceof Error ? e.message : String(e)}`));
+    }
     return emu.lcd;
   }
 
@@ -315,6 +326,7 @@ export class AndroidManager {
     emu.closeInput();
     this.#agents.get(emu.serial)?.close();
     this.#agents.delete(emu.serial);
+    this.#sessions.delete(avd);
     emu.client.close();
     if (emu.exited) return;
     const pid = emu.pid;
@@ -419,6 +431,39 @@ export class AndroidManager {
     }
   }
 
+  /**
+   * Comandos dos agentes (E4): um roteiro (`tap 3; type 1 "oi"`) com a tela nova no fim. Ver
+   * `android/commands.ts`.
+   */
+  async exec(avd: string, script: string, quiet = false): Promise<{ ok: boolean; output: string }> {
+    const emu = this.#need(avd);
+    let ses = this.#sessions.get(avd);
+    if (!ses) this.#sessions.set(avd, (ses = new DeviceSession()));
+    const dev: Device = {
+      width: emu.lcd.width,
+      height: emu.lcd.height,
+      dump: (idle) => this.dump(avd, idle),
+      tap: (x, y, hold) => this.tap(avd, x, y, hold),
+      swipe: async (x1, y1, x2, y2, ms) => {
+        const steps = Math.max(4, Math.round(ms / 16));
+        for (let i = 0; i <= steps; i++) {
+          emu.send(touch(Math.round(x1 + ((x2 - x1) * i) / steps), Math.round(y1 + ((y2 - y1) * i) / steps), true));
+          await new Promise((r) => setTimeout(r, ms / steps));
+        }
+        emu.send(touch(x2, y2, false));
+        // Deixa a rolagem assentar antes da leitura.
+        await new Promise((r) => setTimeout(r, 250));
+      },
+      key: async (name) => emu.send({ key_event: { eventType: 'keypress', key: name } }),
+      text: async (text) => emu.send({ key_event: { eventType: 'keypress', text } }),
+      setText: (text) => this.#agent(emu).setText(text),
+      shell: (command, timeoutMs) => this.shell(avd, command, timeoutMs),
+      push: (local, remote) => this.#adbClient().push(emu.serial, local, remote),
+      screenshot: (full) => this.screenshot(avd, full),
+    };
+    return runScript(dev, ses, script, { quiet });
+  }
+
   /** Textos visíveis na tela, com o centro de cada um (formato da D5). */
   async read(avd: string): Promise<Array<{ text: string; x: number; y: number }>> {
     const d = await this.dump(avd);
@@ -428,7 +473,7 @@ export class AndroidManager {
   #agent(emu: Emulator): DeviceAgent {
     let a = this.#agents.get(emu.serial);
     if (!a) {
-      a = new DeviceAgent(this.#adbClient(), emu.serial, this.#dexPath, (l) => console.error(`[android] ${l}`));
+      a = new DeviceAgent(this.#adbClient(), emu.serial, this.#dexPath, this.#log);
       this.#agents.set(emu.serial, a);
     }
     return a;
