@@ -111,6 +111,17 @@ function createWindow(): void {
       plugins: true,
     },
   });
+  // Windows: ao fixar na barra de tarefas pela janela aberta, o atalho fixado usa estes dados
+  // (nome, ícone e como reabrir). Sem eles, o Windows grava "Electron" e o ícone que tiver em cache.
+  if (process.platform === 'win32' && app.isPackaged) {
+    win.setAppDetails({
+      appId: 'Regente',
+      appIconPath: join(OUT, 'icon.ico'),
+      appIconIndex: 0,
+      relaunchCommand: `"${process.execPath}"`,
+      relaunchDisplayName: 'Regente',
+    });
+  }
   win.once('ready-to-show', () => win?.show());
   win.on('closed', () => (win = null));
   void win.loadFile(join(OUT, 'renderer', 'index.html'));
