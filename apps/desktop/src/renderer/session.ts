@@ -7,7 +7,7 @@
  * se ligar; sem isso a primeira tela do agente se perderia.
  */
 import { useSyncExternalStore } from 'react';
-import type { PortalCommand, UiConnection, UiDrawing, UiHelloResult, UiLayout, UiNode, UiNote, UiNotification, UiPortal, UiPreset, UiSubscribeResult, UiWorkspace } from '@regente/protocol';
+import type { PortalCommand, UiAttachment, UiConnection, UiDrawing, UiHelloResult, UiLayout, UiNode, UiNote, UiNotification, UiPortal, UiPreset, UiSubscribeResult, UiWorkspace } from '@regente/protocol';
 import { UiClient, type ClientStatus, type Connection, type SocketLike } from '../shared/client.ts';
 import { MessageLog, type MessageView } from '../shared/model.ts';
 
@@ -21,6 +21,9 @@ declare global {
       saveTemplate(name: string, text: string): Promise<string | null>;
       openTemplate(): Promise<{ name: string; text: string } | null>;
       capturePortal(id: number): Promise<string>;
+      pickFiles(): Promise<string[]>;
+      pathForFile(file: File): string;
+      openAttachment(ws: string, id: string, name: string): Promise<string>;
       setPortalDevice(id: number, device: string, landscape: boolean, reload?: boolean): Promise<boolean>;
     };
   }
@@ -42,6 +45,7 @@ export interface SessionState {
   layout: UiLayout | null;
   notes: UiNote[];
   portals: UiPortal[];
+  attachments: UiAttachment[];
   /** Desenhos por workspace, como vieram na assinatura (depois, só a janela os muda). */
   drawings: Record<string, UiDrawing[]>;
   workspaces: UiWorkspace[];
@@ -72,6 +76,7 @@ class Session {
     layout: null,
     notes: [],
     portals: [],
+    attachments: [],
     drawings: {},
     workspaces: [],
     active: null,
@@ -196,6 +201,7 @@ class Session {
       layout: state.layout,
       notes: state.notes,
       portals: state.portals,
+      attachments: state.attachments,
       drawings: state.drawings,
       workspaces: state.workspaces,
       active: state.active,
@@ -246,6 +252,15 @@ class Session {
       }
       case 'portal.removed':
         this.#set({ portals: this.#state.portals.filter((x) => x.id !== n.params.id) });
+        break;
+      case 'attachment': {
+        const a = n.params.attachment;
+        const has = this.#state.attachments.some((x) => x.id === a.id);
+        this.#set({ attachments: has ? this.#state.attachments.map((x) => (x.id === a.id ? a : x)) : [...this.#state.attachments, a] });
+        break;
+      }
+      case 'attachment.removed':
+        this.#set({ attachments: this.#state.attachments.filter((x) => x.id !== n.params.id) });
         break;
       case 'portal.command':
         void this.#runPortal(n.params.req, n.params.portal, n.params.command);

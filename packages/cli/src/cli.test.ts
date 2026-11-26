@@ -217,6 +217,35 @@ describe('regente portal (C4)', () => {
   });
 });
 
+describe('regente attach (C5)', () => {
+  it('só anexos ligados; texto sai direto, imagem dá o caminho; a cópia não depende do original', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'regente-anexo-'));
+    try {
+      const md = join(dir, 'Requisitos.md');
+      writeFileSync(md, '# Login\n- e-mail e senha\n');
+      writeFileSync(join(dir, 'tela.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      const req = daemon.attachments.add({ ws: WS, path: md });
+      const img = daemon.attachments.add({ ws: WS, path: join(dir, 'tela.png') });
+      daemon.attachments.add({ ws: WS, path: md }); // outro anexo, não ligado
+      daemon.connect(tokens['Dev']!.node, req.id);
+      daemon.connect(tokens['Dev']!.node, img.id);
+      writeFileSync(md, 'mudou depois'); // o anexo é uma cópia
+
+      const list = (await cli(['attach'], agentEnv('Dev'))).out;
+      expect(list).toMatch(/^Requisitos\.md\ttext\t25 bytes\t.+Requisitos\.md\ntela\.png\timage\t4 bytes\t.+tela\.png\n$/);
+      expect((await cli(['attach', 'list'], agentEnv('Líder'))).out).toBe('no connected attachments\n');
+      expect(await cli(['attach', 'read', 'requisitos.md'], agentEnv('Dev'))).toMatchObject({ code: ExitCode.OK, out: '# Login\n- e-mail e senha\n' });
+      const pic = await cli(['attach', 'read', 'tela.png'], agentEnv('Dev'));
+      expect(pic.out.trim()).toBe(daemon.attachments.pathOf(img));
+      expect(pic.err).toMatch(/image file/);
+      expect(readFileSync(pic.out.trim())).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      expect((await cli(['attach', 'read', 'Requisitos.md'], agentEnv('Líder'))).code).toBe(ExitCode.TARGET_NOT_FOUND);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('códigos de saída e erros', () => {
   it.each<[string, string[], ExitCode]>([
     ['alvo inexistente', ['ask', 'Ninguém', 'x', '--no-wait'], ExitCode.TARGET_NOT_FOUND],

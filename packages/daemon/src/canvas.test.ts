@@ -197,6 +197,52 @@ describe('modelo de workspace (C3)', () => {
   });
 });
 
+describe('anexos e portais (C4, C5)', () => {
+  it('voltam ao reabrir, entram no modelo (anexo pequeno embutido) e a ligação vale', async () => {
+    root = mkdtempSync(join(tmpdir(), 'regente-anexos-'));
+    const src = join(root, 'specs.txt');
+    writeFileSync(src, 'especificação');
+    const first = await open();
+    const d = first.daemon;
+    const dev = d.addFromPreset({ preset: 'fake', name: 'Dev' });
+    const a = d.addAttachment({ path: src, x: 10, y: 20 });
+    expect(a).toMatchObject({ name: 'specs.txt', kind: 'text', size: Buffer.byteLength('especificação') });
+    const portal = d.addPortal({ x: 0, y: 0, w: 800, h: 560, url: 'https://exemplo.dev/', device: 'iphone' });
+    d.connect(dev.ref.node, a.id);
+    d.connect(dev.ref.node, portal.id);
+    await close(d);
+
+    const second = await open();
+    const e = second.daemon;
+    expect(second.warnings).toEqual([]);
+    expect(e.attachments.all()).toEqual([a]);
+    expect(e.attachments.readText(a)).toBe('especificação');
+    expect(e.portals.all()).toEqual([portal]);
+    expect(e.layout().nodes[a.id]).toEqual({ x: 10, y: 20, w: 420, h: 340 });
+    expect(e.connections()).toHaveLength(2);
+
+    const t = e.exportWorkspace(ws);
+    expect(t.attachments).toEqual([{ ref: 'f1', name: 'specs.txt', kind: 'text', data: Buffer.from('especificação').toString('base64'), layout: { x: 10, y: 20, w: 420, h: 340 } }]);
+    expect(t.portals).toEqual([expect.objectContaining({ ref: 'p1', url: 'https://exemplo.dev/', device: 'iphone' })]);
+    const { workspace } = e.importWorkspace(t, { name: 'Cópia' });
+    const copy = e.attachments.of(workspace.id)[0]!;
+    expect(copy.id).not.toBe(a.id);
+    expect(e.attachments.readText(copy)).toBe('especificação');
+    expect(e.portals.of(workspace.id)).toEqual([expect.objectContaining({ url: 'https://exemplo.dev/', device: 'iphone' })]);
+
+    // Apagar o anexo apaga a cópia e as ligações.
+    const file = e.attachments.pathOf(a);
+    e.attachments.remove(a.id);
+    expect(existsSync(file)).toBe(false);
+    expect(e.connections().some(([x, y]) => x === a.id || y === a.id)).toBe(false);
+  });
+
+  it('modelo não escreve anexo fora da pasta dele', () => {
+    const base = { kind: 'regente-workspace', v: 1, name: 'X', color: 0, agents: [], notes: [], connections: [], drawings: [], viewport: null };
+    expect(() => parseTemplate(JSON.stringify({ ...base, attachments: [{ ref: 'f1', name: '..\\..\\evil.txt', kind: 'text', data: '' }] }))).toThrow(/nome de arquivo inválido/);
+  });
+});
+
 describe('workspaces (L7)', () => {
   it('cada workspace tem seus nós, notas, desenhos e enquadramento; tudo volta ao reabrir, no workspace aberto', async () => {
     root = mkdtempSync(join(tmpdir(), 'regente-ws-'));

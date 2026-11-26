@@ -52,6 +52,9 @@ export const USAGE = `regente ${REGENTE_VERSION} — talk to other agents throug
   regente note [list] [--json]                    notes connected to you on the canvas
   regente note read <title|id> [--json]
   regente note write|append <title|id> [text] [--stdin|--file F]
+  regente attach [list] [--json]                  files attached to the canvas and connected to you
+  regente attach read <name|id>                   text files: prints the text; images/PDFs: prints the path
+  regente attach path <name|id>
   regente portal [list] [--json]                  browser portals connected to you on the canvas
   regente portal <title|id> open <url>
   regente portal <title|id> read|url|back|screenshot   (screenshot prints the PNG path)
@@ -186,6 +189,34 @@ const COMMANDS: Record<string, Command> = {
       return ExitCode.OK;
     }
     throw new CliError(ExitCode.USAGE, `unknown note command: ${sub} (list, read, write, append)`);
+  },
+
+  /** Anexos (arquivos) ligados a você (C5): list, read, path. */
+  async attach(client, args, io) {
+    const [sub = 'list', ...rest] = args;
+    const { values, positionals } = parse(rest, JSON_OPT);
+    if (sub === 'list') {
+      const r = await client.call('attach.list', {});
+      if (values['json']) printJson(io, r);
+      else if (r.attachments.length === 0) io.stdout('no connected attachments\n');
+      else for (const a of r.attachments) io.stdout(`${a.name}\t${a.kind}\t${a.size} bytes\t${a.path}\n`);
+      return ExitCode.OK;
+    }
+    if (sub === 'read' || sub === 'path') {
+      const ref = positionals.join(' ');
+      if (!ref) throw new CliError(ExitCode.USAGE, `usage: regente attach ${sub} <name|id>`);
+      const r = await client.call('attach.read', { attachment: ref });
+      if (values['json']) printJson(io, r);
+      else if (sub === 'path') io.stdout(`${r.attachment.path}\n`);
+      else if (r.text !== null) io.stdout(r.text.endsWith('\n') || r.text === '' ? r.text : `${r.text}\n`);
+      else {
+        // Imagem, PDF etc.: o agente abre pelo caminho (o Claude Code lê imagens e PDFs).
+        io.stdout(`${r.attachment.path}\n`);
+        io.stderr(`[regente] ${r.attachment.name} is a ${r.attachment.kind} file; open it from the path above\n`);
+      }
+      return ExitCode.OK;
+    }
+    throw new CliError(ExitCode.USAGE, `unknown attach command: ${sub} (list, read, path)`);
   },
 
   /** Portais (navegadores) ligados a você (C4). */

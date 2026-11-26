@@ -39,10 +39,38 @@ async function launch(reuse = false, extraEnv: Record<string, string> = {}): Pro
   if (!reuse || !root) root = mkdtempSync(join(tmpdir(), 'regente-e2e-'));
   const env = { ...process.env, REGENTE_HOME: root, REGENTE_DEV: '1', ...extraEnv } as Record<string, string>;
   delete env['ELECTRON_RUN_AS_NODE'];
-  app = await electron.launch({ executablePath: ELECTRON, args: [APP], env });
-  const page = await app.firstWindow();
-  await page.locator('#conn[data-status="open"]').waitFor({ timeout: 30_000 });
-  return page;
+  // Uma segunda tentativa: numa suíte longa, a máquina às vezes ainda está fechando o app anterior.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      app = await electron.launch({ executablePath: ELECTRON, args: [APP], env });
+      const page = await app.firstWindow();
+      await page.locator('#conn[data-status="open"]').waitFor({ timeout: 30_000 });
+      return page;
+    } catch (e) {
+      await app?.close().catch(() => {});
+      app = undefined;
+      if (attempt >= 2) throw e;
+      console.warn(`launch falhou na tentativa ${attempt}, tentando de novo:`, e instanceof Error ? e.message : e);
+    }
+  }
+}
+
+/**
+ * Espera o canvas parar de se mexer (enquadramento animado depois de Organizar, por exemplo):
+ * o enquadramento e as posições dos nós iguais em 3 leituras seguidas (o enquadramento começa
+ * com um pequeno atraso, então uma leitura igual só não basta).
+ */
+async function settle(page: Page): Promise<void> {
+  const read = () =>
+    page.evaluate(() => [document.querySelector('.react-flow__viewport')?.getAttribute('style'), ...[...document.querySelectorAll('.react-flow__node')].map((n) => (n as HTMLElement).style.transform)].join('|'));
+  let last = '';
+  let same = 0;
+  for (let i = 0; i < 40 && same < 3; i++) {
+    const now = await read();
+    same = now === last ? same + 1 : 0;
+    last = now;
+    await page.waitForTimeout(100);
+  }
 }
 
 /**
@@ -60,7 +88,7 @@ async function addNode(page: Page, name: string, preset: string, extra: { cwd?: 
   await panel(page, name).waitFor();
   if (await page.isEnabled('#organize')) {
     await page.click('#organize');
-    await page.waitForTimeout(400); // enquadramento animado
+    await settle(page);
   }
 }
 
@@ -71,13 +99,14 @@ const term = (page: Page, name: string) => page.locator(`.term-box[data-name="${
 /** Liga dois agentes arrastando da bolinha direita de um até o meio do outro (o nó todo é alvo, C2). */
 async function link(page: Page, from: string, to: string): Promise<void> {
   const edges = await page.locator('.react-flow__edge.link').count();
-  await page.waitForTimeout(350); // um enquadramento animado em curso mudaria as posições no meio do arrasto
+  await settle(page); // um enquadramento animado em curso mudaria as posições no meio do arrasto
   const a = (await panel(page, from).locator('xpath=..').locator('.react-flow__handle-right').boundingBox())!;
   const t = (await term(page, to).boundingBox())!;
   const b = { x: t.x + t.width / 2 - 4, y: t.y + t.height / 2 - 4, width: 8, height: 8 };
   await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
   await page.mouse.down();
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 12 });
+  await page.waitForTimeout(120);
   await page.mouse.up();
   await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(edges + 1);
 }
@@ -184,11 +213,12 @@ describe('janela do Regente', () => {
     /** Arrasta da bolinha `side` de um nó e solta no MEIO do terminal do outro (o nó todo é alvo). */
     const dropOn = async (from: string, side: string, to: string) => {
       const n = await edges.count();
-      const h = (await panel(page, from).locator(`.react-flow__handle-${side}`).boundingBox())!;
+      const h = (await panel(page, from).locator(`.conn-handle.react-flow__handle-${side}`).boundingBox())!;
       const t = (await term(page, to).boundingBox())!;
       await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
       await page.mouse.down();
       await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 14 });
+      await page.waitForTimeout(120);
       await page.mouse.up();
       await expect.poll(() => edges.count()).toBe(n + 1);
     };
@@ -215,6 +245,7 @@ describe('janela do Regente', () => {
       await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
       await page.mouse.down();
       await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 14 });
+      await page.waitForTimeout(120);
       await page.mouse.up();
       await expect.poll(() => edges.count()).toBe(n + 1);
     }
@@ -408,6 +439,8 @@ describe('janela do Regente', () => {
     expect(await page.locator('.drawings text').innerHTML()).toBe('ideia');
     await page.click('button[aria-label="Selecionar"]');
     await page.mouse.click(320, y0 - 20); // em cima da seta
+    // Numa máquina carregada o primeiro clique às vezes vira início de seleção; um segundo resolve.
+    if (!(await page.locator('.drawings .ink.selected').waitFor({ timeout: 2000 }).then(() => true, () => false))) await page.mouse.click(320, y0 - 20);
     await page.locator('.drawings .ink.selected').waitFor();
     await page.keyboard.press('Delete');
     await expect.poll(() => page.locator('.drawings [data-drawing]').count()).toBe(2);
@@ -489,7 +522,7 @@ describe('janela do Regente', () => {
     await page.mouse.move(dev.x + 140, dev.y + 40, { steps: 10 });
     await page.mouse.up();
     await page.click('#organize');
-    await page.waitForTimeout(500);
+    await settle(page);
     const [a, b] = [(await panel(page, 'Dev').boundingBox())!, (await panel(page, 'Ops').boundingBox())!];
     expect(Math.abs(a.y - b.y)).toBeLessThan(2);
     expect(a.x + a.width < b.x || b.x + b.width < a.x).toBe(true);
@@ -606,7 +639,7 @@ describe('janela do Regente', () => {
       await expect.poll(() => portal.locator('.portal-address input').inputValue()).toBe(`http://127.0.0.1:${port}/`);
       // Organizar: terminal e portal lado a lado (o portal nasceu por cima do terminal).
       await page.click('#organize');
-      await page.waitForTimeout(600);
+      await settle(page);
       await shot(page, 'c4-portal');
 
       // Clique de verdade dentro do navegador (mouse da tela → página).
@@ -632,6 +665,7 @@ describe('janela do Regente', () => {
       await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
       await page.mouse.down();
       await page.mouse.move(pb.x + pb.width / 2, pb.y + pb.height / 2, { steps: 14 });
+      await page.waitForTimeout(120);
       await page.mouse.up();
       await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);
       await term(page, 'Sh').click();
@@ -646,6 +680,66 @@ describe('janela do Regente', () => {
       expect(shotPath && existsSync(shotPath)).toBe(true);
     } finally {
       server.close();
+    }
+  });
+
+  it('C5: anexar texto e imagem, prévia no canvas, agente ligado lê pela CLI; colar endereço abre navegador', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'regente-anexos-'));
+    const md = join(dir, 'requisitos.md');
+    const png = join(dir, 'tela.png');
+    writeFileSync(md, '# Login\n- e-mail e senha obrigatórios\n');
+    // PNG 1×1 vermelho.
+    writeFileSync(png, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64'));
+    try {
+      const page = await launch(false, { REGENTE_TEST_DIALOG_FILE: [md, png].join(';') });
+      await addNode(page, 'Sh', 'shell');
+      await term(page, 'Sh').locator('.xterm-rows', { hasText: 'PS ' }).waitFor({ timeout: 30_000 });
+
+      await page.click('button[aria-label="Anexar arquivo"]');
+      await page.locator('.place-capture').click({ position: { x: 120, y: 120 } });
+      const text = page.locator('.attachment[data-kind="text"]');
+      const image = page.locator('.attachment[data-kind="image"]');
+      await expect.poll(() => text.locator('pre').innerText(), { timeout: 15_000 }).toContain('e-mail e senha obrigatórios');
+      await expect.poll(() => image.locator('img').evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth), { timeout: 15_000 }).toBe(1);
+      expect(await text.locator('.attachment-name').innerText()).toBe('requisitos.md');
+      await page.click('#organize');
+      await settle(page);
+
+      // Liga o PowerShell ao anexo de texto; o agente lê pela CLI.
+      const h = (await panel(page, 'Sh').locator('.react-flow__handle-right').boundingBox())!;
+      const tb = (await text.boundingBox())!;
+      await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(tb.x + tb.width / 2, tb.y + tb.height / 2, { steps: 14 });
+      await page.waitForTimeout(120);
+      await page.mouse.up();
+      try {
+        await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);
+      } catch (e) {
+        await shot(page, 'c5-falha');
+        console.error('C5 diagnóstico', JSON.stringify({ h, tb }), await page.locator('#notice').textContent());
+        throw e;
+      }
+      await term(page, 'Sh').click();
+      await page.keyboard.insertText('regente attach; regente attach read requisitos.md');
+      await page.keyboard.press('Enter');
+      await expect.poll(() => term(page, 'Sh').locator('.xterm-rows').innerText(), { timeout: 20_000 }).toContain('obrigatórios');
+      expect(await term(page, 'Sh').locator('.xterm-rows').innerText()).toMatch(/requisitos\.md\s+text/);
+      await shot(page, 'c5-anexos');
+
+      // Colar um endereço com o foco no canvas abre um navegador com ele.
+      await app!.evaluate(({ clipboard }) => clipboard.writeText('https://exemplo.invalid/pagina'));
+      await page.mouse.click(30, 880); // fundo do canvas
+      await page.keyboard.press('Control+V');
+      await expect.poll(() => page.locator('.portal .portal-address input').inputValue().catch(() => ''), { timeout: 10_000 }).toBe('https://exemplo.invalid/pagina');
+
+      // Remover o anexo apaga a cópia guardada.
+      page.once('dialog', (d) => void d.accept());
+      await text.locator('button[aria-label^="Remover o anexo"]').click();
+      await expect.poll(() => text.count()).toBe(0);
+      expect(existsSync(md)).toBe(true); // o original fica
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

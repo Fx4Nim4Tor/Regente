@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { MAX_DRAWINGS, NodeId, NodeName, NoteId, NoteTitle, PortalDeviceId, PortalId, PortalUrl, UiDrawing } from '@regente/protocol';
+import { AttachmentId, AttachmentKind, MAX_DRAWINGS, NodeId, NodeName, NoteId, NoteTitle, PortalDeviceId, PortalId, PortalUrl, UiDrawing } from '@regente/protocol';
 import { workspaceDir } from './paths.ts';
 
 /**
@@ -47,7 +47,17 @@ export const SavedPortal = z.strictObject({
 });
 export type SavedPortal = z.infer<typeof SavedPortal>;
 
-const Linkable = z.union([NodeId, NoteId, PortalId]);
+/** Anexo (C5): o arquivo fica em `attachments/<id>/<nome>`; aqui, o que o descreve e o lugar. */
+export const SavedAttachment = z.strictObject({
+  id: AttachmentId,
+  name: z.string().min(1).max(200),
+  kind: AttachmentKind,
+  size: z.number().int().nonnegative(),
+  layout: SavedRect.optional(),
+});
+export type SavedAttachment = z.infer<typeof SavedAttachment>;
+
+const Linkable = z.union([NodeId, NoteId, PortalId, AttachmentId]);
 
 export const CanvasFile = z.strictObject({
   schemaVersion: z.literal(CANVAS_SCHEMA_VERSION),
@@ -61,6 +71,8 @@ export const CanvasFile = z.strictObject({
   drawings: z.array(UiDrawing).max(MAX_DRAWINGS).default([]),
   // C4.
   portals: z.array(SavedPortal).max(200).default([]),
+  // C5.
+  attachments: z.array(SavedAttachment).max(500).default([]),
 });
 export type CanvasFile = z.output<typeof CanvasFile>;
 /** Para gravar: notas e desenhos podem faltar. */
@@ -110,6 +122,12 @@ export function readNoteText(root: string, ws: string, note: string): string {
 
 export function writeNoteText(root: string, ws: string, note: string, text: string): void {
   atomicWrite(noteFile(root, ws, note), text);
+}
+
+/** Pasta de um anexo: `workspaces/<ws>/attachments/<id>/` (o arquivo guarda o nome original). */
+export function attachmentDir(root: string, ws: string, attachment: string): string {
+  if (!AttachmentId.safeParse(attachment).success) throw new Error(`id de anexo inválido: ${JSON.stringify(attachment)}`);
+  return join(workspaceDir(root, ws), 'attachments', attachment);
 }
 
 export function removeNoteFile(root: string, ws: string, note: string): void {

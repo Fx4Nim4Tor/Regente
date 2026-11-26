@@ -60,6 +60,12 @@ The human can connect sticky notes to you on the canvas (plans, TODOs, decisions
 - \`regente note append <title> "<text>"\` adds a line; \`regente note write <title> --stdin\`
   replaces the whole note. Keep notes short and current; the human reads them too.
 
+## Attached files
+
+The human can attach files (images, PDFs, text, code) to the canvas and connect them to you.
+- \`regente attach\` lists them with their paths; \`regente attach read <name>\` prints a text file.
+- For images and PDFs, \`read\` prints the path: open that file to look at it.
+
 ## Browser portals
 
 The human can connect a browser portal (a web page, optionally as a phone) to you.

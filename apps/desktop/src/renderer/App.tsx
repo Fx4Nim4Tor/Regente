@@ -7,7 +7,7 @@
  * workspace aberto ficam `hidden`. Assim os terminais deles continuam vivos (o xterm guarda
  * a tela e segue recebendo bytes) e trocar de workspace é instantâneo.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import {
   Background,
   BackgroundVariant,
@@ -32,7 +32,8 @@ import { DrawCapture, DrawingLayer } from './Drawings.tsx';
 import { FloatingEdge } from './Links.tsx';
 import { NoteNode, type NoteFlowNode } from './NoteNode.tsx';
 import { PlaceCapture } from './Placement.tsx';
-import { takeNote, takePortal, takeTerminal } from './placement-store.ts';
+import { attachFiles, expectPortal, takeAttachment, takeNote, takePortal, takeTerminal } from './placement-store.ts';
+import { AttachmentNode, type AttachmentFlowNode } from './AttachmentNode.tsx';
 import { PORTAL_H, PORTAL_W, PortalNode, type PortalFlowNode } from './PortalNode.tsx';
 import { useTool } from './tool-store.ts';
 import { pickDrawing } from '../shared/drawing.ts';
@@ -44,13 +45,28 @@ import { NewWorkspace, WorkspaceMenu, WorkspaceRail, WorkspaceSwitch } from './W
 import { session, useSession } from './session.ts';
 import { useTheme } from './theme.ts';
 
-const nodeTypes = { terminal: TerminalNode, note: NoteNode, portal: PortalNode };
+const nodeTypes = { terminal: TerminalNode, note: NoteNode, portal: PortalNode, attachment: AttachmentNode };
 const edgeTypes = { floating: FloatingEdge };
 
-type CanvasNode = TermFlowNode | NoteFlowNode | PortalFlowNode;
+type CanvasNode = TermFlowNode | NoteFlowNode | PortalFlowNode | AttachmentFlowNode;
 const NOTE_W = 280;
 const NOTE_H = 240;
 const NO_DRAWINGS: UiDrawing[] = [];
+
+/** Tamanho de um anexo novo (o daemon usa o mesmo). */
+const ATTACHMENT_SIZE = {
+  image: { w: 360, h: 300 },
+  pdf: { w: 440, h: 560 },
+  text: { w: 420, h: 340 },
+  other: { w: 280, h: 140 },
+} as const;
+
+/** Navegador novo com o endereço dado (URL arrastada ou colada no canvas, C5). */
+function openPortalAt(url: string, at: { x: number; y: number }, ws: string | null): void {
+  const rect = { x: Math.round(at.x), y: Math.round(at.y), w: PORTAL_W, h: PORTAL_H };
+  if (ws) expectPortal(ws, rect);
+  session.request('portal.add', { ...(ws && { ws }), ...rect, url }).catch((e: Error) => session.say(`não consegui abrir o endereço: ${e.message}`));
+}
 
 /** Espera o arrasto/zoom parar antes de mandar o layout ao daemon. */
 const LAYOUT_DEBOUNCE_MS = 400;
@@ -124,9 +140,47 @@ function Shell() {
         const r = s.layout?.nodes[portal.id] ?? takePortal(portal.ws) ?? { x: 120, y: 120, w: PORTAL_W, h: PORTAL_H };
         return { id: portal.id, type: 'portal', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data: { portal } };
       });
-      return [...terms, ...notes, ...portals];
+      const files = s.attachments.map((attachment): AttachmentFlowNode => {
+        const hidden = attachment.ws !== active;
+        const was = old.get(attachment.id);
+        if (was?.type === 'attachment') return { ...was, hidden, selected: !hidden && !!was.selected, data: { attachment } };
+        const size = ATTACHMENT_SIZE[attachment.kind];
+        const r = s.layout?.nodes[attachment.id] ?? { ...(takeAttachment(attachment.ws) ?? { x: 120, y: 120 }), ...size };
+        return { id: attachment.id, type: 'attachment', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data: { attachment } };
+      });
+      return [...terms, ...notes, ...portals, ...files];
     });
-  }, [s.nodes, s.notes, s.portals, s.layout, active, rf]);
+  }, [s.nodes, s.notes, s.portals, s.attachments, s.layout, active, rf]);
+
+  // Arrastar arquivos para o canvas anexa (C5); arrastar ou colar um endereço abre um navegador.
+  const onDrop = useCallback(
+    (e: ReactDragEvent) => {
+      const files = [...e.dataTransfer.files];
+      const url = e.dataTransfer.getData('text/uri-list').split('\n')[0]?.trim() || e.dataTransfer.getData('text/plain').trim();
+      if (!files.length && !/^https?:\/\//i.test(url)) return;
+      e.preventDefault();
+      const at = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+      const ws = activeRef.current;
+      if (files.length) {
+        attachFiles(files.map((f) => window.regente.pathForFile(f)).filter(Boolean), at, (m, p) => session.request(m, p), ws, (t) => session.say(t));
+        return;
+      }
+      openPortalAt(url, at, ws);
+    },
+    [rf],
+  );
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if ((e.target as Element).closest?.('input, textarea, select, [contenteditable="true"], .xterm')) return;
+      const text = e.clipboardData?.getData('text/plain').trim() ?? '';
+      if (!/^https?:\/\/\S+$/i.test(text)) return;
+      e.preventDefault();
+      const c = rf.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
+      openPortalAt(text, { x: c.x - PORTAL_W / 2, y: c.y - PORTAL_H / 2 }, activeRef.current);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [rf]);
 
   const visibleNodes = useMemo(() => s.nodes.filter((n) => n.ws === active), [s.nodes, active]);
 
@@ -176,16 +230,19 @@ function Shell() {
         const terms = chosen.filter((n): n is TermFlowNode => n.type === 'terminal');
         const notes = chosen.filter((n): n is NoteFlowNode => n.type === 'note');
         const portals = chosen.filter((n): n is PortalFlowNode => n.type === 'portal');
+        const files = chosen.filter((n): n is AttachmentFlowNode => n.type === 'attachment');
         const what = [
           terms.length && `${terms.length} ${terms.length === 1 ? 'agente' : 'agentes'} (o processo será encerrado)`,
           notes.length && `${notes.length} ${notes.length === 1 ? 'nota' : 'notas'}`,
           portals.length && `${portals.length} ${portals.length === 1 ? 'navegador' : 'navegadores'}`,
+          files.length && `${files.length} ${files.length === 1 ? 'anexo' : 'anexos'}`,
         ]
           .filter(Boolean)
           .join(' e ');
         if (!confirm(`Remover ${what}?`)) return;
         for (const t of terms) session.request('node.remove', { node: t.id }).catch((err: Error) => session.say(`não consegui remover ${t.data.node.name}: ${err.message}`));
         for (const n of notes) session.request('note.remove', { note: n.id }).catch((err: Error) => session.say(`não consegui apagar a nota: ${err.message}`));
+        for (const f of files) session.request('attachment.remove', { attachment: f.id }).catch((err: Error) => session.say(`não consegui remover o anexo: ${err.message}`));
         for (const p of portals) session.request('portal.remove', { portal: p.id }).catch((err: Error) => session.say(`não consegui fechar o navegador: ${err.message}`));
       }
       if (picked) {
@@ -339,7 +396,7 @@ function Shell() {
 
   return (
     <div className="app" data-platform={window.regente.platform} data-rail={rail}>
-      <div className="canvas">
+      <div className="canvas" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
         <DrawingLayer drawings={drawings} draft={draft} selected={picked} />
         <ReactFlow
           nodes={flowNodes}
@@ -414,7 +471,7 @@ function Shell() {
       {rail && <WorkspaceRail onNew={() => setPop((p) => (p === 'new' ? null : 'new'))} />}
 
       <ChatPanel open={chat} filter={filter} onFilter={setFilter} />
-      <ZoomControls onOrganize={organize} canOrganize={visibleNodes.length + s.notes.filter((n) => n.ws === active).length + s.portals.filter((p) => p.ws === active).length > 1} />
+      <ZoomControls onOrganize={organize} canOrganize={visibleNodes.length + s.notes.filter((n) => n.ws === active).length + s.portals.filter((p) => p.ws === active).length + s.attachments.filter((a) => a.ws === active).length > 1} />
     </div>
   );
 }

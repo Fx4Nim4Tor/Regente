@@ -23,7 +23,7 @@ export function Toolbar() {
   }, []);
 
   // Terminal e nota: primeiro escolher o lugar no canvas (C2); o formulário do terminal abre ali.
-  const toggle = (t: 'place-terminal' | 'place-note' | 'place-portal') => {
+  const toggle = (t: 'place-terminal' | 'place-note' | 'place-portal' | 'place-attachment') => {
     setTerminalPlacement(null);
     setTool(current === t ? 'select' : t);
   };
@@ -46,7 +46,7 @@ export function Toolbar() {
         {tool('select', 'Selecionar', { active: current === 'select', onClick: () => setTool('select') })}
         {tool('terminal', 'Novo terminal', { onClick: () => toggle('place-terminal'), active: current === 'place-terminal' || !!placing })}
         {tool('note', 'Nova nota', { onClick: () => toggle('place-note'), active: current === 'place-note' })}
-        {tool('clip', 'Anexar')}
+        {tool('clip', 'Anexar arquivo', { onClick: () => toggle('place-attachment'), active: current === 'place-attachment' })}
         {tool('select', 'Texto', { label: 'Aa', active: current === 'text', onClick: () => setTool('text') })}
         {tool('pencil', 'Desenhar', { active: drawing, onClick: () => setTool(drawing ? 'select' : 'pen') })}
         {tool('globe', 'Novo navegador (portal)', { onClick: () => toggle('place-portal'), active: current === 'place-portal' })}

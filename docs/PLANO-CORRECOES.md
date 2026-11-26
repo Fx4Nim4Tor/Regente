@@ -255,3 +255,34 @@ e resposta, captura vira arquivo, seletor inexistente, app fechado —, endereç
 dentro da página, iPhone com 393 px e user agent, volta ao computador, PowerShell ligado ao portal lê,
 clica e captura pela CLI real). **Não verificado:** sites reais da internet (só servidor local), login com
 cookies, e com Claude Code real usando o portal.
+
+### C5 (2026-11-26) [F]
+
+Feita.
+
+- **Anexar** (botão do clipe; clique onde fica e escolha os arquivos) ou **arrastar arquivos** para o canvas.
+  O arquivo é copiado para `workspaces/<ws>/attachments/<id>/` (mudar ou apagar o original não muda o
+  anexo; remover o anexo apaga só a cópia). Até 50 MB.
+- **Prévia:** imagem; PDF no visualizador do Chromium; texto e código (as primeiras 60 mil letras); outros
+  tipos mostram o nome e "Abrir no programa padrão" (também no cabeçalho de todos).
+- **Agentes ligados leem:** `regente attach` (lista com o caminho), `regente attach read <nome>` (texto) e,
+  para imagem/PDF, o caminho, que o agente abre (o Claude Code lê imagens e PDFs). Mesma regra das notas.
+- **Endereço vira navegador:** colar um endereço `http(s)://` com o foco no canvas, ou arrastar um link para
+  ele, abre um portal com a página.
+- Os arquivos chegam à janela por um protocolo próprio (`regente-file://`) que serve só arquivos de anexo
+  (ids conferidos, nome sem pasta) e só na sessão da janela do app: as páginas dos portais não alcançam.
+- No modelo exportado (C3), anexos de até 1 MB vão embutidos (3 MB no total); maiores ficam de fora.
+  Importar um modelo não escreve fora da pasta do anexo (nome com `\` ou `..` é recusado).
+
+Também nesta etapa, para o e2e parar de oscilar numa máquina carregada: o modo celular do portal passou a
+usar o protocolo do DevTools (a emulação do Electron se perdia ao recarregar; agora vale entre navegações
+e emula toque); o alvo "nó inteiro" das ligações fica sempre montado (só recebe o mouse durante uma
+ligação), então um arrasto rápido não termina antes de ele existir.
+
+Verificado: `pnpm check` (314 testes; novos: CLI dos anexos — só ligados, texto, caminho da imagem, cópia
+independente do original —, anexos e portais voltando ao reabrir, embutidos no modelo e recriados,
+apagar remove a cópia e as ligações, nome perigoso recusado) e `pnpm test:e2e` (12 passaram em duas rodadas
+seguidas; novo: anexar texto e imagem, prévia carregada, PowerShell ligado lista e lê pela CLI, colar
+endereço abre navegador, remover apaga a cópia e mantém o original). **Não verificado:** PDF (a prévia
+depende do visualizador do Chromium; não houve PDF no teste) e arrastar arquivos do Explorer de verdade (o
+Playwright não arrasta arquivos do sistema; o caminho é o mesmo do botão).

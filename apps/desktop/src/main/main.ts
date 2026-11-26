@@ -9,8 +9,9 @@
 import { existsSync } from 'node:fs';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, delimiter, join } from 'node:path';
-import { BrowserWindow, app, dialog, ipcMain, session, webContents, type IpcMainInvokeEvent } from 'electron';
-import { PORTAL_DEVICES, type PortalDevice } from '@regente/protocol';
+import { pathToFileURL } from 'node:url';
+import { BrowserWindow, app, dialog, ipcMain, net, protocol, session, shell, webContents, type IpcMainInvokeEvent } from 'electron';
+import { AttachmentId, PORTAL_DEVICES, WorkspaceId, type PortalDevice } from '@regente/protocol';
 import { TEMPLATE_MAX_BYTES, regenteHome } from '@regente/storage';
 import { DaemonSupervisor } from './daemon-process.ts';
 
@@ -52,6 +53,21 @@ const OVERLAY = {
 } as const;
 const TITLE_H = 40;
 
+/**
+ * Anexos (C5): `regente-file://f/<ws>/<id>/<nome>` serve só arquivos dentro de
+ * `<raiz>/workspaces/<ws>/attachments/<id>/` (ids conferidos, nome sem pasta).
+ */
+const FILE_SCHEME = 'regente-file';
+// corsEnabled: a página do app (file://) lê a prévia de texto com fetch. O esquema só é atendido na
+// sessão da janela do app: as páginas dos portais (outra sessão) não chegam aos anexos.
+protocol.registerSchemesAsPrivileged([{ scheme: FILE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
+
+function attachmentPath(ws: unknown, id: unknown, name: unknown): string | null {
+  if (!WorkspaceId.safeParse(ws).success || !AttachmentId.safeParse(id).success || typeof name !== 'string') return null;
+  if (!name || name.includes('/') || name.includes('\\') || name === '.' || name === '..') return null;
+  return join(root, 'workspaces', ws as string, 'attachments', id as string, name);
+}
+
 /** Sessão (cookies, cache) dos portais, separada da janela do app. */
 const PORTAL_PARTITION = 'persist:regente-portal';
 const isWebUrl = (u: string) => u === 'about:blank' || /^https?:\/\//i.test(u);
@@ -88,6 +104,8 @@ function createWindow(): void {
       spellcheck: false,
       // Portais (C4): navegador no canvas. Cada <webview> é conferido em will-attach-webview.
       webviewTag: true,
+      // Visualizador de PDF do Chromium, para os anexos (C5).
+      plugins: true,
     },
   });
   win.once('ready-to-show', () => win?.show());
@@ -149,6 +167,29 @@ if (!app.requestSingleInstanceLock()) {
       const wc = webContents.fromId(id);
       return wc && wc.getType() === 'webview' && wc.hostWebContents === win?.webContents ? wc : null;
     };
+    protocol.handle(FILE_SCHEME, async (req) => {
+      const [ws, id, name] = new URL(req.url).pathname.split('/').filter(Boolean).map(decodeURIComponent);
+      const file = attachmentPath(ws, id, name);
+      if (!file || !existsSync(file)) return new Response('não encontrado', { status: 404 });
+      const res = await net.fetch(pathToFileURL(file).toString());
+      const headers = new Headers(res.headers);
+      headers.set('access-control-allow-origin', '*');
+      return new Response(res.body, { status: res.status, headers });
+    });
+    ipcMain.handle('regente:pick-files', async (e) => {
+      if (!fromApp(e) || !win) return [];
+      // Testes (só em desenvolvimento): o arquivo vem do ambiente em vez do diálogo nativo.
+      const test = process.env['REGENTE_DEV'] === '1' ? process.env['REGENTE_TEST_DIALOG_FILE'] : undefined;
+      if (test) return test.split(delimiter).filter(Boolean);
+      const r = await dialog.showOpenDialog(win, { title: 'Anexar arquivos', properties: ['openFile', 'multiSelections'] });
+      return r.canceled ? [] : r.filePaths;
+    });
+    // Abre o anexo no programa padrão do sistema (só arquivos de anexo; clique seu no botão "Abrir").
+    ipcMain.handle('regente:open-attachment', async (e, ws: unknown, id: unknown, name: unknown) => {
+      const file = fromApp(e) ? attachmentPath(ws, id, name) : null;
+      if (!file || !existsSync(file)) return 'anexo não encontrado';
+      return shell.openPath(file);
+    });
     ipcMain.handle('regente:portal-capture', async (e, id: unknown) => {
       const wc = portalContents(e, id);
       if (!wc) throw new Error('portal não encontrado');
@@ -156,24 +197,23 @@ if (!app.requestSingleInstanceLock()) {
     });
     // Aparelho do portal: user agent e tela de celular; com `reload`, recarrega aqui mesmo, depois
     // de aplicar, para a página já nascer com a largura certa (sem corrida com a janela).
-    ipcMain.handle('regente:portal-device', (e, id: unknown, device: unknown, landscape: unknown, reload: unknown) => {
+    // Pelo protocolo do DevTools (como o modo dispositivo do Chrome): vale para as próximas
+    // navegações também (a emulação do Electron se perdia ao recarregar) e emula toque.
+    ipcMain.handle('regente:portal-device', async (e, id: unknown, device: unknown, landscape: unknown, reload: unknown) => {
       const wc = portalContents(e, id);
       if (!wc || typeof device !== 'string' || !Object.hasOwn(PORTAL_DEVICES, device)) return false;
       const d = PORTAL_DEVICES[device as PortalDevice];
+      if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
+      const cdp = (method: string, params: Record<string, unknown> = {}) => wc.debugger.sendCommand(method, params);
       if (!d.mobile) {
-        wc.disableDeviceEmulation();
-        wc.setUserAgent(desktopUserAgent(wc.getUserAgent()));
+        await cdp('Emulation.clearDeviceMetricsOverride');
+        await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
+        await cdp('Emulation.setUserAgentOverride', { userAgent: desktopUserAgent(app.userAgentFallback) });
       } else {
         const [width, height] = landscape === true ? [d.height, d.width] : [d.width, d.height];
-        wc.setUserAgent(d.ua);
-        wc.enableDeviceEmulation({
-          screenPosition: 'mobile',
-          screenSize: { width, height },
-          viewPosition: { x: 0, y: 0 },
-          deviceScaleFactor: 0,
-          viewSize: { width, height },
-          scale: 1,
-        });
+        await cdp('Emulation.setUserAgentOverride', { userAgent: d.ua });
+        await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: true, screenWidth: width, screenHeight: height });
+        await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
       }
       if (reload === true) wc.reload();
       return true;

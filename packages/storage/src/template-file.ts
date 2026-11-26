@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { MAX_DRAWINGS, NOTE_MAX_CHARS, NodeName, NoteTitle, PortalDeviceId, PortalUrl, UiDrawing, UiWorkspace } from '@regente/protocol';
+import { AttachmentKind, MAX_DRAWINGS, NOTE_MAX_CHARS, NodeName, NoteTitle, PortalDeviceId, PortalUrl, UiDrawing, UiWorkspace } from '@regente/protocol';
 import { SavedRect, SavedViewport } from './canvas-file.ts';
 
 /**
@@ -15,7 +15,11 @@ export const TEMPLATE_KIND = 'regente-workspace';
 export const TEMPLATE_MAX_BYTES = 5 * 1024 * 1024;
 
 /** Referência local do arquivo (`a1`, `n1`…), só para as ligações. */
-const Ref = z.string().regex(/^[anp][0-9]{1,4}$/);
+const Ref = z.string().regex(/^[anpf][0-9]{1,4}$/);
+
+/** Anexos embutidos no modelo: até 1 MB cada e 3 MB no total (o resto fica de fora). */
+export const TEMPLATE_ATTACHMENT_MAX = 1024 * 1024;
+export const TEMPLATE_ATTACHMENTS_TOTAL = 3 * 1024 * 1024;
 
 export const TemplateAgent = z.strictObject({
   ref: Ref,
@@ -41,6 +45,20 @@ export const TemplatePortal = z.strictObject({
   layout: SavedRect.optional(),
 });
 
+export const TemplateAttachment = z.strictObject({
+  ref: Ref,
+  // Só o nome: sem pasta (\ ou /) nem "." / "..", para não escrever fora da pasta do anexo.
+  name: z
+    .string()
+    .min(1)
+    .max(200)
+    .refine((n) => !n.includes('/') && !n.includes('\\') && n !== '.' && n !== '..', 'nome de arquivo inválido'),
+  kind: AttachmentKind,
+  /** Conteúdo em base64. */
+  data: z.string().max(Math.ceil((TEMPLATE_ATTACHMENT_MAX * 4) / 3) + 4),
+  layout: SavedRect.optional(),
+});
+
 export const TemplateFile = z.strictObject({
   kind: z.literal(TEMPLATE_KIND),
   v: z.literal(TEMPLATE_VERSION),
@@ -50,6 +68,8 @@ export const TemplateFile = z.strictObject({
   notes: z.array(TemplateNote).max(500),
   /** C4; modelos antigos não têm. */
   portals: z.array(TemplatePortal).max(200).default([]),
+  /** C5; modelos antigos não têm. */
+  attachments: z.array(TemplateAttachment).max(100).default([]),
   connections: z.array(z.tuple([Ref, Ref])).max(5000),
   drawings: z.array(UiDrawing).max(MAX_DRAWINGS),
   viewport: SavedViewport.nullable(),
@@ -72,7 +92,7 @@ export function parseTemplate(text: string): TemplateFile {
     const issue = parsed.error.issues[0];
     throw new Error(`modelo inválido${issue ? ` (${issue.path.join('.')}: ${issue.message})` : ''}`);
   }
-  const all = [...parsed.data.agents, ...parsed.data.notes, ...parsed.data.portals].map((x) => x.ref);
+  const all = [...parsed.data.agents, ...parsed.data.notes, ...parsed.data.portals, ...parsed.data.attachments].map((x) => x.ref);
   const refs = new Set(all);
   if (refs.size !== all.length) throw new Error('modelo inválido: referência repetida');
   for (const [a, b] of parsed.data.connections) if (!refs.has(a) || !refs.has(b)) throw new Error('modelo inválido: ligação para item inexistente');

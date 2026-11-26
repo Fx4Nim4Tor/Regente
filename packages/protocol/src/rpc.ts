@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Attachment, Envelope, LIMITS, MessageKind, MessageStatus, Priority, ReplyStatus, Sender } from './envelope.ts';
 import { ExitCode } from './exit-codes.ts';
-import { MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, PortalId, ThreadId, WorkspaceId } from './ids.ts';
+import { AttachmentId, MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, PortalId, ThreadId, WorkspaceId } from './ids.ts';
 import { HookEvent, NodeState, SelfStatus } from './states.ts';
 
 /**
@@ -107,6 +107,19 @@ export const PortalInfo = z.strictObject({
 });
 export type PortalInfo = z.infer<typeof PortalInfo>;
 
+/** Anexo (C5) por nome do arquivo ou id `f_…`. */
+const AttachmentRef = z.string().trim().min(1).max(200);
+
+export const AttachmentInfo = z.strictObject({
+  id: AttachmentId,
+  name: z.string(),
+  kind: z.string(),
+  size: z.number().int(),
+  /** Caminho do arquivo no computador (o agente pode abrir imagens e PDFs por ele). */
+  path: z.string(),
+});
+export type AttachmentInfo = z.infer<typeof AttachmentInfo>;
+
 /** O que um agente pode fazer num portal ligado a ele. */
 export const PortalCommand = z.discriminatedUnion('cmd', [
   z.strictObject({ cmd: z.literal('open'), url: z.string().trim().min(1).max(4096) }),
@@ -203,6 +216,16 @@ export const METHODS = {
   'portal.list': {
     params: Empty,
     result: z.strictObject({ portals: z.array(PortalInfo) }),
+  },
+  /** Anexos ligados a quem pergunta (o humano vê todos). */
+  'attach.list': {
+    params: Empty,
+    result: z.strictObject({ attachments: z.array(AttachmentInfo) }),
+  },
+  /** Texto de um anexo de texto; para imagem/PDF, só as informações (o agente abre pelo caminho). */
+  'attach.read': {
+    params: z.strictObject({ attachment: AttachmentRef }),
+    result: z.strictObject({ attachment: AttachmentInfo, text: z.string().nullable() }),
   },
   /** Comando num portal; o app precisa estar aberto (o navegador vive na janela). */
   'portal.do': {

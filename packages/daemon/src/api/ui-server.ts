@@ -258,6 +258,7 @@ class UiConnection {
           layout: d.layout(),
           notes: d.notes.all(),
           portals: d.portals.all(),
+          attachments: d.attachments.all(),
           drawings: d.drawings(),
           workspaces: d.workspaces(),
           active: d.workspace,
@@ -283,6 +284,11 @@ class UiConnection {
           ),
           // Comandos dos agentes nos portais: a janela executa e responde com portal.result.
           d.portalBroker.addSink((req, portal, command) => this.#notify({ method: 'portal.command', params: { req, portal, command } })),
+          d.attachments.onChange((e) =>
+            this.#notify(
+              e.type === 'attachment' ? { method: 'attachment', params: { attachment: e.attachment } } : { method: 'attachment.removed', params: { id: e.id } },
+            ),
+          ),
           d.onNodeRemoved((id) => this.#notify({ method: 'node.removed', params: { id } })),
           d.onWorkspacesChanged((workspaces, active) => this.#notify({ method: 'workspaces', params: { workspaces, active } })),
         );
@@ -371,6 +377,10 @@ class UiConnection {
         const { req, ok, output } = params as UiParamsOf<'portal.result'>;
         return { ok: d.portalBroker.result(req, { ok, output }) };
       }
+      case 'attachment.add':
+        return d.addAttachment(params as UiParamsOf<'attachment.add'>);
+      case 'attachment.remove':
+        return { ok: d.attachments.remove((params as UiParamsOf<'attachment.remove'>).attachment) };
       case 'workspace.export':
         return d.exportWorkspace((params as UiParamsOf<'workspace.export'>).ws);
       case 'workspace.import': {

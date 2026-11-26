@@ -12,6 +12,7 @@ export const ID_PREFIXES = {
   message: 'm_',
   note: 'o_',
   portal: 'p_',
+  attachment: 'f_',
 } as const;
 
 export type IdKind = keyof typeof ID_PREFIXES;
@@ -73,6 +74,7 @@ export const ThreadId = idSchema('thread');
 export const MessageId = idSchema('message');
 export const NoteId = idSchema('note');
 export const PortalId = idSchema('portal');
+export const AttachmentId = idSchema('attachment');
 
 /** Título de nota: curto, sem caracteres de controle (aparece em `regente note list`). */
 export const NoteTitle = z.string().trim().min(1).max(60).regex(/^[^p{Cc}p{Cf}]+$/u, 'título com caractere proibido');

@@ -809,6 +809,12 @@ button.danger:hover:not(:disabled) {
   border-radius: var(--radius);
   background: transparent;
   z-index: 2;
+  pointer-events: none;
+  opacity: 1;
+}
+
+.react-flow__handle.conn-body.on {
+  pointer-events: all;
 }
 
 .react-flow__handle.conn-body.valid,
@@ -1369,4 +1375,90 @@ text.ink {
 .portal-frame.phone .portal-view {
   border-radius: 26px;
   overflow: hidden;
+}
+
+/* ───────── anexo: arquivo no canvas (C5) */
+
+.attachment {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+
+.react-flow__node.selected .attachment {
+  outline: 2px dashed var(--accent);
+  outline-offset: 3px;
+}
+
+.attachment-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 4px 0 10px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  cursor: grab;
+}
+
+.attachment-head .icon-btn {
+  width: 24px;
+  height: 24px;
+}
+
+.attachment-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.attachment-size {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.attachment-body {
+  flex: 1;
+  min-height: 0;
+  overflow: clip;
+  border-radius: 0 0 var(--radius) var(--radius);
+  display: grid;
+}
+
+.attachment-body img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--surface-2);
+}
+
+.attachment-body iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.attachment-body pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  font: 12px/1.5 'Cascadia Mono', Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.attachment-open {
+  margin: 12px;
+  align-self: center;
 }

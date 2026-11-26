@@ -19,6 +19,8 @@ export {
   CanvasFile,
   SavedNote,
   SavedPortal,
+  SavedAttachment,
+  attachmentDir,
   noteFile,
   readNoteText,
   removeNoteFile,
@@ -31,5 +33,13 @@ export {
   readCanvas,
   writeCanvas,
 } from './canvas-file.ts';
-export { TEMPLATE_KIND, TEMPLATE_MAX_BYTES, TEMPLATE_VERSION, TemplateFile, parseTemplate } from './template-file.ts';
+export {
+  TEMPLATE_ATTACHMENTS_TOTAL,
+  TEMPLATE_ATTACHMENT_MAX,
+  TEMPLATE_KIND,
+  TEMPLATE_MAX_BYTES,
+  TEMPLATE_VERSION,
+  TemplateFile,
+  parseTemplate,
+} from './template-file.ts';
 export { WorkspaceIndex, readWorkspaceIndex, workspaceIndexFile, writeWorkspaceIndex } from './workspace-index.ts';

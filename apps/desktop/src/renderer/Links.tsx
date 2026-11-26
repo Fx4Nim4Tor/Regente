@@ -38,7 +38,9 @@ export function ConnHandles({ hint, sideY }: { hint: string; sideY?: number }) {
           {...(sideY !== undefined && (pos === Position.Left || pos === Position.Right) && { style: { top: sideY } })}
         />
       ))}
-      {target && <Handle id="body" type="target" position={Position.Top} className="conn-body" isConnectableStart={false} />}
+      {/* Sempre montado (o xyflow já conhece o alvo quando a ligação começa); só recebe o mouse durante uma ligação. */}
+      <Handle id="body" type="target" position={Position.Top} className={`conn-body${target ? ' on' : ''}`} isConnectableStart={false} />
+
     </>
   );
 }

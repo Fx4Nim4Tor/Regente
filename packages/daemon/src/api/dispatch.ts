@@ -18,12 +18,15 @@ import {
   type Sender,
   type UiNote,
   type UiPortal,
+  type UiAttachment,
+  type AttachmentInfo,
 } from '@regente/protocol';
 import type { MessageBus } from '../bus/bus.ts';
 import type { NodeDirectory } from '../bus/directory.ts';
 import { BusError } from '../bus/errors.ts';
 import { NoteError, type NoteStore } from '../notes.ts';
 import type { PortalReply, PortalStore } from '../portals.ts';
+import type { AttachmentStore } from '../attachments.ts';
 import type { NodeRuntime } from '../state/runtime.ts';
 import type { Principal, TokenRegistry } from './tokens.ts';
 
@@ -59,6 +62,7 @@ export interface ApiContext {
   notes: NoteStore;
   /** Portais (C4) e o comando levado até a janela. */
   portals: PortalStore;
+  attachments: AttachmentStore;
   portalCommand(portal: string, command: PortalCommand): Promise<PortalReply>;
 }
 
@@ -181,6 +185,16 @@ const HANDLERS: { [M in MethodName]: Handler<M> } = {
     }
   },
 
+  // Anexos (C5): mesma regra das notas; texto direto, imagem/PDF pelo caminho.
+  'attach.list': (ctx, c) => ({ attachments: ctx.attachments.all().filter((a) => canUseNote(ctx, c, a.id)).map((a) => attachmentInfo(ctx, a)) }),
+
+  'attach.read': (ctx, c, p) => {
+    const usable = ctx.attachments.all().filter((a) => canUseNote(ctx, c, a.id));
+    const a = ctx.attachments.find(p.attachment, usable);
+    if (!a) throw new RpcFailure(RpcErrorCode.NOT_FOUND, `anexo inexistente ou não ligado a você: ${p.attachment}`);
+    return { attachment: attachmentInfo(ctx, a), text: ctx.attachments.readText(a) };
+  },
+
   // Portais (C4): mesma regra das notas; quem navega é a janela.
   'portal.list': (ctx, c) => ({ portals: ctx.portals.all().filter((p) => canUseNote(ctx, c, p.id)).map(portalInfo) }),
 
@@ -197,6 +211,10 @@ function portalFor(ctx: ApiContext, c: Caller, ref: string): UiPortal {
   const p = ctx.portals.find(ref, usable);
   if (!p) throw new RpcFailure(RpcErrorCode.NOT_FOUND, `portal inexistente ou não ligado a você: ${ref}`);
   return p;
+}
+
+function attachmentInfo(ctx: ApiContext, a: UiAttachment): AttachmentInfo {
+  return { id: a.id, name: a.name, kind: a.kind, size: a.size, path: ctx.attachments.pathOf(a) };
 }
 
 function portalInfo(p: UiPortal): PortalInfo {

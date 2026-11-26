@@ -7,7 +7,7 @@ import { useRef, useState, type PointerEvent } from 'react';
 import { useReactFlow } from '@xyflow/react';
 import { MIN_H, MIN_W, NODE_H, NODE_W } from './canvas-layout.ts';
 import { PORTAL_H, PORTAL_W } from './PortalNode.tsx';
-import { expectNote, expectPortal, rectFrom, setTerminalPlacement } from './placement-store.ts';
+import { attachFiles, expectNote, expectPortal, rectFrom, setTerminalPlacement } from './placement-store.ts';
 import { session } from './session.ts';
 import { setTool, useTool } from './tool-store.ts';
 
@@ -20,7 +20,7 @@ export function PlaceCapture() {
   const rf = useReactFlow();
   const start = useRef<{ sx: number; sy: number } | null>(null);
   const [box, setBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
-  if (tool !== 'place-terminal' && tool !== 'place-note' && tool !== 'place-portal') return null;
+  if (tool !== 'place-terminal' && tool !== 'place-note' && tool !== 'place-portal' && tool !== 'place-attachment') return null;
 
   const terminal = tool === 'place-terminal';
   const portal = tool === 'place-portal';
@@ -49,6 +49,12 @@ export function PlaceCapture() {
         ? rectFrom(a.x, a.y, b.x, b.y, { w: 360, h: 300 }, { w: PORTAL_W, h: PORTAL_H }, CLICK_PX / zoom)
         : rectFrom(a.x, a.y, b.x, b.y, { w: 180, h: 120 }, { w: NOTE_W, h: NOTE_H }, CLICK_PX / zoom);
     setTool('select');
+    if (tool === 'place-attachment') {
+      // Anexar: o ponto escolhido, depois o diálogo de arquivos.
+      const ws = session.getState().active;
+      void window.regente.pickFiles().then((paths) => attachFiles(paths, { x: rect.x, y: rect.y }, (m, p) => session.request(m, p), ws, (t) => session.say(t)));
+      return;
+    }
     if (terminal) {
       setTerminalPlacement({ rect, screen: { x: Math.min(s.sx, e.clientX), y: Math.min(s.sy, e.clientY) } });
       return;
@@ -67,7 +73,7 @@ export function PlaceCapture() {
 
   return (
     <div className="place-capture" data-tool={tool} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => ((start.current = null), setBox(null))}>
-      <span className="place-hint">Clique ou arraste onde {terminal ? 'o terminal' : portal ? 'o navegador' : 'a nota'} vai ficar · Esc cancela</span>
+      <span className="place-hint">Clique ou arraste onde {terminal ? 'o terminal' : portal ? 'o navegador' : tool === 'place-attachment' ? 'o anexo' : 'a nota'} vai ficar · Esc cancela</span>
       {box && box.w + box.h > CLICK_PX && <div className="place-box" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
     </div>
   );

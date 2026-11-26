@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MessageKind, MessageStatus, ReplyStatus } from './envelope.ts';
-import { MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, PortalId, ThreadId, WorkspaceId } from './ids.ts';
+import { AttachmentId, MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, PortalId, ThreadId, WorkspaceId } from './ids.ts';
 import type { PortalCommand } from './rpc.ts';
 import { NodeState } from './states.ts';
 
@@ -135,7 +135,21 @@ export const UiPortal = z.strictObject({
 });
 export type UiPortal = z.infer<typeof UiPortal>;
 
-const LayoutTarget = z.union([NodeId, NoteId, PortalId]);
+/** Anexo (C5): um arquivo copiado para o workspace, mostrado no canvas e legível pelos agentes ligados. */
+export const ATTACHMENT_MAX_BYTES = 50 * 1024 * 1024;
+export const AttachmentKind = z.enum(['image', 'pdf', 'text', 'other']);
+export type AttachmentKind = z.infer<typeof AttachmentKind>;
+export const UiAttachment = z.strictObject({
+  id: AttachmentId,
+  ws: WorkspaceId,
+  /** Nome do arquivo (sem pasta). */
+  name: z.string().min(1).max(200),
+  kind: AttachmentKind,
+  size: z.number().int().nonnegative(),
+});
+export type UiAttachment = z.infer<typeof UiAttachment>;
+
+const LayoutTarget = z.union([NodeId, NoteId, PortalId, AttachmentId]);
 
 export const UiParams = {
   'ui.hello': z.strictObject({ token: UI_TOKEN }),
@@ -217,6 +231,14 @@ export const UiParams = {
     landscape: z.boolean().optional(),
   }),
   'portal.remove': z.strictObject({ portal: PortalId }),
+  /** Anexa (copia) um arquivo do computador ao workspace (C5), no ponto dado. */
+  'attachment.add': z.strictObject({
+    ws: WorkspaceId.optional(),
+    path: z.string().min(1).max(4096),
+    x: z.number().finite(),
+    y: z.number().finite(),
+  }),
+  'attachment.remove': z.strictObject({ attachment: AttachmentId }),
   /** Resposta da janela a um `portal.command` (o navegador vive na janela). */
   'portal.result': z.strictObject({
     req: z.string().max(40),
@@ -308,6 +330,7 @@ export interface UiSubscribeResult {
   layout: UiLayout;
   notes: UiNote[];
   portals: UiPortal[];
+  attachments: UiAttachment[];
   /** Desenhos por workspace. */
   drawings: Record<string, UiDrawing[]>;
   workspaces: UiWorkspace[];
@@ -331,6 +354,8 @@ export type UiNotification =
   | { method: 'note.removed'; params: { id: string } }
   | { method: 'portal'; params: { portal: UiPortal } }
   | { method: 'portal.removed'; params: { id: string } }
+  | { method: 'attachment'; params: { attachment: UiAttachment } }
+  | { method: 'attachment.removed'; params: { id: string } }
   /**
    * Pedido de um agente para um portal: a janela executa e responde com `portal.result`.
    * `screenshot` responde com o PNG em base64.

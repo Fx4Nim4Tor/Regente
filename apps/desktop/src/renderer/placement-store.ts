@@ -73,6 +73,25 @@ export function takePortal(ws: string): FlowRect | undefined {
   return r;
 }
 
+/** Anexos (C5): vários arquivos de uma vez, cada um no seu ponto, na ordem em que chegam. */
+const pendingAttachments = new Map<string, Array<{ x: number; y: number }>>();
+export function expectAttachment(ws: string, at: { x: number; y: number }): void {
+  pendingAttachments.set(ws, [...(pendingAttachments.get(ws) ?? []), at]);
+}
+export function takeAttachment(ws: string): { x: number; y: number } | undefined {
+  const q = pendingAttachments.get(ws);
+  return q?.shift();
+}
+
+/** Anexa arquivos do computador ao workspace aberto, a partir de um ponto do canvas (em cascata). */
+export function attachFiles(paths: readonly string[], at: { x: number; y: number }, request: (m: string, p: Record<string, unknown>) => Promise<unknown>, ws: string | null, say: (t: string) => void): void {
+  paths.forEach((path, i) => {
+    const p = { x: Math.round(at.x + i * 28), y: Math.round(at.y + i * 28) };
+    if (ws) expectAttachment(ws, p);
+    request('attachment.add', { ...(ws && { ws }), path, ...p }).catch((e: Error) => say(`não consegui anexar: ${e.message}`));
+  });
+}
+
 export function takeNote(ws: string): FlowRect | undefined {
   const r = pendingNotes.get(ws);
   pendingNotes.delete(ws);

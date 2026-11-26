@@ -3,10 +3,11 @@
   <head>
     <meta charset="utf-8" />
     <!-- Só o próprio app: scripts e estilos locais, conexão só com a ponte em 127.0.0.1.
-         style-src precisa de 'unsafe-inline' porque o xterm e o xyflow criam estilos em tempo de execução. -->
+         style-src precisa de 'unsafe-inline' porque o xterm e o xyflow criam estilos em tempo de execução.
+         regente-file: serve só os anexos do workspace (C5), pelo processo principal. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ws://127.0.0.1:*; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ws://127.0.0.1:* regente-file:; img-src 'self' data: regente-file:; frame-src regente-file:; object-src regente-file:; font-src 'self'; base-uri 'none'; form-action 'none'"
     />
     <title>Regente</title>
     <link rel="stylesheet" href="app.css" />
