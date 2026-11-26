@@ -62,6 +62,17 @@ export function expectNote(ws: string, rect: FlowRect): void {
   pendingNotes.set(ws, rect);
 }
 
+/** Portal (C4): o daemon já guarda o lugar pedido; isto só evita o salto até a assinatura saber dele. */
+const pendingPortals = new Map<string, FlowRect>();
+export function expectPortal(ws: string, rect: FlowRect): void {
+  pendingPortals.set(ws, rect);
+}
+export function takePortal(ws: string): FlowRect | undefined {
+  const r = pendingPortals.get(ws);
+  pendingPortals.delete(ws);
+  return r;
+}
+
 export function takeNote(ws: string): FlowRect | undefined {
   const r = pendingNotes.get(ws);
   pendingNotes.delete(ws);

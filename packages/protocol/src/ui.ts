@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { MessageKind, MessageStatus, ReplyStatus } from './envelope.ts';
-import { MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, ThreadId, WorkspaceId } from './ids.ts';
+import { MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, PortalId, ThreadId, WorkspaceId } from './ids.ts';
+import type { PortalCommand } from './rpc.ts';
 import { NodeState } from './states.ts';
 
 /**
@@ -73,7 +74,68 @@ export interface UiNote {
   updatedBy: string | null;
 }
 
-const LayoutTarget = z.union([NodeId, NoteId]);
+/**
+ * Aparelhos do portal (C4): tamanho da tela em px CSS e user agent. `desktop` ocupa o nó todo.
+ */
+export const PORTAL_DEVICES = {
+  desktop: { label: 'Computador', width: 0, height: 0, mobile: false, ua: '' },
+  iphone: {
+    label: 'iPhone',
+    width: 393,
+    height: 852,
+    mobile: true,
+    ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+  },
+  pixel: {
+    label: 'Android',
+    width: 412,
+    height: 915,
+    mobile: true,
+    ua: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36',
+  },
+  ipad: {
+    label: 'iPad',
+    width: 820,
+    height: 1180,
+    mobile: true,
+    ua: 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+  },
+} as const;
+export type PortalDevice = keyof typeof PORTAL_DEVICES;
+export const PortalDeviceId = z.enum(['desktop', 'iphone', 'pixel', 'ipad']);
+
+/** Endereço que um portal pode abrir: só web (http/https) ou a página em branco. */
+export const PortalUrl = z
+  .string()
+  .trim()
+  .max(4096)
+  .refine((u) => u === 'about:blank' || /^https?:\/\//i.test(u), 'o portal só abre endereços http:// ou https://');
+
+/**
+ * Endereço digitado → URL: "exemplo.com" vira https://; "localhost:3000" (e 127.x, [::1]) vira
+ * http://, porque servidores locais quase nunca têm https. Outros esquemas (file:, javascript:…): nulo.
+ */
+export function normalizeWebUrl(input: string): string | null {
+  const t = input.trim();
+  if (!t) return null;
+  if (/^https?:\/\//i.test(t)) return t;
+  if (/^(localhost|127\.\d+\.\d+\.\d+|\[::1\])(:\d+)?(\/|$)/i.test(t)) return `http://${t}`;
+  if (/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(t)) return null;
+  return `https://${t}`;
+}
+
+/** Portal (navegador) no canvas, como a UI o vê. */
+export const UiPortal = z.strictObject({
+  id: PortalId,
+  ws: WorkspaceId,
+  title: z.string().max(200),
+  url: PortalUrl,
+  device: PortalDeviceId,
+  landscape: z.boolean(),
+});
+export type UiPortal = z.infer<typeof UiPortal>;
+
+const LayoutTarget = z.union([NodeId, NoteId, PortalId]);
 
 export const UiParams = {
   'ui.hello': z.strictObject({ token: UI_TOKEN }),
@@ -137,6 +199,30 @@ export const UiParams = {
   'workspace.open': z.strictObject({ ws: WorkspaceId }),
   /** Modelo do workspace (C3), sem nada pessoal; a janela grava no arquivo que você escolher. */
   'workspace.export': z.strictObject({ ws: WorkspaceId }),
+  /** Portal novo (C4) no retângulo dado. */
+  'portal.add': z.strictObject({
+    ws: WorkspaceId.optional(),
+    x: z.number().finite(),
+    y: z.number().finite(),
+    w: z.number().finite().positive(),
+    h: z.number().finite().positive(),
+    url: PortalUrl.optional(),
+    device: PortalDeviceId.optional(),
+  }),
+  'portal.update': z.strictObject({
+    portal: PortalId,
+    url: PortalUrl.optional(),
+    title: z.string().max(200).optional(),
+    device: PortalDeviceId.optional(),
+    landscape: z.boolean().optional(),
+  }),
+  'portal.remove': z.strictObject({ portal: PortalId }),
+  /** Resposta da janela a um `portal.command` (o navegador vive na janela). */
+  'portal.result': z.strictObject({
+    req: z.string().max(40),
+    ok: z.boolean(),
+    output: z.string().max(8 * 1024 * 1024),
+  }),
   /** Workspace novo a partir de um modelo; o daemon valida o conteúdo (`@regente/storage`). */
   'workspace.import': z.strictObject({
     template: z.unknown(),
@@ -221,6 +307,7 @@ export interface UiSubscribeResult {
   connections: UiConnection[];
   layout: UiLayout;
   notes: UiNote[];
+  portals: UiPortal[];
   /** Desenhos por workspace. */
   drawings: Record<string, UiDrawing[]>;
   workspaces: UiWorkspace[];
@@ -242,6 +329,13 @@ export type UiNotification =
   | { method: 'connections'; params: { connections: UiConnection[] } }
   | { method: 'note'; params: { note: UiNote } }
   | { method: 'note.removed'; params: { id: string } }
+  | { method: 'portal'; params: { portal: UiPortal } }
+  | { method: 'portal.removed'; params: { id: string } }
+  /**
+   * Pedido de um agente para um portal: a janela executa e responde com `portal.result`.
+   * `screenshot` responde com o PNG em base64.
+   */
+  | { method: 'portal.command'; params: { req: string; portal: string; command: PortalCommand } }
   /** Lista inteira a cada mudança (criar, renomear, remover, abrir). */
   | { method: 'workspaces'; params: { workspaces: UiWorkspace[]; active: string } };
 

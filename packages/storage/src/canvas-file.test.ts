@@ -25,6 +25,7 @@ const sample = (): CanvasFile => ({
   viewport: { x: 5, y: 6, zoom: 0.75 },
   notes: [],
   drawings: [],
+  portals: [],
 });
 
 describe('canvas salvo do workspace', () => {

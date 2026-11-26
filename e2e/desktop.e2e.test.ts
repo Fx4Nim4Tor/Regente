@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -66,11 +68,13 @@ async function addNode(page: Page, name: string, preset: string, extra: { cwd?: 
 const panel = (page: Page, name: string) => page.locator('.panel', { has: page.locator('.panel-name', { hasText: new RegExp(`^${name}$`) }) });
 const term = (page: Page, name: string) => page.locator(`.term-box[data-name="${name}"]`);
 
-/** Liga dois agentes arrastando da bolinha direita de um até a esquerda do outro. */
+/** Liga dois agentes arrastando da bolinha direita de um até o meio do outro (o nó todo é alvo, C2). */
 async function link(page: Page, from: string, to: string): Promise<void> {
   const edges = await page.locator('.react-flow__edge.link').count();
+  await page.waitForTimeout(350); // um enquadramento animado em curso mudaria as posições no meio do arrasto
   const a = (await panel(page, from).locator('xpath=..').locator('.react-flow__handle-right').boundingBox())!;
-  const b = (await panel(page, to).locator('xpath=..').locator('.react-flow__handle-left').boundingBox())!;
+  const t = (await term(page, to).boundingBox())!;
+  const b = { x: t.x + t.width / 2 - 4, y: t.y + t.height / 2 - 4, width: 8, height: 8 };
   await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
   await page.mouse.down();
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 12 });
@@ -563,6 +567,85 @@ describe('janela do Regente', () => {
       await shot(page, 'c3-importado');
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('C4: portal abre página local, clique dentro dele, modo iPhone, e o agente ligado usa pela CLI', async () => {
+    const pageHtml = `<!doctype html><meta name="viewport" content="width=device-width"><title>Loja</title><h1 id="h">Bem-vindo</h1>
+      <button id="btn" style="width:160px;height:60px" onclick="document.getElementById('h').textContent='Clicado'">Comprar</button>
+      <input id="email"><p id="ua"></p>
+      <script>document.getElementById('ua').textContent = innerWidth + ' ' + navigator.userAgent</script>`;
+    const server = createServer((_req, res) => res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(pageHtml));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const page = await launch();
+      await addNode(page, 'Sh', 'shell');
+      await term(page, 'Sh').locator('.xterm-rows', { hasText: 'PS ' }).waitFor({ timeout: 30_000 });
+
+      // Portal: botão do globo, arrastar onde fica.
+      const box = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+      await page.click('button[aria-label="Novo navegador (portal)"]');
+      await page.mouse.move(box.w - 760, 80);
+      await page.mouse.down();
+      await page.mouse.move(box.w - 40, 620, { steps: 6 });
+      await page.mouse.up();
+      const portal = page.locator('.portal');
+      await portal.waitFor();
+      await portal.locator('.portal-address input').fill(`127.0.0.1:${port}`);
+      await portal.locator('.portal-address input').press('Enter');
+      const inPortal = (js: string) => page.evaluate((code) => (document.querySelector('webview') as unknown as { executeJavaScript(c: string): Promise<unknown> }).executeJavaScript(code), js);
+      try {
+        await expect.poll(() => inPortal('document.title').catch(() => ''), { timeout: 15_000 }).toBe('Loja');
+      } catch (e) {
+        // Diagnóstico de uma falha intermitente vista só na suíte completa.
+        await shot(page, 'c4-falha');
+        console.error('C4 diagnóstico', await page.locator('#notice').textContent(), await portal.locator('.portal-address input').inputValue(), await page.evaluate(() => (document.querySelector('webview') as unknown as { getAttribute(a: string): string }).getAttribute('src')), await inPortal('location.href').catch((err: Error) => `ERR ${err.message}`));
+        throw e;
+      }
+      await expect.poll(() => portal.locator('.portal-address input').inputValue()).toBe(`http://127.0.0.1:${port}/`);
+      // Organizar: terminal e portal lado a lado (o portal nasceu por cima do terminal).
+      await page.click('#organize');
+      await page.waitForTimeout(600);
+      await shot(page, 'c4-portal');
+
+      // Clique de verdade dentro do navegador (mouse da tela → página).
+      const wv = (await portal.locator('webview').boundingBox())!;
+      const btn = (await inPortal('JSON.stringify(document.getElementById("btn").getBoundingClientRect())')) as string;
+      const r = JSON.parse(btn) as { x: number; y: number; width: number; height: number };
+      await page.mouse.click(wv.x + r.x + r.width / 2, wv.y + r.y + r.height / 2);
+      await expect.poll(() => inPortal('document.getElementById("h").textContent')).toBe('Clicado');
+
+      // Modo iPhone: tela de 393 px e user agent de iPhone.
+      await portal.locator('.portal-device').selectOption('iphone');
+      // Ao vivo e no carregamento (o script da página leu a largura ao carregar).
+      await expect.poll(() => inPortal('innerWidth + " " + navigator.userAgent').catch(() => ''), { timeout: 15_000 }).toMatch(/^393 .*iPhone/);
+      await expect.poll(() => inPortal('document.getElementById("ua").textContent').catch(() => ''), { timeout: 15_000 }).toMatch(/^393 .*iPhone/);
+      await shot(page, 'c4-portal-iphone');
+      await portal.locator('.portal-device').selectOption('desktop');
+      await expect.poll(() => inPortal('document.getElementById("ua").textContent').catch(() => ''), { timeout: 15_000 }).not.toMatch(/iPhone/);
+      expect(await inPortal('navigator.userAgent')).not.toMatch(/Electron|regente/i);
+
+      // Liga o PowerShell ao portal e o agente usa pela CLI de verdade.
+      const h = (await panel(page, 'Sh').locator('.react-flow__handle-right').boundingBox())!;
+      const pb = (await portal.boundingBox())!;
+      await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(pb.x + pb.width / 2, pb.y + pb.height / 2, { steps: 14 });
+      await page.mouse.up();
+      await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);
+      await term(page, 'Sh').click();
+      await page.keyboard.insertText('regente portal; regente portal Loja click "#btn"; regente portal Loja read; regente portal Loja screenshot');
+      await page.keyboard.press('Enter');
+      const out = () => term(page, 'Sh').locator('.xterm-rows').innerText();
+      await expect.poll(out, { timeout: 20_000 }).toMatch(/portal-shots/);
+      const text = await out();
+      expect(text).toMatch(/Loja\s+desktop\s+http:\/\/127\.0\.0\.1/);
+      expect(text).toContain('Clicado');
+      const shotPath = /([A-Z]:\\\S*portal-shots\S*?\.png)/i.exec(text.replace(/\n/g, ''))?.[1];
+      expect(shotPath && existsSync(shotPath)).toBe(true);
+    } finally {
+      server.close();
     }
   });
 

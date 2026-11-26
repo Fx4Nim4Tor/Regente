@@ -70,9 +70,9 @@ describe('parseRequest', () => {
 });
 
 describe('catálogo de métodos', () => {
-  it('cobre os métodos do MVP da tarefa 3 e as notas da L6', () => {
+  it('cobre os métodos do MVP da tarefa 3, as notas da L6 e os portais da C4', () => {
     expect(METHOD_NAMES.sort()).toEqual(
-      ['ask', 'hook', 'inbox.list', 'inbox.read', 'inbox.wait', 'list', 'note.list', 'note.read', 'note.write', 'reply', 'say', 'status.set', 'wait', 'whoami'].sort(),
+      ['ask', 'hook', 'inbox.list', 'inbox.read', 'inbox.wait', 'list', 'note.list', 'note.read', 'note.write', 'portal.do', 'portal.list', 'reply', 'say', 'status.set', 'wait', 'whoami'].sort(),
     );
   });
 

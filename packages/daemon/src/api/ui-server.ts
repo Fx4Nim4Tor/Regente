@@ -257,6 +257,7 @@ class UiConnection {
           connections: toUiConnections(d.connections()),
           layout: d.layout(),
           notes: d.notes.all(),
+          portals: d.portals.all(),
           drawings: d.drawings(),
           workspaces: d.workspaces(),
           active: d.workspace,
@@ -277,6 +278,11 @@ class UiConnection {
           d.notes.onChange((e) =>
             this.#notify(e.type === 'note' ? { method: 'note', params: { note: e.note } } : { method: 'note.removed', params: { id: e.id } }),
           ),
+          d.portals.onChange((e) =>
+            this.#notify(e.type === 'portal' ? { method: 'portal', params: { portal: e.portal } } : { method: 'portal.removed', params: { id: e.id } }),
+          ),
+          // Comandos dos agentes nos portais: a janela executa e responde com portal.result.
+          d.portalBroker.addSink((req, portal, command) => this.#notify({ method: 'portal.command', params: { req, portal, command } })),
           d.onNodeRemoved((id) => this.#notify({ method: 'node.removed', params: { id } })),
           d.onWorkspacesChanged((workspaces, active) => this.#notify({ method: 'workspaces', params: { workspaces, active } })),
         );
@@ -352,6 +358,19 @@ class UiConnection {
       case 'workspace.open':
         d.openWorkspace((params as UiParamsOf<'workspace.open'>).ws);
         return { ok: true };
+      case 'portal.add':
+        return d.addPortal(params as UiParamsOf<'portal.add'>);
+      case 'portal.update': {
+        const { portal, ...patch } = params as UiParamsOf<'portal.update'>;
+        if (!d.portals.has(portal)) throw new UiFailure(RpcErrorCode.NOT_FOUND, `portal inexistente: ${portal}`);
+        return d.portals.update(portal, Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)));
+      }
+      case 'portal.remove':
+        return { ok: d.portals.remove((params as UiParamsOf<'portal.remove'>).portal) };
+      case 'portal.result': {
+        const { req, ok, output } = params as UiParamsOf<'portal.result'>;
+        return { ok: d.portalBroker.result(req, { ok, output }) };
+      }
       case 'workspace.export':
         return d.exportWorkspace((params as UiParamsOf<'workspace.export'>).ws);
       case 'workspace.import': {

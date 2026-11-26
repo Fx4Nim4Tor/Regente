@@ -11,15 +11,19 @@ import {
   type NoteInfo,
   type ParsedParamsOf,
   type PeerInfo,
+  type PortalCommand,
+  type PortalInfo,
   type ResultOf,
   type RpcResponse,
   type Sender,
   type UiNote,
+  type UiPortal,
 } from '@regente/protocol';
 import type { MessageBus } from '../bus/bus.ts';
 import type { NodeDirectory } from '../bus/directory.ts';
 import { BusError } from '../bus/errors.ts';
 import { NoteError, type NoteStore } from '../notes.ts';
+import type { PortalReply, PortalStore } from '../portals.ts';
 import type { NodeRuntime } from '../state/runtime.ts';
 import type { Principal, TokenRegistry } from './tokens.ts';
 
@@ -53,10 +57,13 @@ export interface ApiContext {
   /** Nome do humano no cabeçalho do painel (nos terminais aparece como `user`). */
   humanName: string;
   notes: NoteStore;
+  /** Portais (C4) e o comando levado até a janela. */
+  portals: PortalStore;
+  portalCommand(portal: string, command: PortalCommand): Promise<PortalReply>;
 }
 
 /** Capacidade exigida por método; os ausentes são livres para qualquer identidade autenticada. */
-const REQUIRES: Partial<Record<MethodName, Capability>> = { ask: 'ask', say: 'say', reply: 'reply', 'note.write': 'note.write' };
+const REQUIRES: Partial<Record<MethodName, Capability>> = { ask: 'ask', say: 'say', reply: 'reply', 'note.write': 'note.write', 'portal.do': 'portal.use' };
 
 /** Métodos que só fazem sentido para um nó (o humano não tem terminal nem hooks). */
 const NODE_ONLY = new Set<MethodName>(['reply', 'hook', 'status.set']);
@@ -173,7 +180,28 @@ const HANDLERS: { [M in MethodName]: Handler<M> } = {
       throw e;
     }
   },
+
+  // Portais (C4): mesma regra das notas; quem navega é a janela.
+  'portal.list': (ctx, c) => ({ portals: ctx.portals.all().filter((p) => canUseNote(ctx, c, p.id)).map(portalInfo) }),
+
+  'portal.do': async (ctx, c, p) => {
+    const portal = portalFor(ctx, c, p.portal);
+    const r = await ctx.portalCommand(portal.id, p.command);
+    return { portal: portalInfo(ctx.portals.get(portal.id) ?? portal), ok: r.ok, output: r.output };
+  },
 };
+
+/** Portal: o agente só usa os ligados a ele; o humano, todos. Inexistente e não ligado dão o mesmo erro. */
+function portalFor(ctx: ApiContext, c: Caller, ref: string): UiPortal {
+  const usable = ctx.portals.all().filter((p) => canUseNote(ctx, c, p.id));
+  const p = ctx.portals.find(ref, usable);
+  if (!p) throw new RpcFailure(RpcErrorCode.NOT_FOUND, `portal inexistente ou não ligado a você: ${ref}`);
+  return p;
+}
+
+function portalInfo(p: UiPortal): PortalInfo {
+  return { id: p.id, title: p.title, url: p.url, device: p.device };
+}
 
 function canUseNote(ctx: ApiContext, c: Caller, note: string): boolean {
   return c.principal.kind === 'human' || ctx.directory.connected(c.principal.node, note);

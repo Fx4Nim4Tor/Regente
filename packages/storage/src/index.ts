@@ -18,6 +18,7 @@ export {
   CANVAS_SCHEMA_VERSION,
   CanvasFile,
   SavedNote,
+  SavedPortal,
   noteFile,
   readNoteText,
   removeNoteFile,

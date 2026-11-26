@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { MAX_DRAWINGS, NOTE_MAX_CHARS, NodeName, NoteTitle, UiDrawing, UiWorkspace } from '@regente/protocol';
+import { MAX_DRAWINGS, NOTE_MAX_CHARS, NodeName, NoteTitle, PortalDeviceId, PortalUrl, UiDrawing, UiWorkspace } from '@regente/protocol';
 import { SavedRect, SavedViewport } from './canvas-file.ts';
 
 /**
@@ -15,7 +15,7 @@ export const TEMPLATE_KIND = 'regente-workspace';
 export const TEMPLATE_MAX_BYTES = 5 * 1024 * 1024;
 
 /** Referência local do arquivo (`a1`, `n1`…), só para as ligações. */
-const Ref = z.string().regex(/^[an][0-9]{1,4}$/);
+const Ref = z.string().regex(/^[anp][0-9]{1,4}$/);
 
 export const TemplateAgent = z.strictObject({
   ref: Ref,
@@ -32,6 +32,15 @@ export const TemplateNote = z.strictObject({
   layout: SavedRect.optional(),
 });
 
+export const TemplatePortal = z.strictObject({
+  ref: Ref,
+  title: z.string().max(200),
+  url: PortalUrl,
+  device: PortalDeviceId,
+  landscape: z.boolean(),
+  layout: SavedRect.optional(),
+});
+
 export const TemplateFile = z.strictObject({
   kind: z.literal(TEMPLATE_KIND),
   v: z.literal(TEMPLATE_VERSION),
@@ -39,11 +48,13 @@ export const TemplateFile = z.strictObject({
   color: UiWorkspace.shape.color,
   agents: z.array(TemplateAgent).max(200),
   notes: z.array(TemplateNote).max(500),
+  /** C4; modelos antigos não têm. */
+  portals: z.array(TemplatePortal).max(200).default([]),
   connections: z.array(z.tuple([Ref, Ref])).max(5000),
   drawings: z.array(UiDrawing).max(MAX_DRAWINGS),
   viewport: SavedViewport.nullable(),
 });
-export type TemplateFile = z.infer<typeof TemplateFile>;
+export type TemplateFile = z.output<typeof TemplateFile>;
 
 /** Lê o texto de um arquivo de modelo; erro com mensagem legível se não for um. */
 export function parseTemplate(text: string): TemplateFile {
@@ -61,8 +72,9 @@ export function parseTemplate(text: string): TemplateFile {
     const issue = parsed.error.issues[0];
     throw new Error(`modelo inválido${issue ? ` (${issue.path.join('.')}: ${issue.message})` : ''}`);
   }
-  const refs = new Set([...parsed.data.agents.map((a) => a.ref), ...parsed.data.notes.map((n) => n.ref)]);
-  if (refs.size !== parsed.data.agents.length + parsed.data.notes.length) throw new Error('modelo inválido: referência repetida');
+  const all = [...parsed.data.agents, ...parsed.data.notes, ...parsed.data.portals].map((x) => x.ref);
+  const refs = new Set(all);
+  if (refs.size !== all.length) throw new Error('modelo inválido: referência repetida');
   for (const [a, b] of parsed.data.connections) if (!refs.has(a) || !refs.has(b)) throw new Error('modelo inválido: ligação para item inexistente');
   return parsed.data;
 }

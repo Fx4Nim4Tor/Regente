@@ -7,7 +7,7 @@
  * se ligar; sem isso a primeira tela do agente se perderia.
  */
 import { useSyncExternalStore } from 'react';
-import type { UiConnection, UiDrawing, UiHelloResult, UiLayout, UiNode, UiNote, UiNotification, UiPreset, UiSubscribeResult, UiWorkspace } from '@regente/protocol';
+import type { PortalCommand, UiConnection, UiDrawing, UiHelloResult, UiLayout, UiNode, UiNote, UiNotification, UiPortal, UiPreset, UiSubscribeResult, UiWorkspace } from '@regente/protocol';
 import { UiClient, type ClientStatus, type Connection, type SocketLike } from '../shared/client.ts';
 import { MessageLog, type MessageView } from '../shared/model.ts';
 
@@ -20,6 +20,8 @@ declare global {
       setTheme(theme: 'light' | 'dark'): void;
       saveTemplate(name: string, text: string): Promise<string | null>;
       openTemplate(): Promise<{ name: string; text: string } | null>;
+      capturePortal(id: number): Promise<string>;
+      setPortalDevice(id: number, device: string, landscape: boolean, reload?: boolean): Promise<boolean>;
     };
   }
 }
@@ -39,6 +41,7 @@ export interface SessionState {
   /** Layout salvo, como veio na assinatura (objeto novo a cada sessão). */
   layout: UiLayout | null;
   notes: UiNote[];
+  portals: UiPortal[];
   /** Desenhos por workspace, como vieram na assinatura (depois, só a janela os muda). */
   drawings: Record<string, UiDrawing[]>;
   workspaces: UiWorkspace[];
@@ -53,6 +56,7 @@ export interface PtySink {
 }
 
 type Queued = ['snapshot' | 'data', string];
+export type PortalRunner = (command: PortalCommand) => Promise<{ ok: boolean; output: string }>;
 const MAX_QUEUED = 512;
 
 class Session {
@@ -67,6 +71,7 @@ class Session {
     connectionsRequired: false,
     layout: null,
     notes: [],
+    portals: [],
     drawings: {},
     workspaces: [],
     active: null,
@@ -132,6 +137,31 @@ class Session {
     };
   }
 
+  /** Quem executa os comandos de cada portal montado na tela (PortalNode). */
+  readonly #portalRunners = new Map<string, PortalRunner>();
+
+  /** O portal montado se registra; devolve a função que o tira. */
+  onPortalCommand(portal: string, run: PortalRunner): () => void {
+    this.#portalRunners.set(portal, run);
+    return () => {
+      if (this.#portalRunners.get(portal) === run) this.#portalRunners.delete(portal);
+    };
+  }
+
+  async #runPortal(req: string, portal: string, command: PortalCommand): Promise<void> {
+    const run = this.#portalRunners.get(portal);
+    let reply: { ok: boolean; output: string };
+    if (!run) reply = { ok: false, output: 'o portal está em outro workspace (ou fechado); abra o workspace dele no app' };
+    else {
+      try {
+        reply = await run(command);
+      } catch (e) {
+        reply = { ok: false, output: e instanceof Error ? e.message : String(e) };
+      }
+    }
+    await this.#client.request('portal.result', { req, ...reply }).catch(() => {});
+  }
+
   #set(patch: Partial<SessionState>): void {
     this.#state = { ...this.#state, ...patch };
     for (const fn of this.#listeners) fn();
@@ -165,6 +195,7 @@ class Session {
       connections: state.connections,
       layout: state.layout,
       notes: state.notes,
+      portals: state.portals,
       drawings: state.drawings,
       workspaces: state.workspaces,
       active: state.active,
@@ -206,6 +237,18 @@ class Session {
       }
       case 'note.removed':
         this.#set({ notes: this.#state.notes.filter((x) => x.id !== n.params.id) });
+        break;
+      case 'portal': {
+        const p = n.params.portal;
+        const has = this.#state.portals.some((x) => x.id === p.id);
+        this.#set({ portals: has ? this.#state.portals.map((x) => (x.id === p.id ? p : x)) : [...this.#state.portals, p] });
+        break;
+      }
+      case 'portal.removed':
+        this.#set({ portals: this.#state.portals.filter((x) => x.id !== n.params.id) });
+        break;
+      case 'portal.command':
+        void this.#runPortal(n.params.req, n.params.portal, n.params.command);
         break;
       case 'workspaces':
         this.#set({ workspaces: n.params.workspaces, active: n.params.active });

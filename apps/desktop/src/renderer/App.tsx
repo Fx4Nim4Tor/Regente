@@ -32,7 +32,8 @@ import { DrawCapture, DrawingLayer } from './Drawings.tsx';
 import { FloatingEdge } from './Links.tsx';
 import { NoteNode, type NoteFlowNode } from './NoteNode.tsx';
 import { PlaceCapture } from './Placement.tsx';
-import { takeNote, takeTerminal } from './placement-store.ts';
+import { takeNote, takePortal, takeTerminal } from './placement-store.ts';
+import { PORTAL_H, PORTAL_W, PortalNode, type PortalFlowNode } from './PortalNode.tsx';
 import { useTool } from './tool-store.ts';
 import { pickDrawing } from '../shared/drawing.ts';
 import { Icon } from './Icon.tsx';
@@ -43,10 +44,10 @@ import { NewWorkspace, WorkspaceMenu, WorkspaceRail, WorkspaceSwitch } from './W
 import { session, useSession } from './session.ts';
 import { useTheme } from './theme.ts';
 
-const nodeTypes = { terminal: TerminalNode, note: NoteNode };
+const nodeTypes = { terminal: TerminalNode, note: NoteNode, portal: PortalNode };
 const edgeTypes = { floating: FloatingEdge };
 
-type CanvasNode = TermFlowNode | NoteFlowNode;
+type CanvasNode = TermFlowNode | NoteFlowNode | PortalFlowNode;
 const NOTE_W = 280;
 const NOTE_H = 240;
 const NO_DRAWINGS: UiDrawing[] = [];
@@ -116,9 +117,16 @@ function Shell() {
         const c = rf.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
         return { id: note.id, type: 'note', hidden, position: { x: Math.round(c.x - NOTE_W / 2), y: Math.round(c.y - NOTE_H / 2) }, width: NOTE_W, height: NOTE_H, data: { note } };
       });
-      return [...terms, ...notes];
+      const portals = s.portals.map((portal): PortalFlowNode => {
+        const hidden = portal.ws !== active;
+        const was = old.get(portal.id);
+        if (was?.type === 'portal') return { ...was, hidden, selected: !hidden && !!was.selected, data: { portal } };
+        const r = s.layout?.nodes[portal.id] ?? takePortal(portal.ws) ?? { x: 120, y: 120, w: PORTAL_W, h: PORTAL_H };
+        return { id: portal.id, type: 'portal', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data: { portal } };
+      });
+      return [...terms, ...notes, ...portals];
     });
-  }, [s.nodes, s.notes, s.layout, active, rf]);
+  }, [s.nodes, s.notes, s.portals, s.layout, active, rf]);
 
   const visibleNodes = useMemo(() => s.nodes.filter((n) => n.ws === active), [s.nodes, active]);
 
@@ -167,12 +175,18 @@ function Shell() {
       if (chosen.length) {
         const terms = chosen.filter((n): n is TermFlowNode => n.type === 'terminal');
         const notes = chosen.filter((n): n is NoteFlowNode => n.type === 'note');
-        const what = [terms.length && `${terms.length} ${terms.length === 1 ? 'agente' : 'agentes'} (o processo será encerrado)`, notes.length && `${notes.length} ${notes.length === 1 ? 'nota' : 'notas'}`]
+        const portals = chosen.filter((n): n is PortalFlowNode => n.type === 'portal');
+        const what = [
+          terms.length && `${terms.length} ${terms.length === 1 ? 'agente' : 'agentes'} (o processo será encerrado)`,
+          notes.length && `${notes.length} ${notes.length === 1 ? 'nota' : 'notas'}`,
+          portals.length && `${portals.length} ${portals.length === 1 ? 'navegador' : 'navegadores'}`,
+        ]
           .filter(Boolean)
           .join(' e ');
         if (!confirm(`Remover ${what}?`)) return;
         for (const t of terms) session.request('node.remove', { node: t.id }).catch((err: Error) => session.say(`não consegui remover ${t.data.node.name}: ${err.message}`));
         for (const n of notes) session.request('note.remove', { note: n.id }).catch((err: Error) => session.say(`não consegui apagar a nota: ${err.message}`));
+        for (const p of portals) session.request('portal.remove', { portal: p.id }).catch((err: Error) => session.say(`não consegui fechar o navegador: ${err.message}`));
       }
       if (picked) {
         setDrawings((list) => list.filter((d) => d.id !== picked));
@@ -400,7 +414,7 @@ function Shell() {
       {rail && <WorkspaceRail onNew={() => setPop((p) => (p === 'new' ? null : 'new'))} />}
 
       <ChatPanel open={chat} filter={filter} onFilter={setFilter} />
-      <ZoomControls onOrganize={organize} canOrganize={visibleNodes.length + s.notes.filter((n) => n.ws === active).length > 1} />
+      <ZoomControls onOrganize={organize} canOrganize={visibleNodes.length + s.notes.filter((n) => n.ws === active).length + s.portals.filter((p) => p.ws === active).length > 1} />
     </div>
   );
 }

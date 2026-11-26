@@ -13,4 +13,7 @@ contextBridge.exposeInMainWorld('regente', {
   /** Modelo de workspace (C3): salvar devolve o caminho escolhido (nulo se cancelou). */
   saveTemplate: (name: string, text: string): Promise<string | null> => ipcRenderer.invoke('regente:save-template', name, text),
   openTemplate: (): Promise<{ name: string; text: string } | null> => ipcRenderer.invoke('regente:open-template'),
+  /** Portais (C4): captura de tela (PNG em base64) e modo celular, pelo id do webContents do portal. */
+  capturePortal: (id: number): Promise<string> => ipcRenderer.invoke('regente:portal-capture', id),
+  setPortalDevice: (id: number, device: string, landscape: boolean, reload = false): Promise<boolean> => ipcRenderer.invoke('regente:portal-device', id, device, landscape, reload),
 });

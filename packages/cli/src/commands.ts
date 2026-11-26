@@ -9,7 +9,9 @@ import {
   REGENTE_VERSION,
   ReplyStatus,
   SelfStatus,
+  normalizeWebUrl,
   type MessageStatus,
+  type PortalCommand,
   type ReplyInfo,
   type Sender,
 } from '@regente/protocol';
@@ -50,6 +52,11 @@ export const USAGE = `regente ${REGENTE_VERSION} — talk to other agents throug
   regente note [list] [--json]                    notes connected to you on the canvas
   regente note read <title|id> [--json]
   regente note write|append <title|id> [text] [--stdin|--file F]
+  regente portal [list] [--json]                  browser portals connected to you on the canvas
+  regente portal <title|id> open <url>
+  regente portal <title|id> read|url|back|screenshot   (screenshot prints the PNG path)
+  regente portal <title|id> click <css selector>
+  regente portal <title|id> type <css selector> [text] [--stdin|--file F]
   regente debug [--json]
   regente hook <Event>          (internal: hooks pass JSON on stdin)
 
@@ -179,6 +186,58 @@ const COMMANDS: Record<string, Command> = {
       return ExitCode.OK;
     }
     throw new CliError(ExitCode.USAGE, `unknown note command: ${sub} (list, read, write, append)`);
+  },
+
+  /** Portais (navegadores) ligados a você (C4). */
+  async portal(client, args, io) {
+    const [first = 'list', ...rest] = args;
+    if (first === 'list') {
+      const { values } = parse(rest, JSON_OPT);
+      const r = await client.call('portal.list', {});
+      if (values['json']) printJson(io, r);
+      else if (r.portals.length === 0) io.stdout('no connected portals\n');
+      else for (const p of r.portals) io.stdout(`${p.title}\t${p.device}\t${p.url}\n`);
+      return ExitCode.OK;
+    }
+    const ref = first;
+    const [cmd, ...more] = rest;
+    const { values, positionals } = parse(more, { ...JSON_OPT, ...TEXT_OPTS });
+    let command: PortalCommand;
+    switch (cmd) {
+      case 'open': {
+        const [url] = positionals;
+        if (!url) throw new CliError(ExitCode.USAGE, 'usage: regente portal <title|id> open <url>');
+        const full = normalizeWebUrl(url);
+        if (!full) throw new CliError(ExitCode.USAGE, 'the portal only opens http:// or https:// addresses');
+        command = { cmd: 'open', url: full };
+        break;
+      }
+      case 'read':
+      case 'url':
+      case 'screenshot':
+      case 'back':
+        command = { cmd };
+        break;
+      case 'click': {
+        const selector = positionals.join(' ');
+        if (!selector) throw new CliError(ExitCode.USAGE, 'usage: regente portal <title|id> click <css selector>');
+        command = { cmd: 'click', selector };
+        break;
+      }
+      case 'type': {
+        const [selector, ...words] = positionals;
+        if (!selector) throw new CliError(ExitCode.USAGE, 'usage: regente portal <title|id> type <css selector> [text] [--stdin|--file F]');
+        command = { cmd: 'type', selector, text: await bodyText(io, words, values) };
+        break;
+      }
+      default:
+        throw new CliError(ExitCode.USAGE, `usage: regente portal <title|id> <open|read|url|screenshot|click|type|back> (got: ${cmd ?? 'nothing'})`);
+    }
+    const r = await client.call('portal.do', { portal: ref, command });
+    if (values['json']) printJson(io, r);
+    else if (r.ok) io.stdout(r.output.endsWith('\n') || r.output === '' ? r.output : `${r.output}\n`);
+    if (!r.ok) throw new CliError(ExitCode.REMOTE_ERROR, `portal ${r.portal.title}: ${r.output}`);
+    return ExitCode.OK;
   },
 
   async whoami(client, args, io) {

@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { MAX_DRAWINGS, NodeId, NodeName, NoteId, NoteTitle, UiDrawing } from '@regente/protocol';
+import { MAX_DRAWINGS, NodeId, NodeName, NoteId, NoteTitle, PortalDeviceId, PortalId, PortalUrl, UiDrawing } from '@regente/protocol';
 import { workspaceDir } from './paths.ts';
 
 /**
@@ -36,7 +36,18 @@ export type SavedNode = z.infer<typeof SavedNode>;
 export const SavedNote = z.strictObject({ id: NoteId, title: NoteTitle, layout: SavedRect.optional() });
 export type SavedNote = z.infer<typeof SavedNote>;
 
-const Linkable = z.union([NodeId, NoteId]);
+/** Portal (C4): endereço, aparelho e lugar. A página em si não é guardada. */
+export const SavedPortal = z.strictObject({
+  id: PortalId,
+  title: z.string().max(200),
+  url: PortalUrl,
+  device: PortalDeviceId,
+  landscape: z.boolean(),
+  layout: SavedRect.optional(),
+});
+export type SavedPortal = z.infer<typeof SavedPortal>;
+
+const Linkable = z.union([NodeId, NoteId, PortalId]);
 
 export const CanvasFile = z.strictObject({
   schemaVersion: z.literal(CANVAS_SCHEMA_VERSION),
@@ -48,6 +59,8 @@ export const CanvasFile = z.strictObject({
   // L6; arquivos gravados antes não têm estes campos.
   notes: z.array(SavedNote).max(500).default([]),
   drawings: z.array(UiDrawing).max(MAX_DRAWINGS).default([]),
+  // C4.
+  portals: z.array(SavedPortal).max(200).default([]),
 });
 export type CanvasFile = z.output<typeof CanvasFile>;
 /** Para gravar: notas e desenhos podem faltar. */

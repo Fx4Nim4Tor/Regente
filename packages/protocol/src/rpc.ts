@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Attachment, Envelope, LIMITS, MessageKind, MessageStatus, Priority, ReplyStatus, Sender } from './envelope.ts';
 import { ExitCode } from './exit-codes.ts';
-import { MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, ThreadId, WorkspaceId } from './ids.ts';
+import { MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, PortalId, ThreadId, WorkspaceId } from './ids.ts';
 import { HookEvent, NodeState, SelfStatus } from './states.ts';
 
 /**
@@ -22,11 +22,12 @@ export const Capability = z.enum([
   'keys',
   'interrupt',
   'note.write',
+  'portal.use',
 ]);
 export type Capability = z.infer<typeof Capability>;
 
-/** Ler e escrever notas exige também a ligação com a nota no canvas (o humano vê todas). */
-export const DEFAULT_CAPABILITIES: readonly Capability[] = ['ask', 'say', 'reply', 'notify', 'note.write'];
+/** Notas e portais exigem também a ligação com eles no canvas (o humano vê todos). */
+export const DEFAULT_CAPABILITIES: readonly Capability[] = ['ask', 'say', 'reply', 'notify', 'note.write', 'portal.use'];
 export const MAESTRO_CAPABILITIES: readonly Capability[] = [...DEFAULT_CAPABILITIES, 'check', 'recruit', 'dismiss', 'connect'];
 
 /**
@@ -95,6 +96,29 @@ export const NoteInfo = z.strictObject({
   updated_by: z.string().nullable(),
 });
 export type NoteInfo = z.infer<typeof NoteInfo>;
+/** Portal (C4) por título ou id `p_…`. */
+const PortalRef = z.string().trim().min(1).max(80);
+
+export const PortalInfo = z.strictObject({
+  id: PortalId,
+  title: z.string(),
+  url: z.string(),
+  device: z.string(),
+});
+export type PortalInfo = z.infer<typeof PortalInfo>;
+
+/** O que um agente pode fazer num portal ligado a ele. */
+export const PortalCommand = z.discriminatedUnion('cmd', [
+  z.strictObject({ cmd: z.literal('open'), url: z.string().trim().min(1).max(4096) }),
+  z.strictObject({ cmd: z.literal('read') }),
+  z.strictObject({ cmd: z.literal('url') }),
+  z.strictObject({ cmd: z.literal('screenshot') }),
+  z.strictObject({ cmd: z.literal('click'), selector: z.string().min(1).max(1000) }),
+  z.strictObject({ cmd: z.literal('type'), selector: z.string().min(1).max(1000), text: z.string().max(20_000) }),
+  z.strictObject({ cmd: z.literal('back') }),
+]);
+export type PortalCommand = z.infer<typeof PortalCommand>;
+
 const Queued = z.strictObject({ id: MessageId, thread: ThreadId, status: MessageStatus });
 
 /** Catálogo de métodos do MVP. Comandos das fases 2 e 3 entram aqui quando existirem. */
@@ -174,6 +198,21 @@ export const METHODS = {
   'note.write': {
     params: z.strictObject({ note: NoteRef, text: NoteText, mode: z.enum(['replace', 'append']).default('replace') }),
     result: z.strictObject({ note: NoteInfo }),
+  },
+  /** Portais (navegador) ligados a quem pergunta (o humano vê todos). */
+  'portal.list': {
+    params: Empty,
+    result: z.strictObject({ portals: z.array(PortalInfo) }),
+  },
+  /** Comando num portal; o app precisa estar aberto (o navegador vive na janela). */
+  'portal.do': {
+    params: z.strictObject({ portal: PortalRef, command: PortalCommand }),
+    result: z.strictObject({
+      portal: PortalInfo,
+      ok: z.boolean(),
+      /** Texto da página (`read`), caminho do PNG (`screenshot`), URL atual etc. */
+      output: z.string(),
+    }),
   },
 } as const;
 

@@ -21,6 +21,10 @@ const PATHS = {
   chevron: 'M7 10l5 5 5-5',
   branch: 'M6 7v10M4 5a2 2 0 104 0 2 2 0 10-4 0M4 19a2 2 0 104 0 2 2 0 10-4 0M16 7a2 2 0 104 0 2 2 0 10-4 0M18 9c0 4-6 4-12 8',
   layers: 'M12 3l9 5-9 5-9-5zM3 13l9 5 9-5',
+  back: 'M15 6l-6 6 6 6',
+  forward: 'M9 6l6 6-6 6',
+  reload: 'M20 12a8 8 0 11-2.3-5.7M20 4v5h-5',
+  rotate: 'M7 4h7a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V6a2 2 0 012-2zM20 9a6 6 0 01-1 7M20 9l-2.5.5M20 9l.5 2.5',
 } as const;
 
 export type IconName = keyof typeof PATHS;

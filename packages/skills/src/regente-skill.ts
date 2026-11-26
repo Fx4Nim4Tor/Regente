@@ -60,6 +60,15 @@ The human can connect sticky notes to you on the canvas (plans, TODOs, decisions
 - \`regente note append <title> "<text>"\` adds a line; \`regente note write <title> --stdin\`
   replaces the whole note. Keep notes short and current; the human reads them too.
 
+## Browser portals
+
+The human can connect a browser portal (a web page, optionally as a phone) to you.
+- \`regente portal\` lists the portals connected to you.
+- \`regente portal <title> open <url>\`, then \`read\` (page text), \`url\`, \`back\`.
+- \`regente portal <title> click "<css selector>"\` and \`type "<css selector>" "<text>"\`.
+- \`regente portal <title> screenshot\` saves a PNG and prints its path; look at it to check the page.
+- The human sees the same page live. Do not type passwords or personal data into portals.
+
 ## Status
 
 When you are stuck, say so: \`regente status blocked "<why>"\`. When you finish

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -170,6 +170,50 @@ describe('regente note (L6)', () => {
     expect(await cli(['note', 'append', 'Plano', '- item novo'], agentEnv('Dev'))).toMatchObject({ code: ExitCode.OK });
     expect(daemon.notes.find('Plano')?.text).toBe('tudo feito\n- item novo');
     expect((await cli(['note', 'write', 'Plano', 'x'], agentEnv('Líder'))).code).toBe(ExitCode.TARGET_NOT_FOUND);
+  });
+});
+
+describe('regente portal (C4)', () => {
+  it('só portais ligados; o comando vai à janela e a resposta volta; sem janela, erro claro', async () => {
+    const site = daemon.portals.add({ ws: WS, url: 'https://exemplo.dev/', title: 'Site' });
+    daemon.portals.add({ ws: WS, url: 'https://interno.dev/', title: 'Interno' });
+    daemon.connect(tokens['Dev']!.node, site.id);
+
+    // Sem janela aberta: erro de "outro lado".
+    const closed = await cli(['portal', 'Site', 'read'], agentEnv('Dev'));
+    expect(closed.code).toBe(ExitCode.REMOTE_ERROR);
+    expect(closed.err).toMatch(/precisa estar aberto/);
+
+    // Janela de mentira: responde ao que o agente pede.
+    const seen: unknown[] = [];
+    const off = daemon.portalBroker.addSink((req, portal, command) => {
+      seen.push({ portal, command });
+      const output = command.cmd === 'read' ? 'Olá da página' : command.cmd === 'screenshot' ? Buffer.from('PNG!').toString('base64') : 'ok';
+      daemon.portalBroker.result(req, { ok: command.cmd !== 'click', output: command.cmd === 'click' ? 'nada com o seletor #x' : output });
+    });
+    try {
+      expect((await cli(['portal'], agentEnv('Dev'))).out).toBe('Site\tdesktop\thttps://exemplo.dev/\n');
+      expect((await cli(['portal', 'list'], agentEnv('Líder'))).out).toBe('no connected portals\n');
+      expect(await cli(['portal', 'site', 'read'], agentEnv('Dev'))).toMatchObject({ code: ExitCode.OK, out: 'Olá da página\n' });
+      expect((await cli(['portal', 'Site', 'open', 'exemplo.dev/login'], agentEnv('Dev'))).code).toBe(ExitCode.OK);
+      expect(seen.at(-1)).toEqual({ portal: site.id, command: { cmd: 'open', url: 'https://exemplo.dev/login' } });
+      expect(await cli(['portal', 'Site', 'type', '#email', 'eu@exemplo.dev'], agentEnv('Dev'))).toMatchObject({ code: ExitCode.OK });
+      expect(seen.at(-1)).toEqual({ portal: site.id, command: { cmd: 'type', selector: '#email', text: 'eu@exemplo.dev' } });
+
+      // Captura: o PNG vira arquivo e o agente recebe o caminho.
+      const shot = await cli(['portal', 'Site', 'screenshot'], agentEnv('Dev'));
+      expect(shot.code).toBe(ExitCode.OK);
+      expect(readFileSync(shot.out.trim(), 'utf8')).toBe('PNG!');
+
+      const miss = await cli(['portal', 'Site', 'click', '#x'], agentEnv('Dev'));
+      expect(miss).toMatchObject({ code: ExitCode.REMOTE_ERROR });
+      expect(miss.err).toMatch(/nada com o seletor/);
+      // Portal não ligado: mesmo erro de inexistente.
+      expect((await cli(['portal', 'Interno', 'read'], agentEnv('Dev'))).code).toBe(ExitCode.TARGET_NOT_FOUND);
+      expect((await cli(['portal', 'Site'], agentEnv('Dev'))).code).toBe(ExitCode.USAGE);
+    } finally {
+      off();
+    }
   });
 });
 

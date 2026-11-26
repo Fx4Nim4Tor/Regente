@@ -219,3 +219,39 @@ para tipo desconhecido, ids novos, ligações, nota, desenho e lugar; arquivo in
 (10 passaram; novo: exportar pelo menu, conferir o arquivo, importar pelo "+" e ver os dois agentes vivos,
 a nota e a ligação no workspace novo). **Não verificado:** os diálogos nativos de salvar/abrir (o e2e usa o
 caminho do ambiente, só em desenvolvimento) e importar no computador de outra pessoa.
+
+### C4 (2026-11-26) [F]
+
+Feita.
+
+- **Portal = navegador no canvas** (botão do globo; clique ou arraste onde fica). Barra de endereço
+  (`exemplo.com` vira https; `localhost:3000` e `127.0.0.1` viram http), voltar, avançar, recarregar e fechar.
+  Antes de construir, testei o risco que a L0 achou no xterm: o `<webview>` dentro de um nó escalado acerta
+  o mouse a 50%, 100% e 150% de zoom. Por isso ele vive dentro do nó do xyflow, sem camada própria.
+- **Modo celular:** iPhone, Android e iPad, com user agent do aparelho, tela de celular emulada (a página vê
+  393 px, respeita `<meta viewport>`), moldura e girar. No modo computador, o user agent é o de um Chrome
+  comum (sem "Electron").
+- **Agentes usam o portal ligado a eles:** `regente portal` (lista), `open <url>`, `read` (texto da página),
+  `url`, `back`, `click "<seletor>"`, `type "<seletor>" "<texto>"` e `screenshot` (grava o PNG em
+  `run/portal-shots/` e imprime o caminho; o agente olha a imagem). Mesma regra das notas: só os ligados,
+  e inexistente e não ligado dão o mesmo erro. Nova capacidade `portal.use` (no padrão). A skill ensina.
+  O comando vai do daemon à janela e volta; com o app fechado, erro claro.
+- **Segurança:** só a janela do app cria `<webview>`, só na sessão própria dos portais, só para
+  http/https; sem preload, sem Node, com sandbox. Pop-ups abrem no próprio portal. Sem permissões (câmera,
+  microfone, localização…) e **sem downloads**. Cookies e logins ficam na sessão dos portais, separada.
+- Guardado no `workspace.json` (endereço, aparelho, giro, lugar) e no modelo exportado.
+- **Limites:** portal de outro workspace fica desmontado (a página recarrega ao voltar, e comandos de agente
+  para ele dão erro pedindo para abrir o workspace); a página só volta pelo endereço (sem histórico); sem
+  emulador Android de verdade; sem toque emulado (o mouse continua mouse).
+
+Bugs achados pelo e2e e corrigidos: trocar de aparelho recriava o navegador (a página sumia); a troca do
+user agent no primeiro carregamento roubava o foco e apagava o endereço digitado; recarregar antes de a
+tela de celular valer fazia a página nascer larga (agora o processo principal aplica e recarrega em ordem).
+Também ficaram mais firmes dois testes antigos (ligar solta no meio do nó; enquadramento animado).
+
+Verificado: `pnpm check` (311 testes; novos: CLI do portal com uma janela de mentira — só ligados, comando
+e resposta, captura vira arquivo, seletor inexistente, app fechado —, endereços, catálogo de métodos) e
+`pnpm test:e2e` (11 passaram, duas rodadas seguidas; novo: servidor local, endereço, clique de verdade
+dentro da página, iPhone com 393 px e user agent, volta ao computador, PowerShell ligado ao portal lê,
+clica e captura pela CLI real). **Não verificado:** sites reais da internet (só servidor local), login com
+cookies, e com Claude Code real usando o portal.
