@@ -24,7 +24,7 @@ export type StateSignal =
   | { kind: 'exit' };
 
 /** Tipos de `Notification` do Claude Code que não pedem nada ao humano. */
-const PASSIVE_NOTIFICATIONS = new Set(['idle_prompt']);
+const PASSIVE_NOTIFICATIONS = new Set(['idle_prompt', 'auth_success']);
 
 const SELF_TO_STATE: Record<SelfStatus, NodeState> = {
   idle: 'idle',

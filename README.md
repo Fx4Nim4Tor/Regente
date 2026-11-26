@@ -20,6 +20,13 @@ node packages/cli/src/main.ts --version
 pnpm build:cli    # gera dist/cli/regente.exe (executável único do Node)
 ```
 
+Teste com o Claude Code de verdade (usa a sua conta, com o modelo Haiku; não roda no CI):
+
+```powershell
+pnpm build:cli
+$env:REGENTE_REAL_CLAUDE=1; pnpm vitest run packages/cli/src/claude.real.test.ts
+```
+
 O TypeScript roda direto no Node 24 (remoção de tipos nativa), sem passo de build em desenvolvimento. Por isso:
 - imports relativos usam a extensão `.ts`;
 - só é permitida sintaxe apagável (`erasableSyntaxOnly`: nada de `enum` ou `namespace`).

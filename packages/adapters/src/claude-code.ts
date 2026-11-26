@@ -1,0 +1,130 @@
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import type { HookEvent } from '@regente/protocol';
+import type { AgentProfile } from './profile.ts';
+
+/**
+ * Adaptador do Claude Code (ADR-001, item 3; PLANO 5.3). Tudo entra pela linha
+ * de comando, sem tocar em `~/.claude` nem no projeto:
+ *
+ *   claude --session-id <uuid> --settings <run/<nó>/settings.json> --plugin-dir <runtime/claude-plugin>
+ *
+ * Os hooks chamam `regente hook <evento>`; a skill vem pelo plugin.
+ */
+
+/** Diálogos vistos no E1 e na tarefa 9 (Claude Code 2.1.301). Nunca são aceitos sozinhos. */
+export const CLAUDE_CODE_PROFILE: AgentProfile = {
+  id: 'claude-code',
+  hooks: true,
+  // `❯ ` no Claude Code 2.x; `> ` em versões antigas. O placeholder vem esmaecido.
+  prompt: /^[❯>](?: |$)/,
+  dialogs: [
+    { pattern: /choose the text style/i, reason: 'Claude Code: escolher o tema (primeiro uso)' },
+    { pattern: /select login method|please run \/login|invalid api key/i, reason: 'Claude Code: login necessário' },
+    { pattern: /do you trust the files|trust this folder/i, reason: 'Claude Code: confiar nesta pasta?' },
+    { pattern: /press enter to continue/i, reason: 'Claude Code: aviso de primeiro uso (Enter para continuar)' },
+  ],
+  multilinePaste: true,
+  // No E1, 400 ms entre o paste e o Enter funcionou de primeira.
+  enterDelayMs: 400,
+};
+
+/** Hooks que o daemon usa (`SessionEnd` só registra; a saída vem do PTY). */
+export const CLAUDE_HOOK_EVENTS: readonly HookEvent[] = ['SessionStart', 'UserPromptSubmit', 'Stop', 'Notification', 'SessionEnd'];
+
+/** Segundos que o Claude Code espera um hook antes de desistir. */
+const HOOK_TIMEOUT_S = 10;
+
+/** Caminho com `/`, entre aspas: funciona no Git Bash (shell dos hooks no Windows) e no sh. */
+function quote(path: string): string {
+  return `"${path.replace(/\\/g, '/')}"`;
+}
+
+/** Comando que chama a CLI: `.ts/.js` rodam pelo Node (desenvolvimento), o resto é executável. */
+export function cliCommand(cliPath: string, nodePath: string = process.execPath): string {
+  return /\.[cm]?[jt]s$/i.test(cliPath) ? `${quote(nodePath)} ${quote(cliPath)}` : quote(cliPath);
+}
+
+export interface ClaudeSettingsOptions {
+  cliPath: string;
+  nodePath?: string;
+}
+
+/**
+ * `settings.json` passado com `--settings`. Não contém segredos (o token vai no
+ * env do PTY). Libera só a própria CLI do Regente no Bash, para o agente poder
+ * responder sem pedir permissão a cada mensagem; nada mais muda nas permissões.
+ */
+export function claudeSettings(opts: ClaudeSettingsOptions): Record<string, unknown> {
+  const cli = cliCommand(opts.cliPath, opts.nodePath);
+  const hooks = Object.fromEntries(
+    CLAUDE_HOOK_EVENTS.map((event) => [event, [{ hooks: [{ type: 'command', command: `${cli} hook ${event}`, timeout: HOOK_TIMEOUT_S }] }]]),
+  );
+  return { hooks, permissions: { allow: ['Bash(regente:*)'] } };
+}
+
+export interface ClaudeArgsOptions {
+  sessionId: string;
+  settingsFile: string;
+  pluginDir: string;
+  /** Retoma a sessão `sessionId` em vez de começar uma nova. */
+  resume?: boolean;
+  model?: string;
+  /** Instruções da role (PLANO 5.3). */
+  appendSystemPromptFile?: string;
+  extraArgs?: readonly string[];
+}
+
+export function claudeArgs(o: ClaudeArgsOptions): string[] {
+  return [
+    ...(o.resume ? ['--resume', o.sessionId] : ['--session-id', o.sessionId]),
+    '--settings',
+    o.settingsFile,
+    '--plugin-dir',
+    o.pluginDir,
+    ...(o.model ? ['--model', o.model] : []),
+    ...(o.appendSystemPromptFile ? ['--append-system-prompt-file', o.appendSystemPromptFile] : []),
+    ...(o.extraArgs ?? []),
+  ];
+}
+
+/**
+ * Variáveis `CLAUDE_*` que são configuração do usuário e devem passar para o
+ * agente. As demais marcam a sessão de quem lançou o daemon (id de sessão,
+ * token do app, e-mail da conta, "sessão filha") e não podem vazar.
+ */
+const KEEP_CLAUDE_VARS = new Set([
+  'CLAUDE_CONFIG_DIR',
+  'CLAUDE_CODE_USE_BEDROCK',
+  'CLAUDE_CODE_USE_VERTEX',
+  'CLAUDE_CODE_USE_FOUNDRY',
+  'CLAUDE_CODE_SKIP_BEDROCK_AUTH',
+  'CLAUDE_CODE_SKIP_VERTEX_AUTH',
+  'CLAUDE_CODE_GIT_BASH_PATH',
+  'CLAUDE_CODE_MAX_OUTPUT_TOKENS',
+]);
+
+/**
+ * Ajustes de env para um nó Claude Code: `undefined` remove a variável herdada
+ * (ver `buildNodeEnv`). `configDir` escolhe o perfil de conta (`CLAUDE_CONFIG_DIR`, E8).
+ */
+export function claudeEnv(base: Record<string, string | undefined>, configDir?: string): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = {};
+  for (const key of Object.keys(base)) {
+    const k = key.toUpperCase();
+    if ((k === 'CLAUDECODE' || k.startsWith('CLAUDE_')) && !KEEP_CLAUDE_VARS.has(k)) out[key] = undefined;
+  }
+  if (configDir) out['CLAUDE_CONFIG_DIR'] = configDir;
+  return out;
+}
+
+/** Acha o executável do Claude Code: PATH, depois o instalador nativo (`~/.local/bin`). */
+export function findClaude(env: Record<string, string | undefined> = process.env): string | null {
+  const names = process.platform === 'win32' ? ['claude.exe', 'claude.cmd'] : ['claude'];
+  const pathVar = Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
+  const dirs = (pathVar ? env[pathVar] ?? '' : '').split(delimiter).filter(Boolean);
+  dirs.push(join(homedir(), '.local', 'bin'));
+  for (const d of dirs) for (const n of names) if (existsSync(join(d, n))) return join(d, n);
+  return null;
+}

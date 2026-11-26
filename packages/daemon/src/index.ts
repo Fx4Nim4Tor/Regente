@@ -55,4 +55,4 @@ export {
 export { dispatch, type ApiContext, type NodeInfo } from './api/dispatch.ts';
 export { RpcServer, defaultSocketPath } from './api/server.ts';
 export { TokenRegistry, newToken, type Principal } from './api/tokens.ts';
-export { Daemon, type AddNodeInput, type DaemonOptions } from './daemon.ts';
+export { Daemon, type AddClaudeCodeInput, type AddNodeInput, type DaemonOptions } from './daemon.ts';

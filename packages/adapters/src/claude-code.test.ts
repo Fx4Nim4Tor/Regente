@@ -1,0 +1,62 @@
+import { describe, expect, it } from 'vitest';
+import { CLAUDE_CODE_PROFILE, claudeArgs, claudeEnv, claudeSettings, cliCommand } from './claude-code.ts';
+
+describe('adaptador Claude Code', () => {
+  it('monta a linha de comando de sessão nova e de retomada', () => {
+    const base = { sessionId: 'abc', settingsFile: 'C:/r/run/n/settings.json', pluginDir: 'C:/r/runtime/claude-plugin' };
+    expect(claudeArgs({ ...base, model: 'haiku' })).toEqual([
+      '--session-id', 'abc', '--settings', base.settingsFile, '--plugin-dir', base.pluginDir, '--model', 'haiku',
+    ]);
+    expect(claudeArgs({ ...base, resume: true }).slice(0, 2)).toEqual(['--resume', 'abc']);
+  });
+
+  it('hooks chamam a CLI com caminho entre aspas e barras normais', () => {
+    const s = claudeSettings({ cliPath: 'C:\\Program Files\\Regente\\regente.exe' }) as {
+      hooks: Record<string, Array<{ hooks: Array<{ command: string; timeout: number }> }>>;
+      permissions: { allow: string[] };
+    };
+    expect(Object.keys(s.hooks).sort()).toEqual(['Notification', 'SessionEnd', 'SessionStart', 'Stop', 'UserPromptSubmit']);
+    expect(s.hooks['Stop']![0]!.hooks[0]).toMatchObject({ command: '"C:/Program Files/Regente/regente.exe" hook Stop', timeout: 10 });
+    expect(s.permissions.allow).toEqual(['Bash(regente:*)']);
+    expect(JSON.stringify(s)).not.toMatch(/[0-9a-f]{64}/);
+  });
+
+  it('CLI em .ts roda pelo Node (desenvolvimento)', () => {
+    expect(cliCommand('C:\\r\\main.ts', 'C:\\node\\node.exe')).toBe('"C:/node/node.exe" "C:/r/main.ts"');
+  });
+
+  it('remove as marcas da sessão de quem lançou e mantém configuração do usuário', () => {
+    const env = claudeEnv(
+      {
+        PATH: '/bin',
+        CLAUDECODE: '1',
+        CLAUDE_CODE_CHILD_SESSION: '1',
+        CLAUDE_CODE_SESSION_ID: 'x',
+        CLAUDE_CODE_MESSAGING_TOKEN: 'segredo',
+        CLAUDE_CODE_USER_EMAIL: 'a@b',
+        CLAUDE_CODE_GIT_BASH_PATH: 'C:/git/bin/bash.exe',
+        CLAUDE_CODE_USE_BEDROCK: '1',
+        ANTHROPIC_API_KEY: 'k',
+      },
+      'C:/perfis/trabalho',
+    );
+    expect(env).toEqual({
+      CLAUDECODE: undefined,
+      CLAUDE_CODE_CHILD_SESSION: undefined,
+      CLAUDE_CODE_SESSION_ID: undefined,
+      CLAUDE_CODE_MESSAGING_TOKEN: undefined,
+      CLAUDE_CODE_USER_EMAIL: undefined,
+      CLAUDE_CONFIG_DIR: 'C:/perfis/trabalho',
+    });
+  });
+
+  it('perfil: prompt do 2.x e do antigo; diálogos de primeiro uso', () => {
+    for (const line of ['❯ abc', '❯', '> abc', '>']) expect(CLAUDE_CODE_PROFILE.prompt.test(line), line).toBe(true);
+    expect(CLAUDE_CODE_PROFILE.prompt.test('❯❯ x')).toBe(false);
+    const reasons = (screen: string) => CLAUDE_CODE_PROFILE.dialogs.filter((d) => d.pattern.test(screen)).map((d) => d.reason);
+    expect(reasons('Choose the text style that looks best')).toHaveLength(1);
+    expect(reasons('Do you trust the files in this folder?')).toEqual(['Claude Code: confiar nesta pasta?']);
+    expect(reasons('Select login method:')).toEqual(['Claude Code: login necessário']);
+    expect(reasons('❯ Try "create a util logging.py"')).toEqual([]);
+  });
+});

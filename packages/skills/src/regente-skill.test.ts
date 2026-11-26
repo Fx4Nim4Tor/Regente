@@ -1,0 +1,49 @@
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { SKILL_BODY, skillMarkdown, writeClaudePlugin } from './regente-skill.ts';
+
+let dir: string | undefined;
+afterEach(() => {
+  if (dir) rmSync(dir, { recursive: true, force: true });
+  dir = undefined;
+});
+
+/** Subcomandos que a CLI tem hoje (tarefa 8). A skill não pode ensinar comando inexistente. */
+const CLI_COMMANDS = new Set(['whoami', 'list', 'ask', 'say', 'reply', 'wait', 'inbox', 'status', 'debug', 'hook']);
+
+describe('skill regente', () => {
+  it('tem frontmatter com nome e descrição', () => {
+    const md = skillMarkdown();
+    expect(md).toMatch(/^---\nname: regente\ndescription: .+\n---\n/);
+  });
+
+  it('só cita comandos que a CLI tem', () => {
+    const used = [...SKILL_BODY.matchAll(/`regente ([a-z]+)/g)].map((m) => m[1]!);
+    expect(used.length).toBeGreaterThan(5);
+    for (const c of used) expect(CLI_COMMANDS.has(c), c).toBe(true);
+  });
+
+  it('descreve os cabeçalhos exatamente como o daemon os entrega', () => {
+    for (const s of ['[regente msg=<id> from=<Name>]', '[regente reply to=<id> from=<Name>', 'Read it with: regente inbox read <id>', '(answer with: regente reply <id>']) {
+      expect(SKILL_BODY).toContain(s);
+    }
+  });
+
+  it('não usa marca de terceiros', () => {
+    expect(skillMarkdown().toLowerCase()).not.toMatch(/maestri|maestro\b/);
+  });
+
+  it('escreve o plugin e não reescreve arquivo igual', () => {
+    dir = mkdtempSync(join(tmpdir(), 'regente-plugin-'));
+    writeClaudePlugin(dir);
+    const skill = join(dir, 'skills', 'regente', 'SKILL.md');
+    const manifest = JSON.parse(readFileSync(join(dir, '.claude-plugin', 'plugin.json'), 'utf8')) as { name: string };
+    expect(manifest.name).toBe('regente');
+    expect(readFileSync(skill, 'utf8')).toBe(skillMarkdown());
+    const before = statSync(skill).mtimeMs;
+    writeClaudePlugin(dir);
+    expect(statSync(skill).mtimeMs).toBe(before);
+  });
+});

@@ -1,5 +1,15 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import type { AgentProfile } from '@regente/adapters';
+import { delimiter, dirname, join } from 'node:path';
+import {
+  CLAUDE_CODE_PROFILE,
+  claudeArgs,
+  claudeEnv,
+  claudeSettings,
+  findClaude,
+  type AgentProfile,
+} from '@regente/adapters';
+import { writeClaudePlugin } from '@regente/skills';
 import { DEFAULT_CAPABILITIES, REGENTE_VERSION, newId, type Capability, type DaemonInfo, type NodeRef } from '@regente/protocol';
 import { daemonInfoFile, runDir } from '@regente/storage';
 import { dispatch, type ApiContext, type NodeInfo } from './api/dispatch.ts';
@@ -38,7 +48,26 @@ export interface AddNodeInput {
   role?: string | null;
   capabilities?: readonly Capability[];
   profile: AgentProfile;
-  spawn: SpawnSpec;
+  /** O processo do nó; como função, recebe a identidade já criada (para caminhos por nó). */
+  spawn: SpawnSpec | ((ref: NodeRef) => SpawnSpec);
+  /** Sessão do Claude Code (para `--resume`). */
+  sessionId?: string;
+}
+
+export interface AddClaudeCodeInput {
+  name: string;
+  ws: string;
+  cwd: string;
+  role?: string | null;
+  capabilities?: readonly Capability[];
+  model?: string;
+  /** Padrão: `claude` no PATH ou em `~/.local/bin`. */
+  claudePath?: string;
+  /** Perfil de conta (`CLAUDE_CONFIG_DIR`, PLANO 5.3). */
+  configDir?: string;
+  /** Retoma esta sessão em vez de criar uma. */
+  resumeSessionId?: string;
+  extraArgs?: readonly string[];
 }
 
 export class Daemon {
@@ -111,7 +140,8 @@ export class Daemon {
     const ref: NodeRef = { kind: 'node', node: newId('node'), name: input.name, ws: input.ws };
     this.directory.add(ref);
     const token = this.tokens.issue(ref.node);
-    const session = this.manager.spawn(ref.node, input.spawn, {
+    const spec = typeof input.spawn === 'function' ? input.spawn(ref) : input.spawn;
+    const session = this.manager.spawn(ref.node, { ...spec, env: { ...spec.env, ...this.#cliOnPath(spec.env) } }, {
       nodeId: ref.node,
       token,
       sock: this.socketPath,
@@ -131,6 +161,7 @@ export class Daemon {
       role: input.role ?? null,
       capabilities: input.capabilities ?? DEFAULT_CAPABILITIES,
       runtime,
+      ...(input.sessionId && { sessionId: input.sessionId }),
     };
     this.#nodes.set(ref.node, info);
     void session.whenExited().then(() => {
@@ -138,6 +169,47 @@ export class Daemon {
       this.tokens.revoke(ref.node);
     });
     return info;
+  }
+
+  /**
+   * Nó Claude Code (ADR-001, item 3): hooks por `--settings` gerado em
+   * `run/<nó>/settings.json`, skill pelo plugin em `runtime/claude-plugin`,
+   * env sem as marcas da sessão de quem lançou o daemon.
+   */
+  addClaudeCodeNode(input: AddClaudeCodeInput): NodeInfo {
+    const claude = input.claudePath ?? findClaude();
+    if (!claude) throw new Error('Claude Code não encontrado (instale ou passe claudePath)');
+    const pluginDir = writeClaudePlugin(join(this.root, 'runtime', 'claude-plugin'));
+    const sessionId = input.resumeSessionId ?? randomUUID();
+    const settings = claudeSettings({ cliPath: this.#opts.cliPath });
+    return this.addNode({
+      name: input.name,
+      ws: input.ws,
+      preset: 'claude-code',
+      role: input.role ?? null,
+      ...(input.capabilities && { capabilities: input.capabilities }),
+      profile: CLAUDE_CODE_PROFILE,
+      sessionId,
+      spawn: (ref) => {
+        const dir = join(runDir(this.root), ref.node);
+        mkdirSync(dir, { recursive: true });
+        const settingsFile = join(dir, 'settings.json');
+        writeFileSync(settingsFile, JSON.stringify(settings, null, 2) + '\n');
+        return {
+          file: claude,
+          args: claudeArgs({
+            sessionId,
+            settingsFile,
+            pluginDir,
+            ...(input.resumeSessionId && { resume: true }),
+            ...(input.model && { model: input.model }),
+            ...(input.extraArgs && { extraArgs: input.extraArgs }),
+          }),
+          cwd: input.cwd,
+          env: claudeEnv(process.env, input.configDir),
+        };
+      },
+    });
   }
 
   /**
@@ -171,6 +243,17 @@ export class Daemon {
     } catch {
       // já não existe
     }
+  }
+
+  /** Põe a pasta da CLI no PATH do nó, para `regente` funcionar sem caminho (a skill usa assim). */
+  #cliOnPath(extra: Record<string, string | undefined> = {}): Record<string, string> {
+    const cli = this.#opts.cliPath;
+    if (/\.[cm]?[jt]s$/i.test(cli)) return {};
+    const keyOf = (env: Record<string, string | undefined>) => Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
+    const extraKey = keyOf(extra);
+    const baseKey = keyOf(process.env);
+    const current = (extraKey ? extra[extraKey] : baseKey ? process.env[baseKey] : '') ?? '';
+    return { [extraKey ?? baseKey ?? 'PATH']: [dirname(cli), current].filter(Boolean).join(delimiter) };
   }
 
   #tick(): void {

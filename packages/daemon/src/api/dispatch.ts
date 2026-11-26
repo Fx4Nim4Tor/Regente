@@ -32,6 +32,8 @@ export interface NodeInfo {
   capabilities: readonly Capability[];
   /** Ausente para nós sem terminal (externos). */
   runtime?: NodeRuntime;
+  /** Sessão do Claude Code, para retomar com `--resume`. */
+  sessionId?: string;
 }
 
 export interface ApiContext {

@@ -1,4 +1,11 @@
 /**
- * @regente/skills — templates da skill do Regente (tarefa 9).
+ * @regente/skills — a skill `regente` e o plugin do Claude Code que a carrega.
  */
-export {};
+export {
+  PLUGIN_MANIFEST,
+  SKILL_BODY,
+  SKILL_DESCRIPTION,
+  SKILL_NAME,
+  skillMarkdown,
+  writeClaudePlugin,
+} from './regente-skill.ts';
