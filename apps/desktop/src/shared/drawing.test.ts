@@ -1,6 +1,6 @@
 import type { UiDrawing } from '@regente/protocol';
 import { describe, expect, it } from 'vitest';
-import { arrowHeadPath, hitDrawing, newDrawingId, pickDrawing, thinPoints } from './drawing.ts';
+import { arrowHeadPath, drawingInBox, hitDrawing, moveDrawing, newDrawingId, pickDrawing, polylineInBox, thinPoints } from './drawing.ts';
 
 const pen: UiDrawing = { id: 'p', kind: 'pen', points: [0, 0, 100, 0, 100, 100] };
 const rect: UiDrawing = { id: 'r', kind: 'rect', points: [200, 200, 300, 260] };
@@ -20,6 +20,19 @@ describe('desenhos do canvas', () => {
     const over: UiDrawing = { id: 'o', kind: 'arrow', points: [50, -50, 50, 50] };
     expect(pickDrawing([pen, over], 50, 0, 6)).toBe('o');
     expect(pickDrawing([pen, over], 500, 500, 6)).toBeNull();
+  });
+
+  it('retângulo de seleção pega o que encosta: linha cruzando, borda do retângulo, caixa do texto', () => {
+    // Cruza o traço sem conter nenhum ponto dele.
+    expect(drawingInBox(pen, { x: 40, y: -10, w: 20, h: 20 })).toBe(true);
+    expect(drawingInBox(pen, { x: 10, y: 20, w: 30, h: 30 })).toBe(false);
+    // Dentro do retângulo desenhado, sem tocar a borda: não pega.
+    expect(drawingInBox(rect, { x: 220, y: 220, w: 20, h: 20 })).toBe(false);
+    expect(drawingInBox(rect, { x: 290, y: 220, w: 20, h: 20 })).toBe(true);
+    expect(drawingInBox(text, { x: 15, y: 385, w: 4, h: 4 })).toBe(true);
+    expect(drawingInBox(text, { x: 100, y: 385, w: 4, h: 4 })).toBe(false);
+    expect(polylineInBox([0, 0], { x: -1, y: -1, w: 2, h: 2 })).toBe(true);
+    expect(moveDrawing(rect, 10, -5).points).toEqual([210, 195, 310, 255]);
   });
 
   it('enxuga pontos próximos, mantém o último e limita o total', () => {

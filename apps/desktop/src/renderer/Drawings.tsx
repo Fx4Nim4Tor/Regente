@@ -13,13 +13,13 @@ import type { UiDrawing } from '@regente/protocol';
 import { TEXT_SIZE, arrowHeadPath, newDrawingId, thinPoints } from '../shared/drawing.ts';
 import { isPlaceTool, setTool, useTool } from './tool-store.ts';
 
-export function DrawingLayer({ drawings, draft, selected }: { drawings: readonly UiDrawing[]; draft: UiDrawing | null; selected: string | null }) {
+export function DrawingLayer({ drawings, draft, selected }: { drawings: readonly UiDrawing[]; draft: UiDrawing | null; selected: ReadonlySet<string> }) {
   const { x, y, zoom } = useViewport();
   return (
     <svg className="drawings" aria-hidden="true">
       <g transform={`translate(${x} ${y}) scale(${zoom})`}>
         {drawings.map((d) => (
-          <Shape key={d.id} d={d} selected={d.id === selected} />
+          <Shape key={d.id} d={d} selected={selected.has(d.id)} />
         ))}
         {draft && <Shape d={draft} selected={false} />}
       </g>

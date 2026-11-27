@@ -45,6 +45,67 @@ export function pickDrawing(list: readonly UiDrawing[], x: number, y: number, to
   return null;
 }
 
+/** Retângulo em coordenadas do canvas (o de seleção, convertido da tela). */
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+const inBox = (r: Box, x: number, y: number) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+
+/** O segmento encosta no retângulo? (recorte de Liang-Barsky) */
+function segmentInBox(r: Box, x1: number, y1: number, x2: number, y2: number): boolean {
+  if (inBox(r, x1, y1) || inBox(r, x2, y2)) return true;
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  let t0 = 0;
+  let t1 = 1;
+  const clip = (p: number, q: number) => {
+    if (p === 0) return q >= 0;
+    const t = q / p;
+    if (p < 0) {
+      if (t > t1) return false;
+      if (t > t0) t0 = t;
+    } else {
+      if (t < t0) return false;
+      if (t < t1) t1 = t;
+    }
+    return true;
+  };
+  return clip(-dx, x1 - r.x) && clip(dx, r.x + r.w - x1) && clip(-dy, y1 - r.y) && clip(dy, r.y + r.h - y1);
+}
+
+/** Alguma parte da linha (pares x, y) encosta no retângulo? */
+export function polylineInBox(points: readonly number[], r: Box): boolean {
+  if (points.length === 2) return inBox(r, points[0]!, points[1]!);
+  for (let i = 0; i + 3 < points.length; i += 2) {
+    if (segmentInBox(r, points[i]!, points[i + 1]!, points[i + 2]!, points[i + 3]!)) return true;
+  }
+  return false;
+}
+
+/** O desenho encosta no retângulo de seleção? Mesmo critério do clique: retângulo pela borda, texto pela caixa. */
+export function drawingInBox(d: UiDrawing, r: Box): boolean {
+  const p = d.points;
+  if (d.kind === 'text') {
+    const [tx = 0, ty = 0] = p;
+    const w = Math.max(1, (d.text ?? '').length) * TEXT_SIZE * 0.55;
+    return tx <= r.x + r.w && tx + w >= r.x && ty - TEXT_SIZE <= r.y + r.h && ty + 6 >= r.y;
+  }
+  if (d.kind === 'rect') {
+    const [x1 = 0, y1 = 0, x2 = 0, y2 = 0] = p;
+    return polylineInBox([x1, y1, x2, y1, x2, y2, x1, y2, x1, y1], r);
+  }
+  return polylineInBox(p, r);
+}
+
+/** Os mesmos desenhos, deslocados (arrastar a seleção). */
+export function moveDrawing(d: UiDrawing, dx: number, dy: number): UiDrawing {
+  return { ...d, points: d.points.map((v, i) => Math.round((v + (i % 2 ? dy : dx)) * 10) / 10) };
+}
+
 /** Caminho da ponta da seta (duas linhas a partir do fim). */
 export function arrowHeadPath(x1: number, y1: number, x2: number, y2: number, len = 16): string {
   const a = Math.atan2(y2 - y1, x2 - x1);

@@ -7,7 +7,7 @@
  * workspace aberto ficam `hidden`. Assim os terminais deles continuam vivos (o xterm guarda
  * a tela e segue recebendo bytes) e trocar de workspace é instantâneo.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   Background,
   BackgroundVariant,
@@ -17,6 +17,8 @@ import {
   SelectionMode,
   applyNodeChanges,
   useReactFlow,
+  useStore,
+  useStoreApi,
   useViewport,
   type Connection,
   type Edge,
@@ -38,7 +40,7 @@ import { PORTAL_H, PORTAL_W, PortalNode, type PortalFlowNode } from './PortalNod
 import { runAndroid } from './AndroidNode.tsx';
 import { setTool, useTool } from './tool-store.ts';
 import { Cursors, ShareBanner, usePresenceSender } from './Share.tsx';
-import { pickDrawing } from '../shared/drawing.ts';
+import { drawingInBox, moveDrawing, pickDrawing, polylineInBox, type Box } from '../shared/drawing.ts';
 import { Icon } from './Icon.tsx';
 import { NODE_H, NODE_W, onStage } from './canvas-layout.ts';
 import { TerminalLayer, TerminalNode, type TermFlowNode } from './TerminalNode.tsx';
@@ -57,6 +59,22 @@ type CanvasNode = TermFlowNode | NoteFlowNode | PortalFlowNode | AttachmentFlowN
 const NOTE_W = 280;
 const NOTE_H = 240;
 const NO_DRAWINGS: UiDrawing[] = [];
+const NONE: ReadonlySet<string> = new Set();
+const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((x) => b.has(x));
+
+/** A ligação (pelo caminho desenhado pelo xyflow, em coordenadas do canvas) encosta no retângulo? */
+function linkInBox(id: string, r: Box): boolean {
+  const path = document.querySelector<SVGPathElement>(`.react-flow__edge[data-id="${CSS.escape(id)}"] path.react-flow__edge-path`);
+  if (!path) return false;
+  const len = path.getTotalLength();
+  const n = Math.max(8, Math.ceil(len / 12));
+  const pts: number[] = [];
+  for (let i = 0; i <= n; i++) {
+    const q = path.getPointAtLength((len * i) / n);
+    pts.push(q.x, q.y);
+  }
+  return polylineInBox(pts, r);
+}
 
 /** Tamanho de um anexo novo (o daemon usa o mesmo). */
 const ATTACHMENT_SIZE = {
@@ -279,21 +297,94 @@ function Shell() {
   }, [byWs]);
 
   const [draft, setDraft] = useState<UiDrawing | null>(null);
-  const [picked, setPicked] = useState<string | null>(null);
+  // Seleção além dos nós (H6): desenhos (inclusive textos) e ligações, pelo clique ou pelo
+  // retângulo de seleção. Os nós continuam com o `selected` do xyflow.
+  const [picked, setPicked] = useState<ReadonlySet<string>>(NONE);
+  const [pickedLinks, setPickedLinks] = useState<ReadonlySet<string>>(NONE);
+  const pickedRef = useRef(picked);
+  pickedRef.current = picked;
+  const pickedLinksRef = useRef(pickedLinks);
+  pickedLinksRef.current = pickedLinks;
+  const clearPicks = useCallback(() => {
+    setPicked(NONE);
+    setPickedLinks(NONE);
+  }, []);
   const tool = useTool();
+  const store = useStoreApi();
+  // Clique no fundo vazio (o clique num desenho é tratado no `grab`): limpa, menos com Ctrl/Shift.
   const pickAt = useCallback(
     (e: ReactMouseEvent) => {
-      const f = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
-      setPicked(pickDrawing(drawings, f.x, f.y, 8 / rf.getZoom()));
+      if (!(e.ctrlKey || e.metaKey || e.shiftKey)) clearPicks();
     },
-    [rf, drawings],
+    [clearPicks],
   );
+
+  // Retângulo de seleção: pega também os desenhos e as ligações que encostam nele.
+  const selRect = useStore((st) => (st.userSelectionActive ? st.userSelectionRect : null));
+  const linkIds = useRef<string[]>([]);
+  useEffect(() => {
+    if (!selRect) return;
+    const [tx, ty, k] = store.getState().transform;
+    const r: Box = { x: (selRect.x - tx) / k, y: (selRect.y - ty) / k, w: selRect.width / k, h: selRect.height / k };
+    const ds = new Set(drawings.filter((d) => drawingInBox(d, r)).map((d) => d.id));
+    const ls = new Set(linkIds.current.filter((id) => linkInBox(id, r)));
+    setPicked((was) => (sameSet(was, ds) ? was : ds));
+    setPickedLinks((was) => (sameSet(was, ls) ? was : ls));
+  }, [selRect, drawings, store]);
+
+  // Apertar num desenho escolhe ele (Ctrl/Shift soma ou tira) e arrastar move a seleção
+  // inteira: desenhos e nós escolhidos andam juntos. Sem isto o xyflow começaria um retângulo.
+  const grab = (e: ReactPointerEvent) => {
+    if (e.button !== 0 || tool !== 'select' || !(e.target as Element).classList?.contains('react-flow__pane')) return;
+    const at = (ev: { clientX: number; clientY: number }) => rf.screenToFlowPosition({ x: ev.clientX, y: ev.clientY });
+    const f = at(e);
+    const hit = pickDrawing(drawings, f.x, f.y, 8 / rf.getZoom());
+    if (!hit) return;
+    e.stopPropagation();
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey || e.shiftKey) {
+      setPicked((was) => {
+        const next = new Set(was);
+        if (!next.delete(hit)) next.add(hit);
+        return next;
+      });
+      return;
+    }
+    const keep = picked.has(hit);
+    if (!keep) {
+      setPicked(new Set([hit]));
+      setPickedLinks(NONE);
+      setFlowNodes((ns) => ns.map((n) => (n.selected ? { ...n, selected: false } : n)));
+    }
+    if (readOnlyRef.current) return;
+    const ids = keep ? picked : new Set([hit]);
+    const nodeIds = new Set(keep ? rf.getNodes().filter((n) => n.selected && onStage(n)).map((n) => n.id) : []);
+    let last = f;
+    const move = (ev: PointerEvent) => {
+      const g = at(ev);
+      const dx = g.x - last.x;
+      const dy = g.y - last.y;
+      if (!dx && !dy) return;
+      last = g;
+      setDrawings((list) => list.map((d) => (ids.has(d.id) ? moveDrawing(d, dx, dy) : d)));
+      if (nodeIds.size) setFlowNodes((ns) => ns.map((n) => (nodeIds.has(n.id) ? { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } } : n)));
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
   // Delete/Backspace apaga o que estiver selecionado (fora de campos de texto e terminais):
   // agentes e notas (com uma confirmação para o grupo) e o desenho escolhido.
   useEffect(() => {
     const onKey = async (e: KeyboardEvent) => {
       if ((e.key !== 'Delete' && e.key !== 'Backspace') || typing(e) || readOnlyRef.current) return;
       const chosen = rf.getNodes().filter((n) => n.selected && onStage(n)) as CanvasNode[];
+      const links = [...pickedLinksRef.current].filter((id) => linkIds.current.includes(id));
       if (chosen.length) {
         const terms = chosen.filter((n): n is TermFlowNode => n.type === 'terminal');
         const notes = chosen.filter((n): n is NoteFlowNode => n.type === 'note');
@@ -304,6 +395,7 @@ function Shell() {
           notes.length && `${notes.length} ${notes.length === 1 ? 'nota' : 'notas'}`,
           portals.length && `${portals.length} ${portals.length === 1 ? 'navegador' : 'navegadores'}`,
           files.length && `${files.length} ${files.length === 1 ? 'anexo' : 'anexos'}`,
+          links.length && `${links.length} ${links.length === 1 ? 'ligação' : 'ligações'}`,
         ]
           .filter(Boolean)
           .join(' e ');
@@ -313,14 +405,18 @@ function Shell() {
         for (const f of files) session.request('attachment.remove', { attachment: f.id }).catch((err: Error) => session.say(`não consegui remover o anexo: ${err.message}`));
         for (const p of portals) session.request('portal.remove', { portal: p.id }).catch((err: Error) => session.say(`não consegui fechar o navegador: ${err.message}`));
       }
-      if (picked) {
-        setDrawings((list) => list.filter((d) => d.id !== picked));
-        setPicked(null);
+      for (const id of links) {
+        const [a, b] = id.split('|') as [string, string];
+        // A de um nó removido já sai junto com ele.
+        if (!chosen.some((n) => n.id === a || n.id === b)) session.request('connection.remove', { a, b }).catch((err: Error) => session.say(`não consegui desligar: ${err.message}`));
       }
+      const gone = pickedRef.current;
+      if (gone.size) setDrawings((list) => list.filter((d) => !gone.has(d.id)));
+      clearPicks();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [picked, setDrawings, rf]);
+  }, [setDrawings, clearPicks, rf]);
 
   // Layout de volta ao daemon quando para de mudar (posição, tamanho ou enquadramento do workspace aberto).
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -374,7 +470,7 @@ function Shell() {
         sendLayout(prev.ws, vp);
       }
       seen.current = { ws: active, count };
-      setPicked(null);
+      clearPicks();
       setDraft(null);
       (document.activeElement as HTMLElement | null)?.blur?.();
       const vp = viewports.current[active];
@@ -393,19 +489,46 @@ function Shell() {
     if (count <= prev.count) return undefined;
     const t = fitSoon();
     return () => clearTimeout(t);
-  }, [active, visibleNodes.length, s.notes, rf, sendLayout, fitSoon]);
+  }, [active, visibleNodes.length, s.notes, rf, sendLayout, fitSoon, clearPicks]);
 
-  const onNodesChange = useCallback((changes: NodeChange<CanvasNode>[]) => setFlowNodes((ns) => applyNodeChanges(changes, ns)), []);
+  // Arrastar nós escolhidos leva junto os desenhos escolhidos; escolher um nó sem Ctrl/Shift
+  // tira desenhos e ligações da seleção.
+  const flowRef = useRef(flowNodes);
+  flowRef.current = flowNodes;
+  const dragAt = useRef(new Map<string, { x: number; y: number }>());
+  const onNodesChange = useCallback(
+    (changes: NodeChange<CanvasNode>[]) => {
+      const st = store.getState();
+      if (!st.userSelectionActive && !st.multiSelectionActive && changes.some((c) => c.type === 'select' && c.selected)) clearPicks();
+      const pos = changes.find((c) => c.type === 'position' && c.position);
+      if (pos?.type === 'position' && pos.position) {
+        const node = flowRef.current.find((n) => n.id === pos.id);
+        const prev = dragAt.current.get(pos.id) ?? node?.position;
+        if (pos.dragging) dragAt.current.set(pos.id, pos.position);
+        else dragAt.current.clear();
+        const ids = pickedRef.current;
+        if (pos.dragging && node?.selected && prev && ids.size) {
+          const dx = pos.position.x - prev.x;
+          const dy = pos.position.y - prev.y;
+          if (dx || dy) setDrawings((list) => list.map((d) => (ids.has(d.id) ? moveDrawing(d, dx, dy) : d)));
+        }
+      }
+      setFlowNodes((ns) => applyNodeChanges(changes, ns));
+    },
+    [store, clearPicks, setDrawings],
+  );
   // Clique num terminal: seleciona só ele; com Ctrl/Shift, soma (ou tira) da seleção.
   const focus = useCallback(
-    (id: string, additive: boolean) =>
+    (id: string, additive: boolean) => {
+      if (!additive) clearPicks();
       setFlowNodes((ns) =>
         ns.map((n) => {
           const selected = additive ? (n.id === id ? !n.selected : !!n.selected) : n.id === id;
           return n.selected === selected ? n : { ...n, selected };
         }),
-      ),
-    [],
+      );
+    },
+    [clearPicks],
   );
 
   // Organizar: grade dos nós do workspace aberto, depois enquadra.
@@ -450,9 +573,10 @@ function Shell() {
       const key = pairKey(a, b);
       const on = activeLinks.has(key);
       const hidden = hiddenIds.has(a) || hiddenIds.has(b);
-      return { id: key, source: a, target: b, type: 'floating', hidden, sourceHandle: 'right', targetHandle: 'left', animated: on, className: on ? 'link active' : 'link', data: { a, b } };
+      return { id: key, source: a, target: b, type: 'floating', hidden, selected: !hidden && pickedLinks.has(key), sourceHandle: 'right', targetHandle: 'left', animated: on, className: on ? 'link active' : 'link', data: { a, b } };
     });
-  }, [s.connections, hiddenIds, activeLinks]);
+  }, [s.connections, hiddenIds, activeLinks, pickedLinks]);
+  linkIds.current = edges.filter((e) => !e.hidden).map((e) => e.id);
   const visibleLinks = edges.filter((e) => !e.hidden).length;
 
   const onConnect = useCallback((c: Connection) => {
@@ -460,7 +584,18 @@ function Shell() {
     session.request('connection.add', { a: c.source, b: c.target }).catch((e: Error) => session.say(`não consegui ligar: ${e.message}`));
   }, []);
 
-  const openPair = useCallback((_e: unknown, edge: Edge) => {
+  // Clique numa ligação: escolhe ela e abre a conversa do par; com Ctrl/Shift só soma (ou tira) da seleção.
+  const openPair = useCallback((e: ReactMouseEvent, edge: Edge) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) {
+      setPickedLinks((was) => {
+        const next = new Set(was);
+        if (!next.delete(edge.id)) next.add(edge.id);
+        return next;
+      });
+      return;
+    }
+    setPicked(NONE);
+    setPickedLinks(new Set([edge.id]));
     const [a, b] = edge.id.split('|') as [string, string];
     setFilter({ a, b });
     setChat(true);
@@ -485,7 +620,7 @@ function Shell() {
 
   return (
     <div className="app" data-platform={window.regente.platform} data-rail={rail}>
-      <div className="canvas" onDragOver={(e) => e.preventDefault()} onDrop={onDrop} onPointerMove={sendPresence}>
+      <div className="canvas" onDragOver={(e) => e.preventDefault()} onDrop={onDrop} onPointerMove={sendPresence} onPointerDownCapture={grab}>
         <DrawingLayer drawings={drawings} draft={draft} selected={picked} />
         <ReactFlow
           nodes={flowNodes}
@@ -523,7 +658,7 @@ function Shell() {
           onDraft={setDraft}
           onCommit={(d) => {
             setDrawings((list) => [...list, d]);
-            setPicked(null);
+            clearPicks();
           }}
         />
         {active && visibleNodes.length === 0 && (

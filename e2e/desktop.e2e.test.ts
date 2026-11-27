@@ -474,6 +474,56 @@ describe('janela do Regente', () => {
     await page.keyboard.press('Delete');
     await expect.poll(() => page.locator('.drawings [data-drawing]').count()).toBe(2);
     await shot(page, 'notas-desenho');
+
+    // H6: o retângulo de seleção pega desenhos e textos; arrastar um deles leva a seleção toda.
+    await page.mouse.move(60, y0 - 70);
+    await page.mouse.down();
+    await page.mouse.move(520, y0 + 40, { steps: 10 });
+    await page.mouse.up();
+    await expect.poll(() => page.locator('.drawings .ink.selected').count()).toBe(2);
+    const textX = Number(await page.locator('.drawings text').getAttribute('x'));
+    const penD = await page.locator('.drawings path[data-drawing]').getAttribute('d');
+    const zoomNow = await page.evaluate(() => Number(document.querySelector('.react-flow__viewport')!.getAttribute('style')!.match(/scale\(([\d.]+)\)/)![1]));
+    await page.mouse.move(430, y0 - 8);
+    await page.mouse.down();
+    await page.mouse.move(470, y0 + 22, { steps: 6 });
+    await page.mouse.up();
+    const movedX = Number(await page.locator('.drawings text').getAttribute('x'));
+    expect(Math.abs(movedX - textX - 40 / zoomNow)).toBeLessThan(1);
+    expect(await page.locator('.drawings path[data-drawing]').getAttribute('d')).not.toBe(penD);
+    expect(await page.locator('.drawings .ink.selected').count()).toBe(2);
+
+    // ... e as ligações que ele cruza; Delete desliga a escolhida. (A nota sai de cima do terminal antes.)
+    const nh = (await note.locator('.note-head').boundingBox())!;
+    await page.mouse.move(nh.x + 20, nh.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(nh.x + 600, nh.y + 8, { steps: 10 });
+    await page.mouse.up();
+    const start = await page.evaluate(() => {
+      const path = document.querySelector<SVGPathElement>('.react-flow__edge.link path.react-flow__edge-path')!;
+      // Um trecho da ligação com fundo livre em volta (as pontas ficam sob os nós).
+      for (let t = 0.5; t > 0.05; t -= 0.05) {
+        for (const tt of [t, 1 - t]) {
+          const m = path.getPointAtLength(path.getTotalLength() * tt);
+          const p = new DOMPoint(m.x, m.y).matrixTransform(path.getScreenCTM()!);
+          for (const [dx, dy] of [[-25, -25], [25, -25], [-25, 25], [25, 25], [0, -30], [0, 30]] as const) {
+            if (document.elementFromPoint(p.x + dx, p.y + dy)?.classList.contains('react-flow__pane')) return { x: p.x + dx, y: p.y + dy, ex: p.x - dx, ey: p.y - dy };
+          }
+        }
+      }
+      return null;
+    });
+    expect(start).not.toBeNull();
+    await page.mouse.move(start!.x, start!.y);
+    await page.mouse.down();
+    await page.mouse.move(start!.ex, start!.ey, { steps: 8 });
+    await page.mouse.up();
+    await expect.poll(() => page.locator('.react-flow__edge.link.selected').count()).toBe(1);
+    expect(await page.locator('.drawings .ink.selected').count()).toBe(0);
+    expect(await page.locator('.react-flow__node.selected').count()).toBe(0);
+    await page.keyboard.press('Delete');
+    await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(0);
+    expect(await page.locator('.drawings [data-drawing]').count()).toBe(2);
     await page.waitForTimeout(1200);
 
     await app!.close();
@@ -484,7 +534,8 @@ describe('janela do Regente', () => {
     expect(await page.locator('.note .note-title').getAttribute('title')).toBe('Duplo clique para renomear');
     expect(await page.locator('.note .note-title').textContent()).toBe('Plano');
     await expect.poll(() => page.locator('.drawings [data-drawing]').count()).toBe(2);
-    await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);
+    expect(Math.abs(Number(await page.locator('.drawings text').getAttribute('x')) - movedX)).toBeLessThan(0.2);
+    expect(await page.locator('.react-flow__edge.link').count()).toBe(0);
   });
 
   it('reabrir o app devolve o mesmo canvas: agentes, ligação, posições, tamanho e zoom', async () => {
