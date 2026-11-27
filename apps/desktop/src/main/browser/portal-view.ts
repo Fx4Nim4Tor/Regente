@@ -2,20 +2,26 @@
  * Layout preso da página de um portal de navegador (H3).
  *
  * O zoom do workspace não pode mudar as proporções da página: ela se comporta como uma imagem do
- * workspace, com o mesmo layout em qualquer zoom. Para isso, duas coisas vão juntas, na mesma tarefa
- * do processo principal:
+ * workspace, com o mesmo layout em qualquer zoom. Tudo vai numa mensagem só do protocolo do DevTools
+ * (`Emulation.setDeviceMetricsOverride`):
  *
- * - o zoom nativo da página (`setZoomFactor`) = zoom do workspace. É ele que mantém os menus nativos
- *   (lista do select, calendário) no lugar e no tamanho certos (G1); a escala do DevTools não faz isso;
- * - o tamanho do layout preso pelo protocolo do DevTools (`Emulation.setDeviceMetricsOverride`). A trava
- *   é em px de tela, então vai como `largura × zoom`: o layout em CSS fica `largura` px, e o tamanho
- *   real do `<webview>` (que muda em outro quadro, no renderer) deixa de mexer nele.
+ * - `width × height`: o layout da página, em px CSS = o corpo do nó. O zoom do Chromium fica em 1,
+ *   então px CSS = px de tela e o tamanho real do `<webview>` não mexe no layout;
+ * - `scale`: o zoom do workspace, só no desenho da página;
+ * - `screenWidth × screenHeight`: a tela de verdade. Sem isso a "tela" emulada teria o tamanho do
+ *   portal, e o sistema empurrava a lista do `<select>` para dentro dela (abria longe do campo).
  *
- * Antes (G1/H1) o layout dependia do tamanho do webview ÷ zoom, e os dois chegavam à página em quadros
- * diferentes: ao assentar o zoom ela refazia o layout numa largura errada (podia virar a versão de
- * celular). O H2 mudava a largura de propósito. Agora o layout só muda se o nó for redimensionado.
+ * Tentativas anteriores e por que não ficaram:
+ * - G1/H1: zoom do Chromium = zoom do workspace e layout = tamanho do webview ÷ zoom. Os dois chegam à
+ *   página em quadros diferentes, e ao assentar ela refazia o layout numa largura errada;
+ * - H2: largura da página mudava com o zoom, de propósito;
+ * - zoom do Chromium + esta trava: o zoom e a trava ainda chegam separados (~2% das trocas tinham um
+ *   quadro com layout errado), e abaixo de 25% o Chromium não aceita o zoom.
+ *
+ * Com a escala do DevTools, a lista do `<select>` abre no tamanho normal do sistema (não acompanha o
+ * zoom), como no modo dispositivo do Chrome.
  */
-import type { WebContents } from 'electron';
+import { screen, type WebContents } from 'electron';
 
 export interface PortalView {
   /** Largura e altura do layout da página, em px CSS (o corpo do nó). */
@@ -32,29 +38,38 @@ const cdp = (wc: WebContents, method: string, params: Record<string, unknown> = 
   return wc.debugger.sendCommand(method, params);
 };
 
-const apply = (wc: WebContents, v: PortalView) => {
-  // A trava é em px inteiros de tela. O zoom é ajustado (menos de 0,1%) para `largura × zoom` dar um
-  // inteiro exato: assim a largura em CSS é sempre `largura`, sem variar 1 px de um zoom para outro.
-  const screenW = Math.max(1, Math.round(v.width * v.scale));
-  const zoom = screenW / v.width;
-  wc.setZoomFactor(zoom);
-  return cdp(wc, 'Emulation.setDeviceMetricsOverride', {
-    width: screenW,
-    height: Math.max(1, Math.round(v.height * zoom)),
+/** Última trava aplicada, para não mexer na página quando nada mudou. */
+const applied = new WeakMap<WebContents, string>();
+
+const apply = async (wc: WebContents, v: PortalView) => {
+  const d = screen.getPrimaryDisplay().size;
+  const key = `${v.width}|${v.height}|${v.scale}|${d.width}x${d.height}`;
+  // O Chromium reaplica o zoom guardado por site ao trocar de página: zerar sempre que preciso.
+  if (Math.abs(wc.getZoomFactor() - 1) > 1e-6) wc.setZoomFactor(1);
+  else if (applied.get(wc) === key) return;
+  await cdp(wc, 'Emulation.setDeviceMetricsOverride', {
+    width: v.width,
+    height: v.height,
     deviceScaleFactor: 0,
     mobile: false,
+    scale: v.scale,
+    screenWidth: d.width,
+    screenHeight: d.height,
   });
+  applied.set(wc, key);
 };
 
-/** Prende o layout da página no tamanho do nó, no zoom do workspace; `null` solta. */
+/** Prende o layout da página no tamanho do nó e desenha no zoom do workspace; `null` solta. */
 export async function setPortalView(wc: WebContents, v: PortalView | null): Promise<void> {
   if (!v) {
     views.delete(wc);
+    applied.delete(wc);
     await cdp(wc, 'Emulation.clearDeviceMetricsOverride');
     return;
   }
   const clean = { width: Math.max(1, Math.round(v.width)), height: Math.max(1, Math.round(v.height)), scale: v.scale };
   views.set(wc, clean);
+  watch(wc);
   await apply(wc, clean);
 }
 
@@ -62,6 +77,7 @@ export async function setPortalView(wc: WebContents, v: PortalView | null): Prom
 export async function restorePortalView(wc: WebContents): Promise<boolean> {
   const v = views.get(wc);
   if (!v) return false;
+  applied.delete(wc);
   await apply(wc, v);
   return true;
 }
@@ -69,4 +85,23 @@ export async function restorePortalView(wc: WebContents): Promise<boolean> {
 /** O modo celular troca a emulação inteira: o portal deixa de ter layout preso até voltar. */
 export function forgetPortalView(wc: WebContents): void {
   views.delete(wc);
+  applied.delete(wc);
+}
+
+const watched = new WeakSet<WebContents>();
+
+/**
+ * Ao trocar de página o Chromium reaplica o zoom que guarda por site (versões anteriores do Regente
+ * gravaram lá o zoom do workspace). Reaplicamos daqui mesmo, sem depender dos eventos do renderer.
+ */
+function watch(wc: WebContents): void {
+  if (watched.has(wc)) return;
+  watched.add(wc);
+  const again = () => {
+    const v = views.get(wc);
+    if (v) void apply(wc, v).catch(() => {});
+  };
+  wc.on('did-navigate', again);
+  wc.on('did-navigate-in-page', again);
+  wc.on('did-finish-load', again);
 }

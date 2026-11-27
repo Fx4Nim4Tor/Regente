@@ -813,6 +813,85 @@ describe('janela do Regente', () => {
     }
   });
 
+  it('H3: zoom pela roda do mouse, inclusive abaixo de 25%: a página nunca muda de layout, só de tamanho na tela', async () => {
+    // Página responsiva (menu lateral que encolhe abaixo de 700 px): se o layout mudar, dá para ver.
+    // `DIAG_URL` troca por um site de verdade (ex.: https://app.iopoint.com.br), só para conferir à mão.
+    const html = `<!doctype html><title>Resp</title><style>
+      body{margin:0;font:16px sans-serif} .side{position:fixed;left:0;top:0;bottom:0;width:220px;background:#16a34a;color:#fff;padding:10px}
+      .main{margin-left:240px;padding:10px} @media (max-width:700px){.side{width:60px}.main{margin-left:70px}}
+      .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px}.grid div{background:#ddd;height:60px}
+      </style><div class="side">MENU LATERAL</div><div class="main"><h1>Controle de ponto</h1><div class="grid">${'<div></div>'.repeat(12)}</div></div>`;
+    // Registra cada largura de layout diferente, a cada quadro.
+    const sampler = "window.__w=new Set();(function s(){window.__w.add(innerWidth);requestAnimationFrame(s)})();true";
+    const server = createServer((_req, res) => res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(html));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const page = await launch();
+      const box = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+      await page.click('button[aria-label="Novo navegador (portal)"]');
+      await page.mouse.move(box.w / 2 - 300, 150);
+      await page.mouse.down();
+      await page.mouse.move(box.w / 2 + 300, 600, { steps: 6 });
+      await page.mouse.up();
+      const portal = page.locator('.portal');
+      await portal.waitFor();
+      const real = process.env.DIAG_URL;
+      await portal.locator('.portal-address input').fill(real ?? `127.0.0.1:${port}`);
+      await portal.locator('.portal-address input').press('Enter');
+      const wvSel = '.portal-box webview';
+      const inPortal = (js: string) => page.evaluate(([sel, code]) => (document.querySelector(sel!) as unknown as { executeJavaScript(c: string): Promise<unknown> }).executeJavaScript(code!), [wvSel, js]);
+      if (real) await page.waitForTimeout(8000);
+      else await expect.poll(() => inPortal('document.title').catch(() => ''), { timeout: 15_000 }).toBe('Resp');
+      await settle(page);
+      await page.waitForTimeout(600);
+      const cssW = Number(await inPortal('innerWidth'));
+      await inPortal(sampler);
+
+      /** Depois de parar a roda: zoom do Chromium em 1, mesma largura, imagem do tamanho do quadro. */
+      const check = async (label: string) => {
+        await page.waitForTimeout(700);
+        const zoom = await page.evaluate(() => {
+          const t = getComputedStyle(document.querySelector('.react-flow__viewport')!).transform;
+          return new DOMMatrixReadOnly(t).a;
+        });
+        const st = await page.evaluate((sel) => {
+          const wv = document.querySelector(sel) as unknown as HTMLElement & { getZoomFactor(): number };
+          return { factor: wv.getZoomFactor(), w: wv.getBoundingClientRect().width };
+        }, wvSel);
+        expect(Math.abs(st.factor - 1), `${label}: o zoom do Chromium fica em 1 (a escala é do DevTools)`).toBeLessThan(0.001);
+        expect(Number(await inPortal('innerWidth')), `${label}: largura do layout`).toBe(cssW);
+        expect(Math.abs(st.w - cssW * zoom), `${label}: imagem do tamanho do quadro`).toBeLessThan(3);
+        return zoom;
+      };
+      // Roda sobre o canvas vazio (fora do portal), passos pequenos em sequência, como na mão.
+      await page.mouse.move(120, box.h - 120);
+      const wheel = async (n: number, dy: number) => {
+        for (let i = 0; i < n; i++) {
+          await page.mouse.wheel(0, dy);
+          await page.waitForTimeout(60);
+        }
+      };
+      await wheel(5, 120);
+      expect(await check('afastado')).toBeLessThan(0.6);
+      await wheel(8, 120);
+      expect(await check('bem afastado')).toBeLessThan(0.25);
+      await wheel(16, -120);
+      expect(await check('aproximado')).toBeGreaterThan(1.1);
+      // Muitos zooms curtos, cada um assentando: a troca de zoom da página acontece dezenas de vezes.
+      for (let i = 0; i < 24; i++) {
+        await wheel(2, i % 4 < 2 ? 120 : -120);
+        await page.waitForTimeout(180 + (i % 3) * 40);
+      }
+      await check('depois de muitos zooms');
+      const widths = JSON.parse((await inPortal('JSON.stringify([...window.__w])')) as string) as number[];
+      expect(widths, 'a largura do layout não pode mudar em nenhum quadro do zoom').toEqual([cssW]);
+      await shot(page, 'h3-roda');
+    } finally {
+      server.close();
+    }
+  });
+
   it('G1: navegador fora do zoom do canvas: select no lugar, diálogo seu aparece, Ctrl+F, download avisado, agente com zoom', async () => {
     const html = `<!doctype html><title>Form</title>
       <select id="s" style="position:absolute;left:300px;top:200px;width:200px;height:30px"><option>Um</option><option>Dois</option><option>Tres</option></select>
@@ -864,8 +943,12 @@ describe('janela do Regente', () => {
           const host = wv.parentElement!;
           return { transform: getComputedStyle(host).transform, factor: wv.getZoomFactor(), w: wv.getBoundingClientRect().width };
         }, wvSel);
-        expect(st.transform, label).toBe('none');
-        expect(Math.abs(st.factor - zoom), `${label}: zoom nativo da página = zoom do workspace`).toBeLessThan(0.01);
+        const zs = await page.evaluate(() => {
+          const b = document.querySelector('.portal-box') as HTMLElement;
+          return `zoom assentado=${b.dataset.settledZoom} zoom=${b.dataset.zoom}`;
+        });
+        expect(st.transform, `${label} (${zs})`).toBe('none');
+        expect(Math.abs(st.factor - 1), `${label}: o zoom do Chromium fica em 1 (a escala é do DevTools)`).toBeLessThan(0.001);
         const cssW = Number(await inPortal('innerWidth'));
         if (!cssW100) cssW100 = cssW;
         expect(cssW, `${label}: a largura da página em CSS não muda com o zoom`).toBe(cssW100);
@@ -911,10 +994,6 @@ describe('janela do Regente', () => {
       await page.click('.zoom-value');
       await page.click('button[aria-label="Mais zoom"]');
       await page.click('button[aria-label="Mais zoom"]');
-      // Ao assentar o zoom, um instantâneo cobre o webview enquanto escala e tamanho assentam, e some
-      // sozinho. (poll curto: a máscara dura ~200 ms.)
-      await expect.poll(() => page.locator('.portal-frozen').count(), { timeout: 3000, interval: 30 }).toBe(1);
-      await expect.poll(() => page.locator('.portal-frozen').count(), { timeout: 3000 }).toBe(0);
       await check('144');
       const widths = JSON.parse((await inPortal('JSON.stringify([...window.__widths])')) as string) as number[];
       expect(widths, 'a largura do layout da página não pode mudar em nenhum quadro do zoom').toEqual([cssW100]);

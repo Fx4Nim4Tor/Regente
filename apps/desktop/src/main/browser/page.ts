@@ -333,11 +333,7 @@ export class BrowserPage implements Browser {
     // `reset`: volta ao tamanho preso do portal (H3), se houver; senão solta a emulação.
     if (!size) {
       if (!(await restorePortalView(this.wc))) await this.send('Emulation.clearDeviceMetricsOverride');
-    } else {
-      // A trava do DevTools é em px de tela: × zoom do portal para a página ter `size` px em CSS.
-      const z = this.wc.getZoomFactor();
-      await this.send('Emulation.setDeviceMetricsOverride', { width: Math.round(size.width * z), height: Math.round(size.height * z), deviceScaleFactor: 0, mobile: size.width < 700 });
-    }
+    } else await this.send('Emulation.setDeviceMetricsOverride', { width: size.width, height: size.height, deviceScaleFactor: 0, mobile: size.width < 700 });
   }
 
   async click(x: number, y: number, count = 1, button: 'left' | 'right' = 'left'): Promise<void> {
