@@ -26,7 +26,7 @@ const android = new AndroidManager(join(OUT, 'regente-agent.dex'), (line) => {
   } catch {
     // sem registro
   }
-});
+}, join(regenteHome(), 'android'));
 /** Raiz do repositório em desenvolvimento (`apps/desktop/out` → três acima). */
 const REPO = join(OUT, '..', '..', '..');
 const EXE = process.platform === 'win32' ? '.exe' : '';
@@ -225,6 +225,14 @@ if (!app.requestSingleInstanceLock()) {
       if (!fromApp(e) || !Array.isArray(avds) || !avds.every((a) => typeof a === 'string')) throw new Error('pedido inválido');
       android.keep(avds as string[]);
       return true;
+    });
+    // Desempenho do aparelho (F1): RAM, núcleos e vídeo.
+    ipcMain.handle('regente:android-perf', (e, avd: unknown, set: unknown) => {
+      if (!fromApp(e) || typeof avd !== 'string') throw new Error('pedido inválido');
+      if (set === undefined) return android.perfInfo(avd);
+      const p = set as { ramMb?: unknown; cores?: unknown; gpu?: unknown };
+      if (typeof p.ramMb !== 'number' || typeof p.cores !== 'number' || (p.gpu !== 'host' && p.gpu !== 'auto')) throw new Error('pedido inválido');
+      return android.setPerf(avd, { ramMb: p.ramMb, cores: p.cores, gpu: p.gpu });
     });
     ipcMain.handle('regente:android-restart', (e, avd: unknown) => {
       if (!fromApp(e) || typeof avd !== 'string') throw new Error('pedido inválido');

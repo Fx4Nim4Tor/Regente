@@ -429,3 +429,36 @@ ligado ao Pixel 7 ativou o tema escuro sozinho, conferido no aparelho (`Night mo
 `REGENTE_ANDROID_RESTART=1`: Reiniciar liga do zero em ~45 s e a leitura volta. **Não feito:** o
 `scripts/bench-android.ts` do plano (as medidas ficaram nos testes e2e, que as imprimem); perfis de guia
 para outros modelos (a estrutura está pronta; hoje todos usam o do Claude).
+
+## F. Mensagens entre agentes, Android mais forte, skills e navegador (2026-11-26)
+
+### F0 (2026-11-26) [F]
+
+Um agente pediu "manda o @Bruno digitar teste na nota" e chamou o `maestri.exe` (recusa fora do Maestri).
+Causa: as skills globais do Maestri em `~/.claude/skills` ganhavam da `regente:regente`. Agora todo agente
+Claude recebe um system prompt curto (`run/<nó>/system.md`, `--append-system-prompt-file`) dizendo que
+está no Regente e que CLIs de outros hubs não funcionam aqui; a descrição da skill cita notas e @Nome.
+Com o Claude real e as skills do Maestri instaladas: antes `maestri` 3 de 3 vezes; depois `regente:regente`
+3 de 3. Visto também: o hook `SessionStart` ao retomar várias sessões juntas passou de 10 s e foi cancelado
+(por isso o aviso não depende só do hook).
+
+### F1 (2026-11-26) [F]
+
+O "ainda trava" não era a RAM (o emulador já usava 4 GB, acima dos 2 GB do `config.ini`): depois de um
+**Reiniciar**, o primeiro boot com a placa de vídeo falhava (o aparelho ainda travado pelo emulador
+anterior, `hardware-qemu.ini.lock`) e o app caía no vídeo `auto` = `lavapipe` para **todos** os aparelhos
+até fechar: a tela desenhada pela CPU, com o emulador usando mais de 5 núcleos e a máquina a 94%.
+
+- Menu **Desempenho** no nó (ícone de medidor): memória (2 a 8 GB, até metade da RAM da máquina),
+  processadores (até os núcleos lógicos menos 2) e vídeo (placa ou software). Guardado por aparelho em
+  `<raiz>/android/<aparelho>.json` e passado como `-memory`/`-cores`/`-gpu` (o `config.ini` do Android
+  Studio não é tocado). Mudar reinicia o aparelho (o estado salvo não serve com outra RAM).
+- Padrão: o que o emulador usou da última vez, pelo menos 4 GB numa máquina com 12 GB ou mais, até 4
+  núcleos, vídeo pela placa.
+- Reiniciar espera o aparelho ser liberado (remove a trava antiga se o emulador morreu). Se o boot com a
+  placa falhar, tenta de novo uma vez; só então usa vídeo por software, **só naquele aparelho e naquele
+  boot**, com o motivo (saída do emulador em `<raiz>/android/<aparelho>.emulator.log`) e o botão em
+  vermelho no nó.
+
+Verificado com `REGENTE_ANDROID_RESTART=1`: depois do Reiniciar o vídeo continua `host`; trocar para 6 GB
+pelo menu reinicia e o Android vê a memória nova (`/proc/meminfo`).

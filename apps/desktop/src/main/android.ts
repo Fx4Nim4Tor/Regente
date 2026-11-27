@@ -12,7 +12,7 @@
  * pelo console do emulador (`kill`, que guarda o estado para o próximo boot rápido).
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import * as grpc from '@grpc/grpc-js';
@@ -21,22 +21,33 @@ import { nativeImage } from 'electron';
 import { Adb } from './android/adb.ts';
 import { DeviceAgent, type UiDump } from './android/agent.ts';
 import { DeviceSession, runScript, type Device } from './android/commands.ts';
-import { alive, consoleCommand, killTree, listAvds, quickBoot, runningEmulators, sdkDir } from './android/emulator.ts';
+import { alive, consoleCommand, killTree, listAvds, runningEmulators, sdkDir } from './android/emulator.ts';
+import { RAM_CHOICES, CORE_CHOICES, gpuInUse, isSoftwareGpu, loadPerf, perfArgs, perfLimits, quickBoot, savePerf, type AndroidPerf, type PerfLimits } from './android/perf.ts';
 
 export { sdkDir };
+export type { AndroidPerf };
 
 const BOOT_TIMEOUT_MS = 300_000;
 const EXE = process.platform === 'win32' ? '.exe' : '';
-/**
- * Modo de vídeo. Sem janela, o `auto` cai no `lavapipe` (desenho por software): boot de 13 s contra
- * 10 s e a CPU ocupada desenhando. `host` usa a placa de vídeo. Trocar o modo invalida o estado
- * salvo (o primeiro boot depois da troca leva 1 a 2 min).
- */
-const GPU = process.env['REGENTE_ANDROID_GPU'] || 'host';
 /** Sem nó no canvas por este tempo, o aparelho é desligado (salvando o estado). */
 const IDLE_SHUTDOWN_MS = 120_000;
 
-export type BootKind = 'running' | 'ready' | 'none' | 'gpu-changed';
+export type BootKind = 'running' | 'ready' | 'none' | 'changed';
+
+/** O que o menu "Desempenho" do nó mostra (F1). */
+export interface PerfInfo {
+  perf: AndroidPerf;
+  /** Ainda não escolhido: é o padrão sugerido. */
+  saved: boolean;
+  limits: PerfLimits;
+  ram: readonly number[];
+  cores: readonly number[];
+  /** Modo de vídeo em uso agora (`host`, `lavapipe`...), se ligado. */
+  gpuNow: string | null;
+  software: boolean;
+  /** Por que caiu no vídeo por software, se caiu. */
+  fallback: string | null;
+}
 
 export interface AndroidFrame {
   view: string;
@@ -178,18 +189,93 @@ export class AndroidManager {
   #sessions = new Map<string, DeviceSession>();
 
   readonly #log: (line: string) => void;
+  /** Onde ficam a escolha de desempenho de cada aparelho (`<aparelho>.json`) e o registro do emulador. */
+  readonly #dataDir: string | null;
 
-  constructor(dexPath: string, log: (line: string) => void = () => {}) {
+  constructor(dexPath: string, log: (line: string) => void = () => {}, dataDir: string | null = null) {
     this.#dexPath = dexPath;
     this.#log = log;
+    this.#dataDir = dataDir;
   }
 
   #ctor: grpc.ServiceClientConstructor | null = null;
   #emus = new Map<string, Emulator>();
   #streams = new Map<string, grpc.ClientReadableStream<unknown>>();
-  #gpu = GPU;
+  /** Aparelhos que caíram no vídeo por software neste boot, e por quê (F1). */
+  #fallback = new Map<string, string>();
   /** Aparelhos que algum nó do canvas usa; os outros desligam depois de um tempo. */
   #idle = new Map<string, ReturnType<typeof setTimeout>>();
+
+  #avdDir(avd: string): string | null {
+    return listAvds().find((x) => x.name === avd)?.dir ?? null;
+  }
+
+  /** RAM, núcleos e vídeo deste aparelho: o que o usuário escolheu, ou o padrão sugerido. */
+  #perf(avd: string): { perf: AndroidPerf; saved: boolean } {
+    const dir = this.#avdDir(avd);
+    if (!this.#dataDir || !dir) return loadPerf('', avd, dir ?? '');
+    return loadPerf(this.#dataDir, avd, dir);
+  }
+
+  perfInfo(avd: string): PerfInfo {
+    const { perf, saved } = this.#perf(avd);
+    const dir = this.#avdDir(avd);
+    const on = this.#emus.get(avd);
+    const gpuNow = on && !on.exited && dir ? gpuInUse(dir) : null;
+    return { perf, saved, limits: perfLimits(), ram: RAM_CHOICES, cores: CORE_CHOICES, gpuNow, software: isSoftwareGpu(gpuNow), fallback: this.#fallback.get(avd) ?? null };
+  }
+
+  /**
+   * Grava RAM, núcleos e vídeo do aparelho. Se ele estiver ligado com outra configuração, reinicia
+   * (o estado salvo não serve com outra RAM: o boot é frio, 1 a 2 min).
+   */
+  async setPerf(avd: string, p: AndroidPerf): Promise<{ restarted: boolean }> {
+    if (!this.#dataDir) throw new Error('sem pasta para guardar a configuração');
+    const before = this.#perf(avd).perf;
+    savePerf(this.#dataDir, avd, p);
+    const now = this.#perf(avd).perf;
+    this.#fallback.delete(avd);
+    const on = this.#emus.get(avd);
+    const changed = now.ramMb !== before.ramMb || now.cores !== before.cores || now.gpu !== before.gpu;
+    this.#log(`${avd}: desempenho ${now.ramMb} MB, ${now.cores} núcleos, vídeo ${now.gpu}`);
+    if (on && !on.exited && (changed || this.perfInfo(avd).software)) {
+      await this.restart(avd);
+      return { restarted: true };
+    }
+    return { restarted: false };
+  }
+
+  /** Últimas linhas do registro do emulador (para explicar uma falha no boot). */
+  #emuLogTail(avd: string): string {
+    if (!this.#dataDir) return '';
+    try {
+      const text = readFileSync(join(this.#dataDir, `${avd}.emulator.log`), 'utf8');
+      return text.split(/\r?\n/).filter((l) => /error|fail|fatal|cannot|unable|lock|vulkan|gpu|opengl|another/i.test(l)).slice(-4).join(' | ');
+    } catch {
+      return '';
+    }
+  }
+
+  /**
+   * Espera o aparelho ser liberado depois de matar o emulador: o `hardware-qemu.ini.lock` some
+   * quando ele sai direito, mas um `taskkill /F` pode deixá-lo para trás, e aí o próximo emulador
+   * não abre o aparelho (era isso que fazia o Reiniciar cair no vídeo por software).
+   */
+  async #waitUnlocked(avd: string, ms = 10_000): Promise<void> {
+    const dir = this.#avdDir(avd);
+    if (!dir) return;
+    const lock = join(dir, 'hardware-qemu.ini.lock');
+    const until = Date.now() + ms;
+    while (existsSync(lock) && Date.now() < until) await new Promise((r) => setTimeout(r, 250));
+    if (existsSync(lock) && !runningEmulators().some((r) => r.avd === avd)) {
+      try {
+        rmSync(lock, { recursive: true, force: true });
+        this.#log(`${avd}: trava antiga do aparelho removida`);
+      } catch {
+        // o próximo boot avisa
+      }
+    }
+  }
 
   get available(): boolean {
     return this.#sdk !== null;
@@ -216,7 +302,7 @@ export class AndroidManager {
     } catch {
       // sem estado salvo
     }
-    return { boot: quickBoot(a.dir, this.#gpu), poster };
+    return { boot: quickBoot(a.dir, this.#perf(avd).perf), poster };
   }
 
   /**
@@ -279,11 +365,19 @@ export class AndroidManager {
       const until = Date.now() + 20_000;
       while (alive(pid) && Date.now() < until) await new Promise((r) => setTimeout(r, 300));
     }
+    await this.#waitUnlocked(avd);
+    this.#fallback.delete(avd);
     this.#log(`${avd}: reiniciando do zero (sem o estado salvo)`);
     return this.start(avd, true);
   }
 
-  async start(avd: string, cold = false): Promise<{ width: number; height: number }> {
+  /**
+   * Liga o aparelho (ou reaproveita o já ligado) e espera o Android terminar de iniciar. Com RAM,
+   * núcleos e vídeo do aparelho (F1). Se o emulador fechar ao iniciar com a placa de vídeo, tenta de
+   * novo uma vez (o aparelho podia ainda estar travado pelo emulador anterior) e só então cai no
+   * vídeo por software, neste aparelho e neste boot, avisando no nó.
+   */
+  async start(avd: string, cold = false, attempt = 0): Promise<{ width: number; height: number }> {
     if (!this.#sdk) throw new Error('Android SDK não encontrado (instale o Android Studio e crie um aparelho virtual)');
     if (!/^[\w.-]{1,100}$/.test(avd)) throw new Error('nome de aparelho inválido');
     clearTimeout(this.#idle.get(avd));
@@ -307,11 +401,25 @@ export class AndroidManager {
       }
       if (!port) throw new Error('sem porta livre para o emulador');
       const grpcPort = await freePort();
+      const perf = { ...this.#perf(avd).perf, ...(this.#fallback.has(avd) && { gpu: 'auto' as const }) };
+      // A saída do emulador vai para um arquivo (e não para um pipe): o emulador continua de pé se
+      // o Regente cair, e o motivo de uma falha no boot fica registrado.
+      let out: number | 'ignore' = 'ignore';
+      if (this.#dataDir) {
+        try {
+          mkdirSync(this.#dataDir, { recursive: true });
+          out = openSync(join(this.#dataDir, `${avd}.emulator.log`), 'w');
+        } catch {
+          out = 'ignore';
+        }
+      }
       const proc = spawn(
         join(this.#sdk, 'emulator', `emulator${EXE}`),
-        ['-avd', avd, '-port', String(port), '-grpc', String(grpcPort), '-no-window', '-no-audio', '-no-boot-anim', '-gpu', this.#gpu, ...(cold ? ['-no-snapshot-load'] : [])],
-        { stdio: 'ignore', windowsHide: true },
+        ['-avd', avd, '-port', String(port), '-grpc', String(grpcPort), '-no-window', '-no-audio', '-no-boot-anim', ...perfArgs(perf), ...(cold ? ['-no-snapshot-load'] : [])],
+        { stdio: ['ignore', out, out], windowsHide: true },
       );
+      if (typeof out === 'number') closeSync(out);
+      this.#log(`${avd}: ligando com ${perf.ramMb} MB, ${perf.cores} núcleos, vídeo ${perf.gpu}${cold ? ', do zero' : ''}`);
       emu = new Emulator(avd, port, grpcPort, proc, this.#client());
       this.#emus.set(avd, emu);
     }
@@ -322,17 +430,25 @@ export class AndroidManager {
       const pid = emu.pid;
       if (pid) killTree(pid);
       else emu.proc?.kill();
-      // A placa de vídeo não aceitou o modo `host` (driver antigo, máquina virtual): tenta o automático.
-      if (emu.proc && emu.exited && this.#gpu === 'host' && !process.env['REGENTE_ANDROID_GPU']) {
-        this.#gpu = 'auto';
-        return this.start(avd);
+      if (emu.proc && emu.exited) {
+        const why = this.#emuLogTail(avd) || (e instanceof Error ? e.message : String(e));
+        this.#log(`${avd}: o emulador fechou ao iniciar: ${why}`);
+        await this.#waitUnlocked(avd);
+        if (attempt === 0) return this.start(avd, cold, 1);
+        if (attempt === 1 && this.#perf(avd).perf.gpu === 'host' && !this.#fallback.has(avd)) {
+          this.#fallback.set(avd, why.slice(0, 300));
+          this.#log(`${avd}: a placa de vídeo não funcionou; ligando com vídeo por software (lento)`);
+          return this.start(avd, cold, 2);
+        }
       }
       throw e;
     }
     // Já sobe o ajudante no aparelho (leva alguns segundos logo depois do boot), para a primeira
     // leitura de um agente não esperar por ele.
     if (!this.#agents.has(emu.serial)) {
-      this.#log(`${avd} pronto (${emu.proc ? `boot, vídeo ${this.#gpu}` : 'já estava ligado'}) em ${emu.serial}`);
+      const dir = this.#avdDir(avd);
+      const mode = dir ? gpuInUse(dir) : null;
+      this.#log(`${avd} pronto (${emu.proc ? 'boot' : 'já estava ligado'}, vídeo ${mode ?? '?'}${isSoftwareGpu(mode) ? ' = por software, lento' : ''}) em ${emu.serial}`);
       // A tela pode ter apagado por inatividade (e o estado salvo volta assim): acorda, tira a tela
       // de bloqueio e mantém acesa enquanto está "na tomada" (o emulador sempre está).
       void this.shell(avd, 'input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; svc power stayon true', 15_000).catch((e: unknown) => this.#log(`não consegui acordar a tela: ${e instanceof Error ? e.message : String(e)}`));

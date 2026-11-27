@@ -1086,8 +1086,37 @@ describe.runIf(process.env['REGENTE_ANDROID_RESTART'] === '1' && androidSdk())('
       const dump = async () => (await page.evaluate((a) => (window as unknown as { regente: { android: { run(x: string, op: string): Promise<unknown> } } }).regente.android.run(a, 'dump'), avd)) as { via: string; nodes: unknown[] };
       await expect.poll(async () => (await dump()).nodes.length, { timeout: 90_000, interval: 2000 }).toBeGreaterThan(0);
       expect((await dump()).via).toBe('agent');
+
+      // F1: o Reiniciar caía no vídeo por software (o aparelho ainda travado pelo emulador anterior).
+      type Perf = { perf: { ramMb: number; cores: number; gpu: string }; gpuNow: string | null; software: boolean; limits: { maxRamMb: number } };
+      const perf = () => page.evaluate((a) => (window as unknown as { regente: { android: { perf(x: string): Promise<unknown> } } }).regente.android.perf(a), avd) as Promise<Perf>;
+      const before = await perf();
+      console.warn(`[android] depois do Reiniciar: ${JSON.stringify(before)}`);
+      expect(before.software).toBe(false);
+
+      // F1: mudar a memória pelo menu reinicia o aparelho com ela.
+      const target = before.perf.ramMb === 6144 || before.limits.maxRamMb < 6144 ? 3072 : 6144;
+      await page.click('.portal.android button[aria-label="Desempenho do Android"]');
+      await page.locator('.android-perf select').first().selectOption(String(target));
+      await page.click('.android-perf button.primary');
+      await page.click('.confirm button.primary');
+      const t1 = Date.now();
+      await expect.poll(() => page.locator('.portal.android').getAttribute('data-status'), { timeout: 10_000, interval: 200 }).toBe('booting');
+      await expect.poll(() => page.locator('.portal.android').getAttribute('data-status'), { timeout: 300_000, interval: 1000 }).toBe('on');
+      console.warn(`[android] com ${target} MB em ${Math.round((Date.now() - t1) / 1000)} s`);
+      const after = await perf();
+      expect(after.perf.ramMb).toBe(target);
+      expect(after.software).toBe(false);
+      const sdk = process.env['ANDROID_HOME'] || process.env['ANDROID_SDK_ROOT'] || join(process.env['LOCALAPPDATA']!, 'Android', 'Sdk');
+      const serial = runningEmulators().find((r) => r.avd === avd)!;
+      const meminfo = execFileSync(join(sdk, 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb'), ['-s', `emulator-${serial.port}`, 'shell', 'cat /proc/meminfo'], { encoding: 'utf8' });
+      const totalKb = Number(meminfo.match(/MemTotal:\s+(\d+)/)?.[1]);
+      console.warn(`[android] MemTotal ${Math.round(totalKb / 1024)} MB`);
+      // O kernel reserva uma parte: o total visto fica um pouco abaixo do pedido.
+      expect(totalKb / 1024).toBeGreaterThan(target * 0.8);
+      expect(totalKb / 1024).toBeLessThanOrEqual(target);
     },
-    600_000,
+    900_000,
   );
 });
 

@@ -6,13 +6,115 @@
  * click <texto ou x,y> | type <texto ou x,y> <texto> | open <url> | back`).
  */
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { NodeResizer, useStore, type NodeProps } from '@xyflow/react';
 import type { PortalCommand } from '@regente/protocol';
 import { ask } from './Confirm.tsx';
 import { Icon } from './Icon.tsx';
 import { ConnHandles } from './Links.tsx';
 import type { PortalFlowNode } from './PortalNode.tsx';
-import { session, useSession } from './session.ts';
+import { session, useSession, type AndroidPerf, type AndroidPerfInfo } from './session.ts';
+
+const gb = (mb: number) => `${Number.isInteger(mb / 1024) ? mb / 1024 : (mb / 1024).toFixed(1)} GB`;
+
+/**
+ * Menu "Desempenho" (F1): RAM, núcleos e vídeo do aparelho. Aplicar reinicia o aparelho quando ele
+ * está ligado com outra configuração (o estado salvo não serve com outra RAM).
+ */
+function PerfPopover({ avd, title, at, onClose, onRestart }: { avd: string; title: string; at: DOMRect; onClose: () => void; onRestart: (p: Promise<unknown>) => void }) {
+  const [info, setInfo] = useState<AndroidPerfInfo | null>(null);
+  const [p, setP] = useState<AndroidPerf | null>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    window.regente.android
+      .perf(avd)
+      .then((i) => {
+        setInfo(i);
+        setP(i.perf);
+      })
+      .catch((e: Error) => setErr(e.message));
+  }, [avd]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [onClose]);
+  const changed = !!info && !!p && (p.ramMb !== info.perf.ramMb || p.cores !== info.perf.cores || p.gpu !== info.perf.gpu || !info.saved);
+  const apply = async () => {
+    if (!p || !info) return;
+    const running = info.gpuNow !== null;
+    if (running && (changed || info.software)) {
+      if (!(await ask(`Aplicar e reiniciar o Android "${title}"? Com outra memória o estado salvo não serve: ligar leva 1 a 2 minutos, e o que está aberto nele é fechado.`, { ok: 'Aplicar e reiniciar', danger: false }))) return;
+    }
+    onClose();
+    onRestart(window.regente.android.perf(avd, p));
+  };
+  const style = { left: Math.max(8, Math.min(window.innerWidth - 348, at.right - 340)), top: at.bottom + 6 };
+  return createPortal(
+    <>
+      <div className="pop-backdrop" onMouseDown={onClose} />
+      <div className="popover placed android-perf" style={style} role="dialog" aria-label="Desempenho do Android">
+        <strong>Desempenho do Android</strong>
+        {err && <p className="android-msg error">{err}</p>}
+        {info && p && (
+          <>
+            {info.software && (
+              <p className="perf-warn">
+                Vídeo por software agora ({info.gpuNow}): a tela é desenhada pela CPU e tudo fica lento.
+                {info.fallback ? ` A placa de vídeo falhou ao ligar: ${info.fallback}` : ' Aplique com "Placa de vídeo" para reiniciar com ela.'}
+              </p>
+            )}
+            <label>
+              Memória (RAM)
+              <select value={p.ramMb} onChange={(e) => setP({ ...p, ramMb: Number(e.target.value) })}>
+                {[...new Set([...info.ram, info.perf.ramMb])]
+                  .filter((v) => v <= info.limits.maxRamMb || v === info.perf.ramMb)
+                  .sort((a, b) => a - b)
+                  .map((v) => (
+                    <option key={v} value={v}>
+                      {gb(v)}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label>
+              Processadores (núcleos)
+              <select value={p.cores} onChange={(e) => setP({ ...p, cores: Number(e.target.value) })}>
+                {[...new Set([...info.cores, info.perf.cores])]
+                  .filter((v) => v <= info.limits.maxCores || v === info.perf.cores)
+                  .sort((a, b) => a - b)
+                  .map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label>
+              Vídeo
+              <select value={p.gpu} onChange={(e) => setP({ ...p, gpu: e.target.value === 'auto' ? 'auto' : 'host' })}>
+                <option value="host">Placa de vídeo (rápido)</option>
+                <option value="auto">Por software (compatível, lento)</option>
+              </select>
+            </label>
+            <p className="perf-note">
+              Este computador: {gb(info.limits.totalMb)} de RAM ({gb(info.limits.freeMb)} livres agora), {info.limits.logical} núcleos. O máximo oferecido deixa sobra para o Regente e os agentes.
+            </p>
+            <div className="row end">
+              <button type="button" onClick={onClose}>
+                Cancelar
+              </button>
+              <button type="button" className="primary" disabled={!changed && !info.software} onClick={() => void apply()}>
+                Aplicar
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </>,
+    document.body,
+  );
+}
 
 export const ANDROID_W = 380;
 export const ANDROID_H = 860;
@@ -43,7 +145,10 @@ export function AndroidNode({ data, selected, width, height }: NodeProps<PortalF
   const [avds, setAvds] = useState<string[] | null>(null);
   const [choice, setChoice] = useState('');
   const [lcd, setLcd] = useState({ width: 1080, height: 2400 });
-  const [boot, setBoot] = useState<{ boot: 'running' | 'ready' | 'none' | 'gpu-changed'; poster: string | null } | null>(null);
+  const [boot, setBoot] = useState<{ boot: 'running' | 'ready' | 'none' | 'changed'; poster: string | null } | null>(null);
+  const [perfAt, setPerfAt] = useState<DOMRect | null>(null);
+  /** O aparelho está com vídeo por software (lento): o botão de desempenho fica em destaque. */
+  const [slow, setSlow] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const view = useRef(`${p.id}-${Math.random().toString(36).slice(2, 8)}`).current;
 
@@ -89,6 +194,15 @@ export function AndroidNode({ data, selected, width, height }: NodeProps<PortalF
       alive = false;
     };
   }, [p.avd, remote]);
+
+  // Ligado: confere se caiu no vídeo por software (a causa mais comum de travar).
+  useEffect(() => {
+    if (status.kind !== 'on' || !p.avd || remote) return;
+    void window.regente.android
+      .perf(p.avd)
+      .then((i) => setSlow(i.software))
+      .catch(() => {});
+  }, [status.kind, p.avd, remote]);
 
   // Só manda a tela quando o nó está à vista: fora da área visível do canvas ou com a janela
   // minimizada, o fluxo para (E2).
@@ -179,6 +293,18 @@ export function AndroidNode({ data, selected, width, height }: NodeProps<PortalF
       })
       .catch((e: Error) => setStatus({ kind: 'error', message: e.message }));
   };
+  /** Depois de aplicar o desempenho: se reiniciou, mostra "ligando" até voltar. */
+  const afterPerf = (job: Promise<unknown>) => {
+    setBoot({ boot: 'changed', poster: null });
+    setStatus({ kind: 'booting' });
+    job
+      .then(() => window.regente.android.start(p.avd!))
+      .then((size) => {
+        setLcd(size);
+        setStatus({ kind: 'on' });
+      })
+      .catch((e: Error) => setStatus({ kind: 'error', message: e.message }));
+  };
   const choose = () => {
     if (!choice) return;
     session.request('portal.update', { portal: p.id, avd: choice, title: `Android · ${choice.replace(/_/g, ' ')}` }).catch((e: Error) => session.say(`não consegui escolher o aparelho: ${e.message}`));
@@ -204,6 +330,17 @@ export function AndroidNode({ data, selected, width, height }: NodeProps<PortalF
               </button>
             </>
           )}
+          {p.avd && !remote && (status.kind === 'on' || status.kind === 'error') && (
+            <button
+              className={`icon-btn nodrag${slow ? ' warn' : ''}`}
+              title={slow ? 'Desempenho: o vídeo está por software (lento)' : 'Desempenho (memória, processadores, vídeo)'}
+              aria-label="Desempenho do Android"
+              onClick={(e) => setPerfAt(e.currentTarget.getBoundingClientRect())}
+            >
+              <Icon name="gauge" size={14} />
+            </button>
+          )}
+          {perfAt && p.avd && <PerfPopover avd={p.avd} title={p.title} at={perfAt} onClose={() => setPerfAt(null)} onRestart={afterPerf} />}
           {p.avd && !remote && (status.kind === 'on' || status.kind === 'error') && (
             <button className="icon-btn nodrag" title="Reiniciar o Android do zero (se travou)" aria-label="Reiniciar o Android" onClick={restart}>
               <Icon name="reload" size={13} />
@@ -251,8 +388,8 @@ export function AndroidNode({ data, selected, width, height }: NodeProps<PortalF
                   <span className="android-boot">
                     {boot?.boot === 'running'
                       ? 'Conectando ao Android…'
-                      : boot?.boot === 'none' || boot?.boot === 'gpu-changed'
-                        ? 'Primeira inicialização deste aparelho: pode levar 1 a 2 min. As próximas são rápidas.'
+                      : boot?.boot === 'none' || boot?.boot === 'changed'
+                        ? 'Primeira inicialização com esta configuração: pode levar 1 a 2 min. As próximas são rápidas.'
                         : 'Ligando o Android…'}
                   </span>
                 </>

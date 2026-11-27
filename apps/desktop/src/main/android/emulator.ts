@@ -134,19 +134,6 @@ export function runningEmulators(dir = runningDir(), isAlive = alive): RunningEm
   return out;
 }
 
-/**
- * Situação do boot rápido do aparelho: se há um estado salvo e se ele foi salvo com o mesmo modo de
- * vídeo (trocar o modo invalida o estado e o boot volta a levar minutos).
- */
-export function quickBoot(avdDir: string, gpu: string): 'ready' | 'none' | 'gpu-changed' {
-  if (!existsSync(join(avdDir, 'snapshots', 'default_boot', 'snapshot.pb'))) return 'none';
-  const hw = readIni(join(avdDir, 'hardware-qemu.ini'));
-  const mode = hw?.['hw.gpu.mode'];
-  // `auto` vira um modo concreto no arquivo; só dá para comparar quando pedimos um modo concreto.
-  if (gpu !== 'auto' && mode && mode !== gpu) return 'gpu-changed';
-  return 'ready';
-}
-
 /** Token de autenticação do console do emulador (`~/.emulator_console_auth_token`). */
 function consoleToken(): string | null {
   try {

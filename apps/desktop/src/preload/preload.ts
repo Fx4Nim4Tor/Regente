@@ -23,7 +23,9 @@ contextBridge.exposeInMainWorld('regente', {
   /** Simulador Android (D5). */
   android: {
     list: (): Promise<{ sdk: string | null; avds: string[] }> => ipcRenderer.invoke('regente:android-list'),
-    info: (avd: string): Promise<{ boot: 'running' | 'ready' | 'none' | 'gpu-changed'; poster: string | null }> => ipcRenderer.invoke('regente:android-info', avd),
+    info: (avd: string): Promise<{ boot: 'running' | 'ready' | 'none' | 'changed'; poster: string | null }> => ipcRenderer.invoke('regente:android-info', avd),
+    /** Desempenho (F1): sem `set` lê; com `set` grava e reinicia o aparelho se preciso. */
+    perf: (avd: string, set?: { ramMb: number; cores: number; gpu: 'host' | 'auto' }): Promise<unknown> => ipcRenderer.invoke('regente:android-perf', avd, set),
     keep: (avds: string[]): Promise<boolean> => ipcRenderer.invoke('regente:android-keep', avds),
     start: (avd: string): Promise<{ width: number; height: number }> => ipcRenderer.invoke('regente:android-start', avd),
     restart: (avd: string): Promise<{ width: number; height: number }> => ipcRenderer.invoke('regente:android-restart', avd),

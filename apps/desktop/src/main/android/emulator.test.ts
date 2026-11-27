@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { consoleCommand, listAvds, parseIni, quickBoot, runningEmulators } from './emulator.ts';
+import { consoleCommand, listAvds, parseIni, runningEmulators } from './emulator.ts';
 
 /** E1: achar aparelhos e emuladores ligados pelos arquivos, e falar com o console. */
 
@@ -33,18 +33,6 @@ describe('emulador', () => {
     writeFileSync(join(run, 'pid_11.ini'), 'avd.id=Velho\nport.serial=5572\n');
     const r = runningEmulators(run, (pid) => pid === 10);
     expect(r).toEqual([{ pid: 10, avd: 'Pixel_7', port: 5570, grpcPort: 8570, grpcToken: null }]);
-  });
-
-  it('boot rápido: sem estado salvo, com estado, e estado de outro modo de vídeo', () => {
-    dir = mkdtempSync(join(tmpdir(), 'regente-avd-'));
-    expect(quickBoot(dir, 'host')).toBe('none');
-    mkdirSync(join(dir, 'snapshots', 'default_boot'), { recursive: true });
-    writeFileSync(join(dir, 'snapshots', 'default_boot', 'snapshot.pb'), '');
-    writeFileSync(join(dir, 'hardware-qemu.ini'), 'hw.gpu.mode = lavapipe\n');
-    expect(quickBoot(dir, 'host')).toBe('gpu-changed');
-    expect(quickBoot(dir, 'auto')).toBe('ready');
-    writeFileSync(join(dir, 'hardware-qemu.ini'), 'hw.gpu.mode = host\n');
-    expect(quickBoot(dir, 'host')).toBe('ready');
   });
 
   it('console: espera o banner, manda o comando e devolve até o OK', async () => {

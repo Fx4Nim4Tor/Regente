@@ -11,6 +11,24 @@ import type { PortalCommand, PresenceView, ShareStatus, UiAttachment, UiConnecti
 import { UiClient, type ClientStatus, type Connection, type SocketLike } from '../shared/client.ts';
 import { MessageLog, type MessageView } from '../shared/model.ts';
 
+/** RAM, núcleos e vídeo de um aparelho Android (F1). */
+export interface AndroidPerf {
+  ramMb: number;
+  cores: number;
+  gpu: 'host' | 'auto';
+}
+
+export interface AndroidPerfInfo {
+  perf: AndroidPerf;
+  saved: boolean;
+  limits: { totalMb: number; freeMb: number; logical: number; maxRamMb: number; maxCores: number };
+  ram: number[];
+  cores: number[];
+  gpuNow: string | null;
+  software: boolean;
+  fallback: string | null;
+}
+
 declare global {
   interface Window {
     regente: {
@@ -28,7 +46,9 @@ declare global {
       /** Simulador Android (D5). */
       android: {
         list(): Promise<{ sdk: string | null; avds: string[] }>;
-        info(avd: string): Promise<{ boot: 'running' | 'ready' | 'none' | 'gpu-changed'; poster: string | null }>;
+        info(avd: string): Promise<{ boot: 'running' | 'ready' | 'none' | 'changed'; poster: string | null }>;
+        perf(avd: string): Promise<AndroidPerfInfo>;
+        perf(avd: string, set: AndroidPerf): Promise<{ restarted: boolean }>;
         keep(avds: string[]): Promise<boolean>;
         start(avd: string): Promise<{ width: number; height: number }>;
         restart(avd: string): Promise<{ width: number; height: number }>;
