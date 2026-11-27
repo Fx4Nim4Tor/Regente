@@ -12,7 +12,7 @@
  *
  * Portais de outro workspace continuam montados (a página segue viva para os agentes), invisíveis.
  */
-import { createElement, useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { createElement, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { PORTAL_DEVICES, normalizeWebUrl as normalizeUrl, type PortalCommand, type PortalDevice } from '@regente/protocol';
 import type { Stacking } from './canvas-layout.ts';
 import { PORTAL_BODY_INSET, PORTAL_H, PORTAL_W, type PortalFlowNode } from './PortalNode.tsx';
@@ -43,6 +43,10 @@ export function PortalView({ flow, x, y, zoom, stack, onFocus }: Props) {
   const [rz, setRz] = useState(zoom); // zoom em que a página está desenhada
   const rzNow = useRef(rz);
   rzNow.current = rz;
+  // Instantâneo mostrado por cima enquanto a troca de zoom assenta. Ao mudar o tamanho real do webview
+  // e o `setZoomFactor` (que chegam à página em quadros diferentes), a página refaz o layout por um
+  // instante — o que você via como "atualizar". A imagem congelada esconde esse instante.
+  const [frozen, setFrozen] = useState<string | null>(null);
   // O endereço inicial é lido uma vez: depois quem navega é o próprio webview.
   const [initialSrc] = useState(p.url);
   const ui = usePortalUi(id);
@@ -151,13 +155,31 @@ export function PortalView({ flow, x, y, zoom, stack, onFocus }: Props) {
     void applyDevice(v, p.device, p.landscape).then(applyZoom);
   }, [p.device, p.landscape]);
 
-  // Zoom parou: zoom da página uma vez só.
+  // Zoom parou: congela um instantâneo, troca tamanho + zoom da página por baixo, e revela assentado.
+  // (No modo celular o zoom da página é fixo em 1, então não há o que mascarar.)
   useEffect(() => {
     if (zoom === rz) return undefined;
-    const t = setTimeout(() => setRz(zoom), ZOOM_SETTLE_MS);
+    const t = setTimeout(async () => {
+      const v = view.current;
+      if (v && ready.current && !mobile) {
+        try {
+          setFrozen(`data:image/png;base64,${await window.regente.capturePortal(v.getWebContentsId())}`);
+        } catch {
+          // sem página ainda: segue sem máscara
+        }
+      }
+      setRz(zoom);
+    }, ZOOM_SETTLE_MS);
     return () => clearTimeout(t);
-  }, [zoom, rz]);
-  useEffect(applyZoom, [rz, mobile]);
+  }, [zoom, rz, mobile]);
+  // Antes da pintura (como a fonte do terminal): o `setZoomFactor` entra junto com o novo tamanho.
+  useLayoutEffect(applyZoom, [rz, mobile]);
+  // A página assenta no tamanho+zoom novos por baixo do instantâneo; depois revela.
+  useEffect(() => {
+    if (frozen == null) return undefined;
+    const t = setTimeout(() => setFrozen(null), 200);
+    return () => clearTimeout(t);
+  }, [frozen]);
 
   // Comandos dos agentes (regente browser … e regente portal …). A camada fica sempre montada,
   // mesmo com o workspace do portal fechado, então valem sempre.
@@ -217,6 +239,7 @@ export function PortalView({ flow, x, y, zoom, stack, onFocus }: Props) {
       {/* Mesma estrutura nos dois modos: trocar o pai do <webview> o recriaria (e a página se perderia). */}
       <div className={mobile ? 'portal-host portal-frame phone' : 'portal-host'} style={hostStyle}>
         {webview}
+        {frozen && !mobile && <img className="portal-frozen" src={frozen} alt="" aria-hidden="true" />}
       </div>
       {ui.find.open && <FindBar id={id} view={view} matches={ui.find} />}
       {ui.notice && (

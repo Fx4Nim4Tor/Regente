@@ -2793,7 +2793,19 @@ button.danger-solid:hover:not(:disabled) {
 }
 
 .portal-host {
+  position: relative;
   transform-origin: 0 0;
+}
+
+/* Instantâneo por cima do webview enquanto a troca de zoom assenta (esconde o refazer-layout). */
+.portal-frozen {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
+  z-index: 2;
 }
 
 .portal-box.device .portal-host {

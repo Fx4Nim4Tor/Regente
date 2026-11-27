@@ -820,7 +820,8 @@ describe('janela do Regente', () => {
       <button id="c" style="position:absolute;left:20px;top:20px;width:120px;height:40px" onclick="document.getElementById('r').textContent = 'r=' + confirm('Apagar?')">Apagar</button>
       <a id="dl" href="/arquivo.zip" style="position:absolute;left:20px;top:80px">Baixar</a>
       <p id="r" style="position:absolute;left:20px;top:120px"></p>
-      <p style="position:absolute;left:20px;top:400px">agulha no palheiro, outra agulha</p>`;
+      <p style="position:absolute;left:20px;top:400px">agulha no palheiro, outra agulha</p>
+      <script>sessionStorage.__loads=(+sessionStorage.__loads||0)+1;</script>`;
     const server = createServer((req, res) => {
       if (req.url === '/arquivo.zip') return res.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': 'attachment; filename="arquivo.zip"' }).end('PK');
       return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(html);
@@ -898,7 +899,13 @@ describe('janela do Regente', () => {
       await page.click('.zoom-value');
       await page.click('button[aria-label="Mais zoom"]');
       await page.click('button[aria-label="Mais zoom"]');
+      // Ao assentar o zoom, um instantâneo cobre o webview enquanto a página refaz o layout por baixo,
+      // e some sozinho: é o que esconde o "atualizar" que você via. (poll curto: a máscara dura ~200 ms.)
+      await expect.poll(() => page.locator('.portal-frozen').count(), { timeout: 3000, interval: 30 }).toBe(1);
+      await expect.poll(() => page.locator('.portal-frozen').count(), { timeout: 3000 }).toBe(0);
       await check('144');
+      // E nada disso recarrega a página: o contador em sessionStorage sobrevive a todos os zooms.
+      expect(await inPortal('sessionStorage.__loads'), 'o zoom não pode recarregar a página').toBe('1');
 
       // Menu do botão direito (do sistema): captura para conferir, Esc fecha.
       if (process.platform === 'win32') {
