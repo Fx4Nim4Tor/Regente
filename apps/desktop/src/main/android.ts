@@ -452,9 +452,7 @@ export class AndroidManager {
       // A tela pode ter apagado por inatividade (e o estado salvo volta assim): acorda, tira a tela
       // de bloqueio e mantém acesa enquanto está "na tomada" (o emulador sempre está).
       void this.shell(avd, 'input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; svc power stayon true', 15_000).catch((e: unknown) => this.#log(`não consegui acordar a tela: ${e instanceof Error ? e.message : String(e)}`));
-      void this.#agent(emu)
-        .dump(0)
-        .catch((e: unknown) => this.#log(`primeira leitura falhou: ${e instanceof Error ? e.message : String(e)}`));
+      void this.#retryOffline(emu, () => this.#agent(emu).dump(0)).catch((e: unknown) => this.#log(`primeira leitura falhou: ${e instanceof Error ? e.message : String(e)}`));
     }
     return emu.lcd;
   }

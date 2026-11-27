@@ -118,8 +118,11 @@ export class DeviceAgent {
         if (r['ok'] !== true) throw new Error(String(r['error'] ?? 'falhou'));
         return { pkg: (r['pkg'] as string) ?? null, ime: !!r['ime'], w: Number(r['w']) || 0, h: Number(r['h']) || 0, settled: r['settled'] !== false, nodes: (r['nodes'] as UiNode[]) ?? [], via: 'agent' };
       } catch (e) {
-        // Uma queda (o Android matou o processo): tenta subir de novo uma vez.
         this.close();
+        // Logo depois do boot o adb vê o aparelho "offline" por alguns segundos: não é o ajudante
+        // que falhou. Quem chamou tenta de novo (sem cair no uiautomator, que travaria igual).
+        if (/offline|not found|no devices|unauthorized/i.test(e instanceof Error ? e.message : String(e))) throw e;
+        // Uma queda (o Android matou o processo): tenta subir de novo uma vez.
         try {
           await this.#ensure();
           const r = await this.#ask({ op: 'dump', idle: idleMs, timeout: 3000, change: changeMs });

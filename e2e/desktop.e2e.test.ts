@@ -1146,12 +1146,19 @@ describe('D: confirmação, chat, imagens e Android', () => {
           return '(sem registro)';
         }
       };
-      const texts = (await page
-        .evaluate((a) => (window as unknown as { regente: { android: { run(x: string, op: string): Promise<unknown> } } }).regente.android.run(a, 'read'), avd)
-        .catch((e: unknown) => {
-          console.warn(`[android] leitura falhou; registro:\n${androidLog()}`);
-          throw e;
-        })) as Array<{ text: string }>;
+      const readTexts = async () =>
+        (await page
+          .evaluate((a) => (window as unknown as { regente: { android: { run(x: string, op: string): Promise<unknown> } } }).regente.android.run(a, 'read'), avd)
+          .catch((e: unknown) => {
+            console.warn(`[android] leitura falhou; registro:\n${androidLog()}`);
+            throw e;
+          })) as Array<{ text: string }>;
+      // Depois de um boot do zero, a tela inicial pode levar dezenas de segundos para ter textos.
+      let texts = await readTexts();
+      for (let until = Date.now() + 60_000; texts.length === 0 && Date.now() < until; ) {
+        await page.waitForTimeout(2000);
+        texts = await readTexts();
+      }
       if (texts.length === 0) console.warn(`[android] leitura vazia; registro:\n${androidLog()}`);
       expect(texts.length).toBeGreaterThan(0);
       expect(Array.isArray(texts)).toBe(true);
