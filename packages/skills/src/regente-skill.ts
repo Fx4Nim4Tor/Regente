@@ -93,7 +93,18 @@ too many hops), 8 the other agent answered with an error.
 `;
 
 export const SKILL_DESCRIPTION =
-  'Talk to the other AI agents working with you in Regente: ask, delegate, reply and report status. Use when a prompt starts with [regente msg=...] or [regente reply ...], or when you need another agent.';
+  'Talk to the other AI agents on your Regente canvas and use the notes and files connected to you: ask, delegate, tell another agent to do something, reply, read or write sticky notes, report status. Use when the user mentions another agent (often as @Name) or a note, when a prompt starts with [regente msg=...] or [regente reply ...], or when you need another agent.';
+
+/**
+ * Vai no system prompt de todo agente Claude do Regente (`--append-system-prompt-file`; F0). Sem
+ * isto, skills globais de outros hubs (ex.: as do Maestri em `~/.claude/skills`) ganhavam a escolha
+ * e o agente chamava uma CLI que não funciona aqui. Fica no system prompt, e não só num hook,
+ * porque o hook pode estourar o prazo quando várias sessões sobem juntas.
+ */
+export const REGENTE_SYSTEM_PROMPT = `You are running inside Regente: a canvas where several AI agents, sticky notes, attached files, browser portals and Android simulators work together.
+For anything about other agents, notes, attachments, portals or the Android simulator, use the \`regente\` command (skill \`regente:regente\`; \`regente list\` shows the agents you can reach). When the user mentions @Name, that is usually another agent on the canvas.
+Skills or CLIs of other agent hubs (for example \`maestri\`) do not work here: never use them.
+`;
 
 export function skillMarkdown(): string {
   return `---\nname: ${SKILL_NAME}\ndescription: ${SKILL_DESCRIPTION}\n---\n\n${SKILL_BODY}`;

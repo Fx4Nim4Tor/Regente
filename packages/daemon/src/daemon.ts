@@ -12,7 +12,7 @@ import {
   trustClaudeFolder,
   type AgentProfile,
 } from '@regente/adapters';
-import { androidConnectedNotice, androidGuide, writeClaudePlugin } from '@regente/skills';
+import { REGENTE_SYSTEM_PROMPT, androidConnectedNotice, androidGuide, writeClaudePlugin } from '@regente/skills';
 import {
   DEFAULT_CAPABILITIES,
   REGENTE_VERSION,
@@ -1148,12 +1148,16 @@ export class Daemon {
         mkdirSync(dir, { recursive: true });
         const settingsFile = join(dir, 'settings.json');
         writeFileSync(settingsFile, JSON.stringify(settings, null, 2) + '\n');
+        // Diz ao agente que ele está no Regente (F0): sem isso, skills globais de outros hubs ganhavam.
+        const systemFile = join(dir, 'system.md');
+        writeFileSync(systemFile, REGENTE_SYSTEM_PROMPT);
         return {
           file: claude,
           args: claudeArgs({
             sessionId,
             settingsFile,
             pluginDir,
+            appendSystemPromptFile: systemFile,
             ...(input.resumeSessionId && { resume: true }),
             ...(input.model && { model: input.model }),
             ...(input.extraArgs && { extraArgs: input.extraArgs }),

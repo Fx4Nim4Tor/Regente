@@ -53,6 +53,10 @@ describe('Daemon.addClaudeCodeNode', () => {
       const pluginDir = s.args[s.args.indexOf('--plugin-dir') + 1]!;
       expect(existsSync(join(pluginDir, 'skills', 'regente', 'SKILL.md'))).toBe(true);
       expect(s.args).toContain('haiku');
+      // F0: o agente sabe que está no Regente pelo system prompt (e não usa CLIs de outros hubs).
+      const systemFile = s.args[s.args.indexOf('--append-system-prompt-file') + 1]!;
+      expect(systemFile).toBe(join(t.root, 'run', info.ref.node, 'system.md'));
+      expect(readFileSync(systemFile, 'utf8')).toMatch(/inside Regente[\s\S]*`regente`[\s\S]*maestri/);
 
       expect(envGet(s.opts.env, 'CLAUDE_CODE_CHILD_SESSION')).toBeUndefined();
       expect(envGet(s.opts.env, 'REGENTE_NODE_ID')).toBe(info.ref.node);
