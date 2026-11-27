@@ -414,11 +414,14 @@ export class AndroidManager {
     const t0 = Date.now();
     try {
       await this.shell(avd, 'settings put global window_animation_scale 0.5; settings put global transition_animation_scale 0.5; settings put global animator_duration_scale 0.5', 20_000);
+      // "Calmo": carga de 1 min abaixo de 60% dos núcleos em 3 leituras seguidas. Com a tela ao vivo
+      // no nó a carga fica em ~1,5 a 2 mesmo parado (medido), então um limite fixo baixo nunca chegava.
+      const limit = Math.max(1.5, this.#perf(avd).perf.cores * 0.6);
       let calm = 0;
       while (Date.now() - t0 < WARMUP_MAX_MS && this.#emus.get(avd) && calm < 3) {
         await new Promise((r) => setTimeout(r, 10_000));
         const load = Number((await this.shell(avd, 'cat /proc/loadavg', 10_000).catch(() => '9')).split(/\s+/)[0]);
-        calm = load < 1.5 ? calm + 1 : 0;
+        calm = load < limit ? calm + 1 : 0;
       }
       if (!this.#emus.get(avd)) return;
       const anr = await this.shell(avd, 'logcat -d -b events -s am_anr 2>/dev/null | grep -c am_anr', 15_000).catch(() => '?');

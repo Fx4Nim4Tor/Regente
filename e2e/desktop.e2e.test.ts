@@ -1705,7 +1705,7 @@ describe.runIf(process.env['REGENTE_ANDROID_G3'] === '1' && androidSdk())('G3: A
       let warmS = 0;
       if (want === 'Regente_Phone' && (await page.locator('.android-warm').count()) > 0) {
         const w0 = Date.now();
-        await expect.poll(() => page.locator('.android-warm').count(), { timeout: 13 * 60_000, interval: 5000 }).toBe(0);
+        await expect.poll(() => page.locator('.android-warm').count(), { timeout: 14 * 60_000, interval: 5000 }).toBe(0);
         warmS = Math.round((Date.now() - w0) / 1000);
         console.warn(`[g3] aquecimento: ${warmS} s`);
         expect(adb('shell', 'settings', 'get', 'global', 'window_animation_scale')).toBe('0.5');

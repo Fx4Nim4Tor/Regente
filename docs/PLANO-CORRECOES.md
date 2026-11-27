@@ -558,7 +558,22 @@ GitHub falso (lista, detalhe, ler um script, adicionar por URL, recusa num termi
 - Carga: primeiro boot com aquecimento (animações em 0,5; aviso "preparando" até a carga baixar); tela
   ao vivo limitada a ~30 quadros por segundo; o ajudante de leitura sai depois de 2 min sem uso (com
   ele conectado, a acessibilidade fica ligada e pesa em todos os apps).
-- Medidas: MEDIDAS_G3
+- Medidas: 10 min de uso igual nos dois (abrir Ajustes, Chrome, Relógio, Contatos e Arquivos, rolar, voltar), nesta
+  máquina (i5-10210U):
+
+  | | Pixel 7 (Android 17, 1080×2400) | Regente Phone (Android 14, 720×1600) |
+  |---|---|---|
+  | "Não está respondendo" (`am_anr`) | 1 (Play Services travou 31 s) | **0** |
+  | Rodadas de uso em 10 min | 66 | **112** |
+  | Quadros travados (Ajustes, gfxinfo) | 75,8% | **25,3%** |
+  | CPU do emulador parado | 333% | **70%** |
+  | CPU do emulador em uso | 384% | 327% |
+  | Boot com estado salvo | 8 s | 7 s |
+
+  Primeiro boot do Regente Phone: 2 min 8 s até ligar; aquecimento de 2 min 45 s até a carga baixar.
+  Conferido no Regente Phone: páginas de 4 KB e ARM traduzido (`x86_64,arm64-v8a`): apps feitos só para
+  celular instalam. Correção do diagnóstico do plano: a imagem da API 37 daqui também usa páginas de
+  4 KB; a incompatibilidade vem de o Android 17 ser novo demais para muitos apps, não do tamanho de página.
 
 ### G2 (2026-11-27) [F]
 **Pedido:** biblioteca de skills como a aba Extensões do VS Code, com as mais estreladas do GitHub.
