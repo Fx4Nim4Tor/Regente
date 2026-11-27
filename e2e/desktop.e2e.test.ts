@@ -864,6 +864,60 @@ describe('janela do Regente', () => {
     }
   });
 
+  it('H7: redimensionar o navegador pela alça, encolhendo e crescendo, com página pesada', async () => {
+    // Página pesada de layout (milhares de caixas em grade): cada mudança de tamanho custa caro.
+    const html = `<!doctype html><title>Pesada</title><style>body{margin:0;font:13px sans-serif}.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(90px,1fr));gap:4px}.g div{padding:6px;background:#eee}</style><div class="g">${Array.from({ length: 6000 }, (_, i) => `<div>item ${i} com texto</div>`).join('')}</div>`;
+    const server = createServer((_req, res) => res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(html));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const page = await launch();
+      const box = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+      await page.click('button[aria-label="Novo navegador (portal)"]');
+      await page.mouse.move(box.w / 2 - 350, 120);
+      await page.mouse.down();
+      await page.mouse.move(box.w / 2 + 250, 650, { steps: 6 });
+      await page.mouse.up();
+      const portal = page.locator('.portal');
+      await portal.waitFor();
+      await portal.locator('.portal-address input').fill(process.env.DIAG_URL ?? `127.0.0.1:${port}`);
+      await portal.locator('.portal-address input').press('Enter');
+      await page.waitForTimeout(process.env.DIAG_URL ? 8000 : 2500);
+      const node = page.locator('.react-flow__node-portal');
+      await portal.locator('.portal-head').click({ position: { x: 8, y: 8 } });
+      const handle = node.locator('.react-flow__resize-control.handle.bottom.right');
+      await handle.waitFor();
+      const size = async () => {
+        const b = (await node.boundingBox())!;
+        return { w: Math.round(b.width), h: Math.round(b.height) };
+      };
+      const drag = async (dx: number, dy: number) => {
+        const hb = (await handle.boundingBox())!;
+        const s0 = await size();
+        const t = Date.now();
+        await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(hb.x + hb.width / 2 + dx, hb.y + hb.height / 2 + dy, { steps: 20 });
+        await page.mouse.up();
+        await page.waitForTimeout(300);
+        const s1 = await size();
+        console.warn(`[H7] arrasto ${dx},${dy}: ${s0.w}x${s0.h} → ${s1.w}x${s1.h} em ${Date.now() - t} ms`);
+        return { dw: s1.w - s0.w, dh: s1.h - s0.h };
+      };
+      const shrink = await drag(-200, -150);
+      const grow = await drag(150, 100);
+      const shrink2 = await drag(-120, -80);
+      await shot(page, 'h7-resize');
+      expect(Math.abs(shrink.dw + 200)).toBeLessThan(6);
+      expect(Math.abs(shrink.dh + 150)).toBeLessThan(6);
+      expect(Math.abs(grow.dw - 150)).toBeLessThan(6);
+      expect(Math.abs(grow.dh - 100)).toBeLessThan(6);
+      expect(Math.abs(shrink2.dw + 120)).toBeLessThan(6);
+    } finally {
+      server.close();
+    }
+  });
+
   it('H3: zoom pela roda do mouse, inclusive abaixo de 25%: a página nunca muda de layout, só de tamanho na tela', async () => {
     // Página responsiva (menu lateral que encolhe abaixo de 700 px): se o layout mudar, dá para ver.
     // `DIAG_URL` troca por um site de verdade (ex.: https://app.iopoint.com.br), só para conferir à mão.

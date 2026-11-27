@@ -2797,6 +2797,11 @@ button.danger-solid:hover:not(:disabled) {
   transform-origin: 0 0;
 }
 
+/* Botão apertado fora da página (redimensionar, arrastar): o mouse atravessa os navegadores (H7). */
+.pressing .portal-box webview {
+  pointer-events: none;
+}
+
 /* Cópia da tela por cima do portal enquanto a escala nova do zoom assenta (sem piscar). */
 .portal-cover {
   position: absolute;

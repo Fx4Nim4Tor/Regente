@@ -542,6 +542,27 @@ function Shell() {
     fitSoon();
   }, [rf, s.connections, fitSoon]);
 
+  // Botão apertado fora de um navegador (redimensionar, arrastar nó, seleção): as páginas deixam de
+  // receber o mouse até soltar (H7). O <webview> é outro processo; com o cursor sobre ele a janela
+  // parava de receber o movimento, e encolher um navegador pela alça travava no meio.
+  useEffect(() => {
+    const cls = document.documentElement.classList;
+    const down = (e: PointerEvent) => {
+      if ((e.target as Element).tagName !== 'WEBVIEW') cls.add('pressing');
+    };
+    const up = () => cls.remove('pressing');
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+    window.addEventListener('blur', up);
+    return () => {
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+      window.removeEventListener('blur', up);
+    };
+  }, []);
+
   // Shift+1: enquadrar tudo (como nos editores de canvas).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
