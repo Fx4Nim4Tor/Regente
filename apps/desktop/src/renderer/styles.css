@@ -3006,6 +3006,17 @@ button.danger-solid:hover:not(:disabled) {
 
 /* ───────── print de um item (H10): película com os itens acesos, e o editor */
 
+/*
+ * Tudo do print fica fora da faixa de arrastar a janela: sem isto, o clique do mouse na barra
+ * do editor (no topo) virava "arrastar a janela" e os botões não respondiam.
+ */
+.shot-picker,
+.shot-picker *,
+.shot-editor,
+.shot-editor * {
+  -webkit-app-region: no-drag;
+}
+
 .shot-picker {
   position: fixed;
   inset: 0;
@@ -3019,37 +3030,43 @@ button.danger-solid:hover:not(:disabled) {
   width: 100%;
   height: 100%;
   pointer-events: none;
-  fill: rgba(15, 18, 24, 0.55);
+  fill: rgba(15, 18, 24, 0.58);
 }
 
+/* Cada item aceso: borda azul clara piscando; parada e mais forte sob o mouse. */
 .shot-target {
   position: absolute;
   padding: 0;
-  border: 2px solid color-mix(in srgb, var(--accent) 55%, white);
-  border-radius: 4px;
+  border: 2px solid #8ccfff;
+  border-radius: 6px;
   background: transparent;
   cursor: pointer;
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent),
-    0 0 14px 2px color-mix(in srgb, var(--accent) 55%, transparent);
-  animation: shot-glow 1.6s ease-in-out infinite;
+  animation: shot-blink 1.1s ease-in-out infinite;
+}
+
+@keyframes shot-blink {
+  0%,
+  100% {
+    border-color: #a8dbff;
+    box-shadow:
+      0 0 0 2px rgba(56, 152, 255, 0.55),
+      0 0 22px 6px rgba(56, 152, 255, 0.65);
+  }
+  50% {
+    border-color: rgba(168, 219, 255, 0.2);
+    box-shadow:
+      0 0 0 0 rgba(56, 152, 255, 0),
+      0 0 6px 0 rgba(56, 152, 255, 0.15);
+  }
 }
 
 .shot-target.hot {
-  border-color: color-mix(in srgb, var(--accent) 30%, white);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  box-shadow:
-    0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent),
-    0 0 26px 6px color-mix(in srgb, var(--accent) 70%, transparent);
   animation: none;
-}
-
-@keyframes shot-glow {
-  50% {
-    box-shadow:
-      0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent),
-      0 0 22px 5px color-mix(in srgb, var(--accent) 70%, transparent);
-  }
+  border-color: #d6eeff;
+  background: rgba(56, 152, 255, 0.12);
+  box-shadow:
+    0 0 0 3px rgba(56, 152, 255, 0.75),
+    0 0 30px 8px rgba(56, 152, 255, 0.75);
 }
 
 .shot-hint {
@@ -3060,22 +3077,27 @@ button.danger-solid:hover:not(:disabled) {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 8px 10px 8px 16px;
-  border-radius: 999px;
+  padding: 6px 6px 6px 16px;
+  border-radius: 12px;
   background: var(--surface);
+  border: 1px solid var(--border);
   color: var(--text);
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-float);
   font-size: 13px;
 }
 
 .shot-hint-cancel {
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  padding: 4px 10px;
-  background: var(--surface-2);
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--surface-3);
   color: var(--text);
   font: inherit;
-  cursor: pointer;
+}
+
+.shot-hint-cancel:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
 }
 
 .shot-editor {
@@ -3084,107 +3106,84 @@ button.danger-solid:hover:not(:disabled) {
   z-index: 95;
   display: flex;
   flex-direction: column;
-  background: rgba(15, 18, 24, 0.82);
+  background: rgba(15, 18, 24, 0.86);
 }
 
+/* A barra é a mesma pílula da barra do canvas, no meio do topo (longe dos botões da janela). */
 .shot-bar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 14px;
-  padding: 10px 16px;
-  background: var(--surface);
-  color: var(--text);
-  border-bottom: 1px solid var(--border);
+  justify-content: center;
+  padding: 10px 160px 0;
 }
 
-.shot-tools,
-.shot-colors,
-.shot-sizes,
-.shot-actions {
+.shot-bar .toolbar {
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.shot-sep {
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: var(--border);
+}
+
+.shot-colors {
   display: flex;
   align-items: center;
-  gap: 4px;
-}
-
-.shot-actions {
-  margin-left: auto;
-  gap: 8px;
-}
-
-.shot-tool {
-  padding: 6px 10px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.shot-tool:hover {
-  background: var(--surface-2);
-}
-
-.shot-tool.active {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  gap: 2px;
 }
 
 .shot-color {
-  width: 22px;
-  height: 22px;
-  border: 2px solid var(--border);
-  border-radius: 50%;
-  cursor: pointer;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
 }
 
-.shot-color.active {
+.shot-color span {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
+}
+
+.shot-color:hover {
+  background: var(--surface-3);
+}
+
+.shot-color.active span {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
-.shot-size {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
-  cursor: pointer;
-}
-
 .shot-size span {
   border-radius: 50%;
-  background: var(--text);
+  background: currentColor;
 }
 
-.shot-size.active {
-  border-color: var(--accent);
-}
-
-.shot-cancel,
 .shot-save {
-  padding: 7px 14px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  margin-left: 4px;
+  padding: 0 12px;
+  border: 0;
   border-radius: 8px;
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.shot-cancel {
-  border: 1px solid var(--border);
-  background: var(--surface-2);
-  color: var(--text);
-}
-
-.shot-save {
-  border: 1px solid var(--accent);
   background: var(--accent);
   color: #fff;
   font-weight: 600;
+  font-size: 13px;
+}
+
+.shot-save:hover {
+  filter: brightness(1.08);
 }
 
 .shot-area {
@@ -3193,11 +3192,13 @@ button.danger-solid:hover:not(:disabled) {
   display: grid;
   place-items: center;
   overflow: hidden;
+  padding: 12px;
 }
 
 .shot-canvas {
   position: relative;
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+  border-radius: 4px;
+  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.55);
 }
 
 .shot-canvas img,

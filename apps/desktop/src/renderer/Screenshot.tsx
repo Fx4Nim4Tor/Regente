@@ -10,10 +10,10 @@
  *    borracha, desfazer). Salvar ou Ctrl+C copia a imagem editada e fecha.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { useReactFlow, useViewport } from '@xyflow/react';
+import { useReactFlow, useViewport, type ReactFlowInstance } from '@xyflow/react';
 import { thinPoints } from '../shared/drawing.ts';
 import { onStage } from './canvas-layout.ts';
-import { Icon } from './Icon.tsx';
+import { Icon, type IconName } from './Icon.tsx';
 import { session } from './session.ts';
 import { MARKER_ALPHA, markFont, markPath, paintMarks, pickMark, type Mark, type MarkKind } from './shot-marks.ts';
 import { setTool, useTool } from './tool-store.ts';
@@ -24,6 +24,7 @@ type Target = { id: string; name: string; kind: string; rect: { x: number; y: nu
 /** Ferramenta do print e o editor; montado uma vez na janela. */
 export function ScreenshotTool() {
   const tool = useTool();
+  const rf = useReactFlow();
   const [shot, setShot] = useState<Shot | null>(null);
   const [busy, setBusy] = useState(false);
   return (
@@ -33,7 +34,7 @@ export function ScreenshotTool() {
           onPick={async (t) => {
             setBusy(true);
             try {
-              const s = await capture(t);
+              const s = await capture(t, rf);
               if (s) setShot(s);
               else session.say(`não consegui tirar o print de ${t.name}`);
             } finally {
@@ -156,8 +157,49 @@ const sizeOf = (src: string) =>
     img.src = src;
   });
 
+/** Espera o terminal refazer a fonte depois do zoom assentar (150 ms) e a tela desenhar. */
+const SETTLE_MS = 450;
+
+/**
+ * Pedaço da janela (terminal, nota, anexo, pasta) nítido em qualquer distância: o canvas vai até
+ * o item em 100% (ou o maior zoom em que ele cabe), tira o print e volta para onde estava.
+ */
+async function closeUp(t: Target, rf: ReactFlowInstance): Promise<string | null> {
+  const node = rf.getNode(t.id);
+  const canvas = document.querySelector('.canvas')?.getBoundingClientRect();
+  const before = rf.getViewport();
+  let moved = false;
+  if (node && canvas) {
+    const w = node.width ?? node.measured?.width ?? 0;
+    const h = node.height ?? node.measured?.height ?? 0;
+    // Espaço livre: tira a barra do topo e uma folga.
+    const zoom = Math.max(before.zoom, Math.min(1, (canvas.width - 80) / Math.max(1, w), (canvas.height - 160) / Math.max(1, h)));
+    if (Math.abs(zoom - before.zoom) > 0.001 || !onScreen(t.id, t.kind, canvas)) {
+      const x = canvas.width / 2 - (node.position.x + w / 2) * zoom;
+      const y = 40 + canvas.height / 2 - (node.position.y + h / 2) * zoom;
+      await rf.setViewport({ x, y, zoom });
+      moved = true;
+      await new Promise((r) => setTimeout(r, SETTLE_MS));
+      await frames(2);
+    }
+  }
+  try {
+    const r = contentOf(t.id, t.kind)?.getBoundingClientRect();
+    if (!r) return null;
+    return await window.regente.captureRegion(Math.max(0, r.left), Math.max(0, r.top), Math.min(r.width, innerWidth - Math.max(0, r.left)), Math.min(r.height, innerHeight - Math.max(0, r.top)));
+  } finally {
+    if (moved) await rf.setViewport(before);
+  }
+}
+
+/** O conteúdo do item está inteiro na tela? */
+function onScreen(id: string, kind: string, canvas: DOMRect): boolean {
+  const r = contentOf(id, kind)?.getBoundingClientRect();
+  return !!r && r.left >= canvas.left && r.top >= canvas.top + 56 && r.right <= canvas.right && r.bottom <= canvas.bottom;
+}
+
 /** Tira o print (a película já saiu da tela). */
-async function capture(t: Target): Promise<Shot | null> {
+async function capture(t: Target, rf: ReactFlowInstance): Promise<Shot | null> {
   await frames(2);
   let src: string | null = null;
   if (t.kind === 'portal') {
@@ -168,12 +210,7 @@ async function capture(t: Target): Promise<Shot | null> {
       if (wv) src = `data:image/png;base64,${await window.regente.capturePortal(wv.getWebContentsId())}`;
     }
   }
-  if (!src) {
-    const el = contentOf(t.id, t.kind);
-    const r = el?.getBoundingClientRect();
-    if (!r) return null;
-    src = await window.regente.captureRegion(Math.max(0, r.left), Math.max(0, r.top), Math.min(r.width, innerWidth - r.left), Math.min(r.height, innerHeight - r.top));
-  }
+  if (!src) src = await closeUp(t, rf);
   if (!src) return null;
   const { width, height } = await sizeOf(src);
   return { src, width, height, name: t.name };
@@ -182,24 +219,31 @@ async function capture(t: Target): Promise<Shot | null> {
 // ───────────────────────────── editor
 
 type EditTool = MarkKind | 'eraser';
-const COLORS = ['#e5484d', '#ffd60a', '#30a46c', '#0090ff', '#111111', '#ffffff'] as const;
-const SIZES = [
-  ['Fino', 3],
-  ['Médio', 6],
-  ['Grosso', 12],
+const COLORS = [
+  ['#e5484d', 'Vermelho'],
+  ['#ffd60a', 'Amarelo'],
+  ['#30a46c', 'Verde'],
+  ['#0090ff', 'Azul'],
+  ['#111111', 'Preto'],
+  ['#ffffff', 'Branco'],
 ] as const;
-const TOOLS: ReadonlyArray<[EditTool, string]> = [
-  ['pen', 'Caneta'],
-  ['marker', 'Marca-texto'],
-  ['arrow', 'Seta'],
-  ['rect', 'Retângulo'],
-  ['text', 'Texto'],
-  ['eraser', 'Borracha'],
+const SIZES = [
+  ['fina', 3],
+  ['média', 6],
+  ['grossa', 12],
+] as const;
+const TOOLS: ReadonlyArray<[EditTool, string, IconName | 'Aa']> = [
+  ['pen', 'Caneta', 'pencil'],
+  ['marker', 'Marca-texto', 'marker'],
+  ['arrow', 'Seta', 'arrow'],
+  ['rect', 'Retângulo', 'square'],
+  ['text', 'Texto', 'Aa'],
+  ['eraser', 'Borracha (apaga o traço inteiro)', 'eraser'],
 ];
 
 function ShotEditor({ shot, onClose }: { shot: Shot; onClose: () => void }) {
   const [tool, setEditTool] = useState<EditTool>('pen');
-  const [color, setColor] = useState<string>(COLORS[0]);
+  const [color, setColor] = useState<string>(COLORS[0][0]);
   const [size, setSize] = useState<number>(SIZES[1][1]);
   const [marks, setMarks] = useState<Mark[]>([]);
   const [draft, setDraft] = useState<Mark | null>(null);
@@ -211,11 +255,11 @@ function ShotEditor({ shot, onClose }: { shot: Shot; onClose: () => void }) {
   const seq = useRef(1);
   const [fit, setFit] = useState(1);
 
-  // Escala da imagem na tela: inteira na área, nunca maior que o tamanho real.
+  // Escala da imagem na tela: grande, ocupando a área (até 3x; a cópia sai no tamanho real).
   useLayoutEffect(() => {
     const el = area.current;
     if (!el) return undefined;
-    const measure = () => setFit(Math.min(1, (el.clientWidth - 32) / shot.width, (el.clientHeight - 32) / shot.height));
+    const measure = () => setFit(Math.min(3, (el.clientWidth - 48) / shot.width, (el.clientHeight - 48) / shot.height));
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
@@ -340,38 +384,42 @@ function ShotEditor({ shot, onClose }: { shot: Shot; onClose: () => void }) {
 
   return (
     <div className="shot-editor" role="dialog" aria-label="Editar o print">
+      {/* Barra flutuante no padrão da barra do canvas (pílula no meio do topo, fora dos botões da janela). */}
       <div className="shot-bar">
-        <div className="shot-tools" role="toolbar" aria-label="Ferramentas do print">
-          {TOOLS.map(([t, label]) => (
-            <button key={t} type="button" className={`shot-tool${tool === t ? ' active' : ''}`} aria-pressed={tool === t} onClick={() => setEditTool(t)}>
-              {label}
+        <div className="toolbar" role="toolbar" aria-label="Ferramentas do print">
+          {TOOLS.map(([t, label, icon]) => (
+            <button key={t} type="button" className={`tool${tool === t ? ' active' : ''}`} title={label} aria-label={label} aria-pressed={tool === t} data-shot-tool={t} onClick={() => setEditTool(t)}>
+              {icon === 'Aa' ? <span className="tool-label">Aa</span> : <Icon name={icon} />}
             </button>
           ))}
-        </div>
-        <div className="shot-colors" role="radiogroup" aria-label="Cor">
-          {COLORS.map((c) => (
-            <button key={c} type="button" role="radio" aria-checked={color === c} aria-label={`Cor ${c}`} className={`shot-color${color === c ? ' active' : ''}`} style={{ background: c }} onClick={() => setColor(c)} />
-          ))}
-        </div>
-        <div className="shot-sizes" role="radiogroup" aria-label="Espessura">
+          <span className="shot-sep" aria-hidden="true" />
+          <div className="shot-colors" role="radiogroup" aria-label="Cor">
+            {COLORS.map(([c, name]) => (
+              <button key={c} type="button" role="radio" aria-checked={color === c} title={name} aria-label={name} className={`shot-color${color === c ? ' active' : ''}`} onClick={() => setColor(c)}>
+                <span style={{ background: c }} />
+              </button>
+            ))}
+          </div>
+          <span className="shot-sep" aria-hidden="true" />
           {SIZES.map(([label, n]) => (
-            <button key={n} type="button" role="radio" aria-checked={size === n} className={`shot-size${size === n ? ' active' : ''}`} title={label} aria-label={label} onClick={() => setSize(n)}>
-              <span style={{ width: n + 2, height: n + 2 }} />
+            <button key={n} type="button" role="radio" aria-checked={size === n} className={`tool shot-size${size === n ? ' active' : ''}`} title={`Espessura: ${label}`} aria-label={`Espessura: ${label}`} onClick={() => setSize(n)}>
+              <span style={{ width: n + 3, height: n + 3 }} />
             </button>
           ))}
-        </div>
-        <div className="shot-actions">
-          <button type="button" className="icon-btn" title="Desfazer (Ctrl+Z)" aria-label="Desfazer" onClick={doUndo}>
-            <Icon name="back" size={16} />
+          <span className="shot-sep" aria-hidden="true" />
+          <button type="button" className="tool" title="Desfazer (Ctrl+Z)" aria-label="Desfazer" onClick={doUndo}>
+            <Icon name="undo" />
           </button>
-          <button type="button" className="icon-btn" title="Refazer (Ctrl+Y)" aria-label="Refazer" onClick={doRedo}>
-            <Icon name="forward" size={16} />
+          <button type="button" className="tool" title="Refazer (Ctrl+Y)" aria-label="Refazer" onClick={doRedo}>
+            <Icon name="redo" />
           </button>
-          <button type="button" className="shot-cancel" onClick={onClose}>
-            Cancelar
+          <span className="shot-sep" aria-hidden="true" />
+          <button type="button" className="tool" title="Fechar sem copiar (Esc)" aria-label="Cancelar" data-shot-cancel onClick={onClose}>
+            <Icon name="close" />
           </button>
-          <button type="button" className="shot-save" title="Copiar para a área de transferência (Ctrl+C)" onClick={() => void copy()}>
-            Salvar e copiar
+          <button type="button" className="shot-save" title="Salvar: copia para a área de transferência (Ctrl+C)" aria-label="Salvar e copiar" onClick={() => void copy()}>
+            <Icon name="copy" size={16} />
+            Salvar
           </button>
         </div>
       </div>

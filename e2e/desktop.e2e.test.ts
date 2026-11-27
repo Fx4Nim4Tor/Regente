@@ -919,7 +919,7 @@ describe('janela do Regente', () => {
         await page.mouse.up();
       };
       await draw(40, 40, 160, 90);
-      await editor.locator('.shot-tool', { hasText: 'Seta' }).click();
+      await editor.locator('[data-shot-tool="arrow"]').click();
       await draw(60, 150, 200, 150);
       await expect.poll(() => editor.locator('[data-mark]').count()).toBe(2);
       await page.keyboard.press('Control+Z');
@@ -927,9 +927,23 @@ describe('janela do Regente', () => {
       await page.keyboard.press('Control+Y');
       await expect.poll(() => editor.locator('[data-mark]').count()).toBe(2);
       // Borracha apaga o traço inteiro.
-      await editor.locator('.shot-tool', { hasText: 'Borracha' }).click();
+      // Retângulo azul e texto.
+      await editor.locator('[data-shot-tool="rect"]').click();
+      await editor.locator('button[aria-label="Azul"]').click();
+      await draw(220, 40, 320, 120);
+      expect(await editor.locator('[data-mark="rect"]').getAttribute('stroke')).toBe('#0090ff');
+      await editor.locator('[data-shot-tool="text"]').click();
+      await page.mouse.click(ink.x + 60, ink.y + 220);
+      await page.keyboard.type('ok');
+      await page.keyboard.press('Enter');
+      await expect.poll(() => editor.locator('text[data-mark="text"]').textContent()).toBe('ok');
+      // Borracha apaga o traço inteiro.
+      await editor.locator('[data-shot-tool="eraser"]').click();
       await page.mouse.click(ink.x + 130, ink.y + 150);
       await expect.poll(() => editor.locator('[data-mark="arrow"]').count()).toBe(0);
+      expect(await editor.locator('[data-mark]').count()).toBe(3);
+      // A barra fica fora da faixa de arrastar a janela (senão o clique do mouse de verdade não chega).
+      expect(await editor.locator('[data-shot-tool="rect"]').evaluate((e) => getComputedStyle(e).getPropertyValue('-webkit-app-region'))).toBe('no-drag');
       await shot(page, 'h10-editor');
 
       // Ctrl+C: copia a imagem editada (do tamanho do print) e fecha.
@@ -945,12 +959,23 @@ describe('janela do Regente', () => {
       });
       expect(copied).toEqual(natural);
 
-      // Print do terminal: o pedaço da janela, editor abre e Cancelar fecha.
+      // Print do terminal com o canvas longe (zoom baixo): sai nítido, do tamanho em 100%, e o canvas volta.
+      for (let i = 0; i < 4; i++) {
+        await page.click('button[aria-label="Menos zoom"]');
+        await page.waitForTimeout(250);
+      }
+      await page.waitForTimeout(600);
+      const zoomBefore = await page.innerText('.zoom-value');
+      const far = (await page.locator('.term-box[data-name="Dev"]').boundingBox())!;
+      const dpr = await page.evaluate(() => devicePixelRatio);
       await page.click('button[aria-label="Print de um item"]');
       await page.locator('.shot-target[data-kind="terminal"]').click();
       await editor.waitFor({ timeout: 10_000 });
-      await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(100);
-      await editor.locator('.shot-cancel').click();
+      const near = await img.evaluate((i: HTMLImageElement) => i.naturalWidth);
+      expect(parseInt(zoomBefore, 10)).toBeLessThan(55);
+      expect(near / dpr).toBeGreaterThan((far.width * 100) / parseInt(zoomBefore, 10) - 6);
+      expect(await page.innerText('.zoom-value')).toBe(zoomBefore);
+      await editor.locator('[data-shot-cancel]').click();
       await expect.poll(() => page.locator('.shot-editor').count()).toBe(0);
     } finally {
       server.close();
