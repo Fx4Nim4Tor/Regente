@@ -4,15 +4,17 @@
  * Antes o `<webview>` ficava dentro do nó do xyflow, escalado por CSS (`transform: scale` do zoom do
  * canvas). O Chromium não sabe desse `scale` e desenha as janelinhas nativas da página (lista do
  * `<select>`, calendário, cor, menu, tooltips) onde a página estaria sem ele: fora do portal. Aqui o
- * webview fica no tamanho real em que aparece, e o zoom do canvas vira o zoom da página
- * (`setZoomFactor`): a página tem a mesma largura em CSS e o Chromium sabe onde ela está.
+ * webview fica no tamanho real em que aparece, e o Chromium sabe onde ela está.
  *
- * Durante um gesto de zoom vale um `scale` provisório; quando o zoom para, o zoom da página é
- * aplicado uma vez (trocar a cada quadro faria a página refazer o layout o tempo todo).
+ * O zoom do workspace não muda o zoom da página (H2): ela fica sempre em 100%. Aproximar deixa o
+ * webview maior na tela e cabe mais página; afastar, menos — como redimensionar uma janela.
+ *
+ * Durante um gesto de zoom vale um `scale` provisório; quando o zoom para, o webview ganha o tamanho
+ * novo uma vez (redimensionar a cada quadro faria a página refazer o layout o tempo todo).
  *
  * Portais de outro workspace continuam montados (a página segue viva para os agentes), invisíveis.
  */
-import { createElement, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { createElement, useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { PORTAL_DEVICES, normalizeWebUrl as normalizeUrl, type PortalCommand, type PortalDevice } from '@regente/protocol';
 import type { Stacking } from './canvas-layout.ts';
 import { PORTAL_BODY_INSET, PORTAL_H, PORTAL_W, type PortalFlowNode } from './PortalNode.tsx';
@@ -20,7 +22,7 @@ import { registerView, setPortalUi, usePortalUi, wirePortalEvents, type WebviewE
 import { session } from './session.ts';
 
 const PARTITION = 'persist:regente-portal';
-/** Mesmo tempo dos terminais: o zoom da página é trocado quando o gesto para. */
+/** Mesmo tempo dos terminais: o tamanho real do webview é trocado quando o gesto para. */
 const ZOOM_SETTLE_MS = 150;
 
 /** Como um Chrome comum: sem o nome do app nem "Electron/…" (alguns sites estranham). */
@@ -40,12 +42,9 @@ export function PortalView({ flow, x, y, zoom, stack, onFocus }: Props) {
   const id = p.id;
   const view = useRef<WebviewEl | null>(null);
   const ready = useRef(false);
-  const [rz, setRz] = useState(zoom); // zoom em que a página está desenhada
-  const rzNow = useRef(rz);
-  rzNow.current = rz;
-  // Instantâneo mostrado por cima enquanto a troca de zoom assenta. Ao mudar o tamanho real do webview
-  // e o `setZoomFactor` (que chegam à página em quadros diferentes), a página refaz o layout por um
-  // instante — o que você via como "atualizar". A imagem congelada esconde esse instante.
+  const [rz, setRz] = useState(zoom); // zoom em que o webview tem o tamanho real
+  // Instantâneo mostrado por cima enquanto a troca de zoom assenta: o webview muda de tamanho e a
+  // página refaz o layout para a nova largura; a imagem congelada esconde esse salto.
   const [frozen, setFrozen] = useState<string | null>(null);
   // O endereço inicial é lido uma vez: depois quem navega é o próprio webview.
   const [initialSrc] = useState(p.url);
@@ -60,13 +59,16 @@ export function PortalView({ flow, x, y, zoom, stack, onFocus }: Props) {
 
   useEffect(wirePortalEvents, []);
 
-  /** Zoom da página: o do canvas no navegador comum; 1 no modo celular antigo (a tela é emulada). */
+  /**
+   * Zoom da página sempre em 100%: o zoom do workspace não entra na página (H2). Reaplicado a cada
+   * navegação porque o Chromium guarda o zoom por site na partição, e versões anteriores gravaram lá
+   * o zoom do canvas.
+   */
   const applyZoom = () => {
     const v = view.current;
     if (!v || !ready.current) return;
-    const want = mobile ? 1 : rzNow.current;
     try {
-      if (Math.abs(v.getZoomFactor() - want) > 0.001) v.setZoomFactor(want);
+      if (Math.abs(v.getZoomFactor() - 1) > 0.001) v.setZoomFactor(1);
     } catch {
       // webview ainda sem página
     }
@@ -155,8 +157,8 @@ export function PortalView({ flow, x, y, zoom, stack, onFocus }: Props) {
     void applyDevice(v, p.device, p.landscape).then(applyZoom);
   }, [p.device, p.landscape]);
 
-  // Zoom parou: congela um instantâneo, troca tamanho + zoom da página por baixo, e revela assentado.
-  // (No modo celular o zoom da página é fixo em 1, então não há o que mascarar.)
+  // Zoom parou: congela um instantâneo, dá ao webview o tamanho novo por baixo, e revela assentado.
+  // (No modo celular a tela emulada tem tamanho fixo e só é escalada, então não há o que mascarar.)
   useEffect(() => {
     if (zoom === rz) return undefined;
     const t = setTimeout(async () => {
@@ -172,9 +174,7 @@ export function PortalView({ flow, x, y, zoom, stack, onFocus }: Props) {
     }, ZOOM_SETTLE_MS);
     return () => clearTimeout(t);
   }, [zoom, rz, mobile]);
-  // Antes da pintura (como a fonte do terminal): o `setZoomFactor` entra junto com o novo tamanho.
-  useLayoutEffect(applyZoom, [rz, mobile]);
-  // A página assenta no tamanho+zoom novos por baixo do instantâneo; depois revela.
+  // A página refaz o layout na largura nova por baixo do instantâneo; depois revela.
   useEffect(() => {
     if (frozen == null) return undefined;
     const t = setTimeout(() => setFrozen(null), 200);
@@ -219,7 +219,7 @@ export function PortalView({ flow, x, y, zoom, stack, onFocus }: Props) {
     zIndex: stack?.z,
     clipPath: stack?.clip,
   };
-  // Navegador comum: o webview no tamanho em que a página foi desenhada (rz); só durante o gesto,
+  // Navegador comum: o webview no tamanho real do zoom assentado (rz), página em 100%; só durante o gesto,
   // escalado até o zoom atual. Celular antigo: moldura de tamanho fixo, escalada por CSS.
   const hostStyle: CSSProperties = mobile
     ? { width: dw + 16, height: dh + 16, transform: `scale(${fit * zoom}) translate(-50%, -50%)` }

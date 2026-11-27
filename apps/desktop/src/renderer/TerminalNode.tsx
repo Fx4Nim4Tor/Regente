@@ -223,16 +223,17 @@ export function TerminalLayer({ onFocus }: { onFocus: (id: string, additive: boo
 
 interface Live {
   term: Terminal;
-  /** Mede cols × rows em escala 1 (independe do zoom) e manda ao PTY sem pressa. */
+  /** Mede cols × rows na caixa do zoom assentado (fonte fixa) e manda ao PTY sem pressa. */
   measure(): void;
 }
 
 /** Espera o arrasto parar antes de redimensionar o PTY (o xterm já se ajusta na hora). */
 const RESIZE_DEBOUNCE_MS = 120;
 /**
- * Trocar a fonte de muitos xterm a cada quadro de um zoom animado trava (12 terminais: p95 de
- * 100 ms por quadro). Durante o gesto o terminal só é escalado por CSS; quando o zoom para,
- * a fonte é trocada uma vez e a escala volta a 1 (e com ela a seleção exata do mouse).
+ * Redimensionar muitos xterm a cada quadro de um zoom animado trava (12 terminais: p95 de 100 ms por
+ * quadro). Durante o gesto o terminal só é escalado por CSS; quando o zoom para, ele ganha o tamanho
+ * novo uma vez (mais ou menos colunas, fonte igual) e a escala volta a 1 (e com ela a seleção exata
+ * do mouse).
  */
 const ZOOM_SETTLE_MS = 150;
 
@@ -250,7 +251,7 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
   const live = useRef<Live | null>(null);
   const [over, setOver] = useState(false);
   const [theme] = useTheme();
-  const [rz, setRz] = useState(zoom); // zoom em que a fonte do xterm está desenhada
+  const [rz, setRz] = useState(zoom); // zoom em que a caixa do xterm tem o tamanho real
   const node = flow.data.node;
   const id = node.id;
   const remote = !!flow.data.remote;
@@ -280,8 +281,9 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
     term.unicode.activeVersion = '11';
 
     // Mesmos valores que o render escreve (ver `hostStyle`), para o React não ficar fora de sincronia.
+    // A margem interna só escala no terminal remoto; no local o conteúdo fica sempre em 100% (H2).
     const place = (z: number, scale: number) => {
-      el.style.setProperty('--z', String(z));
+      el.style.setProperty('--z', String(now.current.remote ? z : 1));
       el.style.width = `${now.current.w * z}px`;
       el.style.height = `${now.current.bodyH * z}px`;
       el.style.transform = scale === 1 ? '' : `scale(${scale})`;
@@ -290,25 +292,34 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
       if (!now.current.exited && !now.current.remote) session.resize(id, term.cols, term.rows);
     };
     let timer: ReturnType<typeof setTimeout> | null = null;
-    // Mede com fonte e caixa em escala 1 e volta ao zoom atual, tudo antes da próxima pintura;
-    // assim cols × rows dependem só do tamanho do nó, nunca do zoom.
-    const fitAtScale1 = () => {
+    // Tudo antes da próxima pintura.
+    // - Local (H2): fonte sempre `FONT`; cols × rows cabem na caixa do zoom assentado, então aproximar
+    //   o workspace dá mais colunas e linhas e afastar dá menos — o texto não muda de tamanho.
+    // - Remoto: as colunas são as do computador de origem; mede em escala 1 e escala a fonte com o
+    //   zoom, como antes.
+    const fitNow = () => {
       const { rz: r, zoom: z } = now.current;
-      place(1, 1);
+      if (dims.current) {
+        place(1, 1);
+        term.options.fontSize = FONT;
+        term.resize(dims.current.cols, dims.current.rows);
+        place(r, z / r);
+        term.options.fontSize = fontAt(r);
+        return;
+      }
+      place(r, 1);
       term.options.fontSize = FONT;
-      if (dims.current) term.resize(dims.current.cols, dims.current.rows);
-      else fit.fit();
+      fit.fit();
       place(r, z / r);
-      term.options.fontSize = fontAt(r);
     };
     term.open(el);
-    fitAtScale1();
+    fitNow();
     sendSize();
     live.current = {
       term,
       measure: () => {
         const before = `${term.cols}x${term.rows}`;
-        fitAtScale1();
+        fitNow();
         if (`${term.cols}x${term.rows}` === before) return;
         if (timer) clearTimeout(timer);
         timer = setTimeout(sendSize, RESIZE_DEBOUNCE_MS);
@@ -336,7 +347,7 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
         term.reset();
         if (now.current.remote && cols && rows) {
           dims.current = { cols, rows };
-          fitAtScale1();
+          fitNow();
         }
         term.write(data);
         sendSize();
@@ -353,21 +364,18 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
     // Só nasce de novo para outro nó; tamanho e zoom são tratados abaixo.
   }, [id]);
 
-  // Nó redimensionado: novo cols × rows (antes de pintar, para não piscar).
+  // Nó redimensionado ou zoom assentado: novo cols × rows (antes de pintar, para não piscar). No
+  // terminal remoto o zoom só troca a fonte (as colunas são as da origem).
   useLayoutEffect(() => {
     live.current?.measure();
-  }, [w, bodyH]);
+  }, [w, bodyH, rz]);
 
-  // Zoom parou: fonte nova uma vez só (antes de pintar, junto com a volta da escala a 1).
+  // Zoom parou: tamanho novo uma vez só (antes de pintar, junto com a volta da escala a 1).
   useEffect(() => {
     if (zoom === rz) return;
     const t = setTimeout(() => setRz(zoom), ZOOM_SETTLE_MS);
     return () => clearTimeout(t);
   }, [zoom, rz]);
-
-  useLayoutEffect(() => {
-    if (live.current) live.current.term.options.fontSize = fontAt(rz);
-  }, [rz]);
 
   useEffect(() => {
     if (live.current) live.current.term.options.theme = xtermTheme(theme);
@@ -388,7 +396,7 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
     ...(flow.hidden && { visibility: 'hidden' }),
   };
   const hostStyle: CSSProperties & Record<'--z', number> = {
-    '--z': rz,
+    '--z': remote ? rz : 1,
     width: w * rz,
     height: bodyH * rz,
     transform: zoom === rz ? '' : `scale(${zoom / rz})`,
