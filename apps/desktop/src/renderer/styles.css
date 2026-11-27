@@ -2291,6 +2291,120 @@ text.ink {
   align-self: center;
 }
 
+/* ───────── pasta de downloads de um navegador (H8) */
+
+.folder {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+
+.react-flow__node.selected .folder {
+  outline: 2px dashed var(--accent);
+  outline-offset: 3px;
+}
+
+.folder-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 4px 0 10px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  cursor: grab;
+}
+
+.folder-head .icon-btn {
+  width: 24px;
+  height: 24px;
+}
+
+.folder-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.folder-count {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.folder-sub {
+  padding: 4px 10px;
+  font-size: 11px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-files {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  overflow: auto;
+}
+
+.folder-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: default;
+}
+
+.folder-file:hover {
+  background: var(--surface-2);
+}
+
+.folder-file .icon {
+  flex: none;
+  color: var(--muted);
+}
+
+.folder-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-file-size {
+  flex: none;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.folder-empty {
+  padding: 10px 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
 /* Compartilhar ao vivo (C6) */
 .rail-item.remote {
   outline: 2px dashed color-mix(in srgb, var(--ws) 70%, transparent);

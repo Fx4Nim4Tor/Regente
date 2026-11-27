@@ -31,6 +31,16 @@ export interface NetEntry {
   at: number;
 }
 
+/** Um download do navegador (H8). */
+export interface DownloadEntry {
+  name: string;
+  /** Onde fica (ou ficaria) o arquivo. */
+  path: string;
+  state: 'progressing' | 'completed' | 'cancelled' | 'interrupted';
+  bytes: number;
+  error?: string;
+}
+
 const MAX_LOG = 200;
 /** Requisições abertas há mais que isto não seguram a espera (WebSocket, long polling, SSE). */
 const LONG_REQUEST_MS = 2500;
@@ -75,6 +85,9 @@ export class BrowserPage implements Browser {
   /** Até onde o agente já viu (os avisos novos aparecem uma vez só). */
   seenConsole = 0;
   seenNetwork = 0;
+  readonly downloads: DownloadEntry[] = [];
+  seenDownloads = 0;
+  #downloadWaiters = new Set<() => void>();
   dialogs: string[] = [];
   /** Comandos de agente em curso (diálogos só são aceitos sozinhos durante eles). */
   agentActive = 0;
@@ -111,6 +124,42 @@ export class BrowserPage implements Browser {
     })();
     this.#ready.catch(() => (this.#ready = null));
     return this.#ready;
+  }
+
+  /** O processo principal avisa cada download deste navegador (e cada mudança dele). */
+  trackDownload(entry: DownloadEntry): void {
+    if (!this.downloads.includes(entry)) {
+      this.downloads.push(entry);
+      if (this.downloads.length > MAX_LOG) {
+        this.downloads.shift();
+        this.seenDownloads = Math.max(0, this.seenDownloads - 1);
+      }
+    }
+    for (const w of this.#downloadWaiters) w();
+  }
+
+  downloadUrl(url: string): void {
+    this.wc.downloadURL(url);
+  }
+
+  async waitDownload(index: number, startMs: number, doneMs: number): Promise<DownloadEntry | null> {
+    const t0 = Date.now();
+    for (;;) {
+      const d = this.downloads[index];
+      if (d && d.state !== 'progressing') return d;
+      const limit = d ? doneMs : startMs;
+      const left = t0 + limit - Date.now();
+      if (left <= 0) return d ?? null;
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(t);
+          this.#downloadWaiters.delete(done);
+          resolve();
+        };
+        const t = setTimeout(done, Math.min(left, 1000));
+        this.#downloadWaiters.add(done);
+      });
+    }
   }
 
   dispose(): void {

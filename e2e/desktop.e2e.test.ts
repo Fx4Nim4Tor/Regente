@@ -864,6 +864,93 @@ describe('janela do Regente', () => {
     }
   });
 
+  it('H8: o agente baixa pelo navegador; a pasta (pedida no primeiro download) aparece no canvas, ligável a outro agente', async () => {
+    const csv = 'nome;horas\nAna;8\n';
+    const html = `<!doctype html><title>Relatórios</title><a href="/relatorio.pdf">Baixar relatório</a> <a href="/dados.csv">Baixar dados</a>`;
+    const server = createServer((req, res) => {
+      if (req.url === '/relatorio.pdf') return res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': 'attachment; filename="relatorio.pdf"' }).end('%PDF-1.4\n%fim');
+      if (req.url === '/dados.csv') return res.writeHead(200, { 'content-type': 'text/csv', 'content-disposition': 'attachment; filename="dados.csv"' }).end(csv);
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(html);
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = (server.address() as AddressInfo).port;
+    const dl = mkdtempSync(join(tmpdir(), 'regente-dl-'));
+    try {
+      let page = await launch(false, { REGENTE_TEST_DOWNLOAD_DIR: dl });
+      await addNode(page, 'Sh', 'shell');
+      await term(page, 'Sh').locator('.xterm-rows', { hasText: 'PS ' }).waitFor({ timeout: 30_000 });
+      const box = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+      await page.click('button[aria-label="Novo navegador (portal)"]');
+      await page.mouse.move(box.w - 720, 80);
+      await page.mouse.down();
+      await page.mouse.move(box.w - 340, 420, { steps: 6 });
+      await page.mouse.up();
+      const portal = page.locator('.portal');
+      await portal.waitFor();
+      await portal.locator('.portal-address input').fill(`127.0.0.1:${port}`);
+      await portal.locator('.portal-address input').press('Enter');
+      const exec = (script: string) =>
+        page.evaluate((s) => {
+          const wv = document.querySelector('.portal-box webview') as unknown as { getWebContentsId(): number };
+          return (window as unknown as { regente: { browserExec(id: number, s: string, q: boolean): Promise<{ ok: boolean; output: string }> } }).regente.browserExec(wv.getWebContentsId(), s, false);
+        }, script);
+      await expect.poll(async () => (await exec('url')).output, { timeout: 15_000 }).toContain('Relatórios');
+
+      // O agente baixa: a primeira vez escolhe a pasta (aqui, do ambiente) e ela vai para o canvas.
+      const got = await exec('download "Baixar relatório"');
+      expect(got.ok).toBe(true);
+      expect(got.output).toBe(`downloaded "relatorio.pdf" (1 KB) → ${join(dl, 'relatorio.pdf')}`);
+      expect(readFileSync(join(dl, 'relatorio.pdf'), 'utf8')).toBe('%PDF-1.4\n%fim');
+      const folder = page.locator('.folder');
+      await folder.waitFor({ timeout: 10_000 });
+      await expect.poll(() => folder.locator('.folder-file-name').allInnerTexts()).toEqual(['relatorio.pdf']);
+      expect(await folder.locator('.folder-sub').innerText()).toBe('Downloads de Relatórios');
+      // Um clique comum (seu ou do agente) que baixa vai para a mesma pasta, sem perguntar de novo.
+      expect((await exec('click "Baixar dados"')).output).toContain(`! downloaded "dados.csv" (1 KB) → ${join(dl, 'dados.csv')}`);
+      await expect.poll(() => folder.locator('.folder-file-name').allInnerTexts()).toEqual(expect.arrayContaining(['dados.csv', 'relatorio.pdf']));
+      expect(await page.locator('.folder').count()).toBe(1);
+      // O mesmo nome de novo não sobrescreve.
+      expect((await exec('download "Baixar dados"')).output).toContain(join(dl, 'dados (1).csv'));
+
+      // Liga a pasta ao PowerShell: ele lê os arquivos pela CLI.
+      await page.click('#organize');
+      await settle(page);
+      const h = (await panel(page, 'Sh').locator('.react-flow__handle-right').boundingBox())!;
+      const fb = (await folder.boundingBox())!;
+      for (let attempt = 0; attempt < 2 && (await page.locator('.react-flow__edge.link').count()) === 0; attempt++) {
+        await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(fb.x + fb.width / 2, fb.y + fb.height / 2, { steps: 14 });
+        await page.waitForTimeout(200);
+        await page.mouse.up();
+        await page.waitForTimeout(500);
+      }
+      await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);
+      await term(page, 'Sh').click();
+      await page.keyboard.insertText('regente folder; regente folder read dados.csv; regente folder read relatorio.pdf');
+      await page.keyboard.press('Enter');
+      const out = () => term(page, 'Sh').locator('.xterm-rows').innerText();
+      await expect.poll(out, { timeout: 20_000 }).toMatch(/^Ana;8$/m);
+      await expect.poll(async () => (await out()).replace(/\s+/g, ''), { timeout: 10_000 }).toContain('isnotatextfile');
+      const text = (await out()).replace(/\s+/g, ' ');
+      expect(text).toContain('(downloads of Relatórios)');
+      expect(text).toContain('relatorio.pdf');
+      await shot(page, 'h8-downloads');
+
+      // Reabrir: a pasta continua no canvas, ligada.
+      await page.waitForTimeout(800);
+      await app!.close();
+      app = undefined;
+      page = await launch(true, { REGENTE_TEST_DOWNLOAD_DIR: dl });
+      await page.locator('.folder').waitFor({ timeout: 20_000 });
+      await expect.poll(() => page.locator('.folder .folder-file-name').count()).toBe(3);
+      await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);
+    } finally {
+      server.close();
+      rmSync(dl, { recursive: true, force: true });
+    }
+  });
+
   it('H7: redimensionar o navegador pela alça, encolhendo e crescendo, com página pesada', async () => {
     // Página pesada de layout (milhares de caixas em grade): cada mudança de tamanho custa caro.
     const html = `<!doctype html><title>Pesada</title><style>body{margin:0;font:13px sans-serif}.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(90px,1fr));gap:4px}.g div{padding:6px;background:#eee}</style><div class="g">${Array.from({ length: 6000 }, (_, i) => `<div>item ${i} com texto</div>`).join('')}</div>`;
@@ -1017,7 +1104,7 @@ describe('janela do Regente', () => {
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     const port = (server.address() as AddressInfo).port;
     try {
-      const page = await launch();
+      const page = await launch(false, { REGENTE_TEST_DOWNLOAD_DIR: '' });
       const box = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
       await page.click('button[aria-label="Novo navegador (portal)"]');
       await page.mouse.move(box.w / 2 - 400, 100);
@@ -1134,9 +1221,10 @@ describe('janela do Regente', () => {
       await page.press('.portal-find input', 'Escape');
       expect(await page.locator('.portal-find').count()).toBe(0);
 
-      // Download: bloqueado, com aviso no portal.
-      await exec('click Baixar');
-      await expect.poll(() => page.locator('.portal-notice').innerText().catch(() => ''), { timeout: 10_000 }).toContain('Download bloqueado no portal: arquivo.zip');
+      // Download sem pasta escolhida (cancelou o diálogo da pasta, H8): não baixa, avisa no portal e ao agente.
+      expect((await exec('click Baixar')).output).toContain('! download canceled: "arquivo.zip" (no download folder was chosen)');
+      await expect.poll(() => page.locator('.portal-notice').innerText().catch(() => ''), { timeout: 10_000 }).toContain('Download cancelado: nenhuma pasta escolhida (arquivo.zip)');
+      expect(await page.locator('.folder').count()).toBe(0);
       await shot(page, 'g1-browser');
     } finally {
       server.close();

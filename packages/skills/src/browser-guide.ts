@@ -49,13 +49,15 @@ The human connected a browser portal to you (they watch it live). Drive it like 
 ## Commands
 read [--all] | click <t> [--right] | dblclick <t> | hover <t> | type <t|-> "text" [--enter] | clear <t>
 key enter|tab|escape|backspace|up|down|ctrl+a | select <t> "option" | check <t> | uncheck <t>
-upload <t> <file> | scroll down|up|top|bottom [<t>] | open <url> | back | forward | reload | url
+upload <t> <file> | download <t|url> | scroll down|up|top|bottom [<t>] | open <url> | back | forward | reload | url
 wait "text" [s] | wait --url <part> [s] | wait --gone "text" [s] | console [--all] | network [--all]
 eval <js> | viewport <WxH|reset> | screenshot [--full] | do '<cmd>; <cmd>; ...'   (<t> = number, "text", x,y, css:<sel>)
 
 ## Tips
 - \`type\` clicks the field and REPLACES its content. Custom dropdowns: click to open, then click the option.
-- Only http(s) pages open. Downloads and permission prompts (camera, location...) are blocked.
+- Only http(s) pages open. Permission prompts (camera, location...) are blocked.
+- Files (PDF, CSV...): \`download <t|url>\` clicks the link and waits; it prints where the file was saved.
+  The first download of a browser asks the human for a folder; then \`regente folder\` lists and reads it.
 - Never type real passwords or personal data unless the human gave them to you for this task.
 - When done, say what you tested, what worked and what failed (with the \`!\` problems you saw).`;
 

@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { AttachmentId, AttachmentKind, MAX_DRAWINGS, NodeId, NodeName, NoteId, NoteTitle, PortalDeviceId, PortalId, PortalUrl, UiDrawing } from '@regente/protocol';
+import { AttachmentId, AttachmentKind, FolderId, MAX_DRAWINGS, NodeId, NodeName, NoteId, NoteTitle, PortalDeviceId, PortalId, PortalUrl, UiDrawing } from '@regente/protocol';
 import { workspaceDir } from './paths.ts';
 
 /**
@@ -67,7 +67,16 @@ export const SavedAttachment = z.strictObject({
 });
 export type SavedAttachment = z.infer<typeof SavedAttachment>;
 
-const Linkable = z.union([NodeId, NoteId, PortalId, AttachmentId]);
+/** Pasta de downloads de um navegador (H8): só o caminho; os arquivos são os da pasta. */
+export const SavedFolder = z.strictObject({
+  id: FolderId,
+  path: z.string().min(1).max(4096),
+  portal: PortalId.optional(),
+  layout: SavedRect.optional(),
+});
+export type SavedFolder = z.infer<typeof SavedFolder>;
+
+const Linkable = z.union([NodeId, NoteId, PortalId, AttachmentId, FolderId]);
 
 export const CanvasFile = z.strictObject({
   schemaVersion: z.literal(CANVAS_SCHEMA_VERSION),
@@ -83,6 +92,8 @@ export const CanvasFile = z.strictObject({
   portals: z.array(SavedPortal).max(200).default([]),
   // C5.
   attachments: z.array(SavedAttachment).max(500).default([]),
+  // H8.
+  folders: z.array(SavedFolder).max(200).default([]),
 });
 export type CanvasFile = z.output<typeof CanvasFile>;
 /** Para gravar: notas e desenhos podem faltar. */

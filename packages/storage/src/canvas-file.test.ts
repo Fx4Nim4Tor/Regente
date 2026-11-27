@@ -27,6 +27,7 @@ const sample = (): CanvasFile => ({
   drawings: [],
   portals: [],
   attachments: [],
+  folders: [],
 });
 
 describe('canvas salvo do workspace', () => {

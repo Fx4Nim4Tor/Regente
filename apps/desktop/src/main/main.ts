@@ -8,7 +8,7 @@
  */
 import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
 import { readFile, stat, writeFile } from 'node:fs/promises';
-import { basename, delimiter, join } from 'node:path';
+import { basename, delimiter, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, net, protocol, session, shell, webContents, type IpcMainInvokeEvent } from 'electron';
 import { AttachmentId, PORTAL_DEVICES, WorkspaceId, type PortalDevice } from '@regente/protocol';
@@ -16,6 +16,7 @@ import { TEMPLATE_MAX_BYTES, regenteHome } from '@regente/storage';
 import { DaemonSupervisor } from './daemon-process.ts';
 import { AndroidManager, type AndroidInput } from './android.ts';
 import { BrowserManager } from './browser/manager.ts';
+import { PortalDownloads, fileIn, listDownloads } from './browser/downloads.ts';
 import { forgetPortalView, setPortalView } from './browser/portal-view.ts';
 
 const OUT = __dirname;
@@ -37,6 +38,26 @@ const browsers = new BrowserManager((line) => {
   } catch {
     // sem registro
   }
+});
+
+/**
+ * Downloads dos navegadores (H8): cada um na sua pasta, perguntada no primeiro download dele.
+ * Testes (só em desenvolvimento): a pasta vem do ambiente em vez do diálogo nativo.
+ */
+const downloads = new PortalDownloads({
+  pick: () => {
+    const test = process.env['REGENTE_DEV'] === '1' ? process.env['REGENTE_TEST_DOWNLOAD_DIR'] : undefined;
+    if (test !== undefined) return test || null;
+    if (!win) return null;
+    const r = dialog.showOpenDialogSync(win, {
+      title: 'Onde salvar os downloads deste navegador?',
+      buttonLabel: 'Usar esta pasta',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    return r?.[0] ?? null;
+  },
+  event: (ev) => portalEvent(ev),
+  track: (wc, entry) => browsers.download(wc, entry),
 });
 
 /** Avisos do processo principal para a janela sobre um portal (G1). */
@@ -241,12 +262,16 @@ if (!app.requestSingleInstanceLock()) {
 
   void app.whenReady().then(() => {
     session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
-    // Portais: sem câmera, microfone, localização, notificações etc.; sem downloads.
+    // Portais: sem câmera, microfone, localização, notificações etc. Downloads vão para a pasta
+    // do navegador (H8), perguntada no primeiro.
     const portalSession = session.fromPartition(PORTAL_PARTITION);
     portalSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
     portalSession.on('will-download', (e, item, wc) => {
-      e.preventDefault();
-      portalEvent({ kind: 'notice', wc: wc.id, text: `Download bloqueado no portal: ${item.getFilename()}` });
+      if (!wc || wc.getType() !== 'webview' || wc.hostWebContents !== win?.webContents) {
+        e.preventDefault();
+        return;
+      }
+      downloads.handle(e, item, wc);
     });
 
     /** O webContents de um portal desta janela (nunca outro). */
@@ -388,6 +413,23 @@ if (!app.requestSingleInstanceLock()) {
       const wc = portalContents(e, id);
       if (!wc || typeof script !== 'string' || script.length > 100_000) throw new Error('pedido inválido');
       return browsers.exec(wc, script, quiet === true);
+    });
+    // Pastas de downloads (H8): a janela diz a pasta de cada navegador; lista e abre os arquivos.
+    ipcMain.handle('regente:portal-downloads', (e, id: unknown, dir: unknown) => {
+      const wc = portalContents(e, id);
+      if (!wc || (dir !== null && (typeof dir !== 'string' || !isAbsolute(dir)))) return false;
+      downloads.setDir(wc.id, dir);
+      return true;
+    });
+    ipcMain.handle('regente:folder-list', (e, dir: unknown) => {
+      if (!fromApp(e) || typeof dir !== 'string' || !isAbsolute(dir)) return null;
+      return existsSync(dir) ? listDownloads(dir) : null;
+    });
+    ipcMain.handle('regente:folder-open', async (e, dir: unknown, name: unknown) => {
+      if (!fromApp(e) || typeof dir !== 'string' || (name !== null && typeof name !== 'string')) return 'pedido inválido';
+      const target = name === null ? (isAbsolute(dir) ? dir : null) : fileIn(dir, name);
+      if (!target || !existsSync(target)) return 'arquivo não encontrado';
+      return shell.openPath(target);
     });
     ipcMain.handle('regente:portal-capture', async (e, id: unknown) => {
       const wc = portalContents(e, id);

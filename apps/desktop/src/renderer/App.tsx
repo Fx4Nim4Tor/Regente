@@ -36,6 +36,8 @@ import { NoteNode, type NoteFlowNode } from './NoteNode.tsx';
 import { PlaceCapture } from './Placement.tsx';
 import { attachFiles, expectPortal, takeAttachment, takeNote, takePortal, takeTerminal } from './placement-store.ts';
 import { AttachmentNode, type AttachmentFlowNode } from './AttachmentNode.tsx';
+import { FolderNode, type FolderFlowNode } from './FolderNode.tsx';
+import { onDownloadFolder } from './portal-store.ts';
 import { PORTAL_H, PORTAL_W, PortalNode, type PortalFlowNode } from './PortalNode.tsx';
 import { runAndroid } from './AndroidNode.tsx';
 import { setTool, useTool } from './tool-store.ts';
@@ -52,11 +54,14 @@ import { ConfirmDialog, ask } from './Confirm.tsx';
 import { SkillsSidebar } from './SkillsSidebar.tsx';
 import { toggleSkills, useSkills } from './skills-store.ts';
 
-const nodeTypes = { terminal: TerminalNode, note: NoteNode, portal: PortalNode, attachment: AttachmentNode };
+const nodeTypes = { terminal: TerminalNode, note: NoteNode, portal: PortalNode, attachment: AttachmentNode, folder: FolderNode };
 const edgeTypes = { floating: FloatingEdge };
 
-type CanvasNode = TermFlowNode | NoteFlowNode | PortalFlowNode | AttachmentFlowNode;
+type CanvasNode = TermFlowNode | NoteFlowNode | PortalFlowNode | AttachmentFlowNode | FolderFlowNode;
 const NOTE_W = 280;
+/** Pasta de downloads nova (o daemon usa o mesmo). */
+const FOLDER_W = 300;
+const FOLDER_H = 260;
 const NOTE_H = 240;
 const NO_DRAWINGS: UiDrawing[] = [];
 const NONE: ReadonlySet<string> = new Set();
@@ -179,9 +184,19 @@ function Shell() {
         // A página (<webview>) mora na camada de tela (G1) e continua viva com o nó escondido.
         const hidden = portal.ws !== active;
         const was = old.get(portal.id);
-        if (was?.type === 'portal') return { ...was, hidden, selected: !hidden && !!was.selected, data: { portal } };
+        const data = { portal, downloads: s.folders.find((f) => f.portal === portal.id)?.path };
+        if (was?.type === 'portal') return { ...was, hidden, selected: !hidden && !!was.selected, data };
         const r = s.layout?.nodes[portal.id] ?? takePortal(portal.ws) ?? { x: 120, y: 120, w: PORTAL_W, h: PORTAL_H };
-        return { id: portal.id, type: 'portal', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data: { portal } };
+        return { id: portal.id, type: 'portal', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data };
+      });
+      const folders = s.folders.map((folder): FolderFlowNode => {
+        const hidden = folder.ws !== active;
+        const was = old.get(folder.id);
+        const portalTitle = folder.portal ? (s.portals.find((p) => p.id === folder.portal)?.title ?? '') : null;
+        const data = { folder, portalTitle };
+        if (was?.type === 'folder') return { ...was, hidden, selected: !hidden && !!was.selected, data };
+        const r = s.layout?.nodes[folder.id] ?? { x: 120, y: 120, w: FOLDER_W, h: FOLDER_H };
+        return { id: folder.id, type: 'folder', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data };
       });
       const files = s.attachments.map((attachment): AttachmentFlowNode => {
         const hidden = attachment.ws !== active;
@@ -191,9 +206,9 @@ function Shell() {
         const r = s.layout?.nodes[attachment.id] ?? { ...(takeAttachment(attachment.ws) ?? { x: 120, y: 120 }), ...size };
         return { id: attachment.id, type: 'attachment', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data: { attachment } };
       });
-      return [...terms, ...notes, ...portals, ...files];
+      return [...terms, ...notes, ...portals, ...files, ...folders];
     });
-  }, [s.nodes, s.notes, s.portals, s.attachments, s.layout, s.shares, wsById, active, rf]);
+  }, [s.nodes, s.notes, s.portals, s.attachments, s.folders, s.layout, s.shares, wsById, active, rf]);
 
   // Aparelhos Android em uso (E1): os que nenhum nó usa (em nenhum workspace) desligam sozinhos depois de um tempo.
   const avdsInUse = [...new Set(s.portals.filter((p) => p.device === 'android' && p.avd && !wsById.get(p.ws)?.remote).map((p) => p.avd!))].sort().join('\n');
@@ -390,11 +405,13 @@ function Shell() {
         const notes = chosen.filter((n): n is NoteFlowNode => n.type === 'note');
         const portals = chosen.filter((n): n is PortalFlowNode => n.type === 'portal');
         const files = chosen.filter((n): n is AttachmentFlowNode => n.type === 'attachment');
+        const dirs = chosen.filter((n): n is FolderFlowNode => n.type === 'folder');
         const what = [
           terms.length && `${terms.length} ${terms.length === 1 ? 'agente' : 'agentes'} (o processo será encerrado)`,
           notes.length && `${notes.length} ${notes.length === 1 ? 'nota' : 'notas'}`,
           portals.length && `${portals.length} ${portals.length === 1 ? 'navegador' : 'navegadores'}`,
           files.length && `${files.length} ${files.length === 1 ? 'anexo' : 'anexos'}`,
+          dirs.length && `${dirs.length} ${dirs.length === 1 ? 'pasta' : 'pastas'} do canvas (os arquivos ficam no computador)`,
           links.length && `${links.length} ${links.length === 1 ? 'ligação' : 'ligações'}`,
         ]
           .filter(Boolean)
@@ -403,6 +420,7 @@ function Shell() {
         for (const t of terms) session.request('node.remove', { node: t.id }).catch((err: Error) => session.say(`não consegui remover ${t.data.node.name}: ${err.message}`));
         for (const n of notes) session.request('note.remove', { note: n.id }).catch((err: Error) => session.say(`não consegui apagar a nota: ${err.message}`));
         for (const f of files) session.request('attachment.remove', { attachment: f.id }).catch((err: Error) => session.say(`não consegui remover o anexo: ${err.message}`));
+        for (const d of dirs) session.request('folder.remove', { folder: d.id }).catch((err: Error) => session.say(`não consegui tirar a pasta: ${err.message}`));
         for (const p of portals) session.request('portal.remove', { portal: p.id }).catch((err: Error) => session.say(`não consegui fechar o navegador: ${err.message}`));
       }
       for (const id of links) {
@@ -562,6 +580,18 @@ function Shell() {
       window.removeEventListener('blur', up);
     };
   }, []);
+
+  // Primeiro download de um navegador (H8): a pasta escolhida aparece à direita dele.
+  useEffect(
+    () =>
+      onDownloadFolder((portal, dir) => {
+        const n = rf.getNode(portal);
+        const x = n ? n.position.x + (n.width ?? PORTAL_W) + 40 : 120;
+        const y = n ? n.position.y : 120;
+        session.request('folder.add', { portal, path: dir, x: Math.round(x), y: Math.round(y) }).catch((e: Error) => session.say(`não consegui mostrar a pasta de downloads: ${e.message}`));
+      }),
+    [rf],
+  );
 
   // Shift+1: enquadrar tudo (como nos editores de canvas).
   useEffect(() => {
@@ -745,7 +775,7 @@ function Shell() {
       <ConfirmDialog />
       <ChatPanel open={chat} filter={filter} onFilter={setFilter} />
       <SkillsSidebar />
-      <ZoomControls onOrganize={organize} canOrganize={visibleNodes.length + s.notes.filter((n) => n.ws === active).length + s.portals.filter((p) => p.ws === active).length + s.attachments.filter((a) => a.ws === active).length > 1} />
+      <ZoomControls onOrganize={organize} canOrganize={visibleNodes.length + s.notes.filter((n) => n.ws === active).length + s.portals.filter((p) => p.ws === active).length + s.attachments.filter((a) => a.ws === active).length + s.folders.filter((f) => f.ws === active).length > 1} />
     </div>
   );
 }

@@ -114,6 +114,7 @@ export function PortalView({ flow, x, y, zoom, stack, onFocus }: Props) {
     const onReady = () => {
       if (!ready.current) {
         ready.current = true;
+        setLive(true);
         // O user agent já veio no atributo; aqui só a tela de celular, sem recarregar (recarregar a
         // página em branco roubava o foco de quem estava digitando o endereço).
         if (PORTAL_DEVICES[p.device].mobile) void window.regente.setPortalDevice(v.getWebContentsId(), p.device, p.landscape).catch(() => false);
@@ -155,6 +156,19 @@ export function PortalView({ flow, x, y, zoom, stack, onFocus }: Props) {
     };
     // Registrado uma vez por portal; aparelho e giro são tratados abaixo.
   }, [id]);
+
+  // Pasta de downloads deste navegador (H8): o processo principal salva nela sem perguntar.
+  const downloads = flow.data.downloads ?? null;
+  const [live, setLive] = useState(false);
+  useEffect(() => {
+    const v = view.current;
+    if (!v || !live) return;
+    try {
+      void window.regente.setPortalDownloads(v.getWebContentsId(), downloads).catch(() => false);
+    } catch {
+      // ainda sem página
+    }
+  }, [downloads, live]);
 
   // Trocou o aparelho ou girou: user agent, tela de celular e recarrega.
   const applied = useRef(`${p.device}|${p.landscape}`);

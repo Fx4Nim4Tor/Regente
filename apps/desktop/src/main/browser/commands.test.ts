@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BrowserSession, runBrowserScript, type Browser } from './commands.ts';
 import { findItem, formatSnapshot, type PageItem, type PageSnapshot } from './snapshot.ts';
-import type { ConsoleEntry, NetEntry } from './page.ts';
+import type { ConsoleEntry, DownloadEntry, NetEntry } from './page.ts';
 
 /** F3: comandos do navegador contra uma página falsa (a de verdade é testada no e2e). */
 
@@ -34,6 +34,12 @@ class FakeBrowser implements Browser {
   network: NetEntry[] = [];
   seenConsole = 0;
   seenNetwork = 0;
+  downloads: DownloadEntry[] = [];
+  seenDownloads = 0;
+  downloadUrl = (url: string) => void this.downloads.push({ name: url.split('/').pop()!, path: `C:/dl/${url.split('/').pop()}`, state: 'completed', bytes: 2048 });
+  /** Clicar neste x baixa um PDF. */
+  downloadAt: number | null = null;
+  waitDownload = async (i: number) => this.downloads[i] ?? null;
   dialogs: string[] = [];
   focused = true;
   snapshot = async () => this.page;
@@ -42,6 +48,7 @@ class FakeBrowser implements Browser {
   click = async (x: number, y: number) => {
     this.calls.push(`click ${x},${y}`);
     // O botão "Entrar" (4) faz login: página nova e um erro no console.
+    if (x === this.downloadAt) this.downloads.push({ name: 'senha.pdf', path: 'C:/dl/senha.pdf', state: 'completed', bytes: 3 * 1024 * 1024 });
     if (x === 40 && this.page === LOGIN) {
       this.page = HOME;
       this.console.push({ level: 'error', text: 'TypeError: x is undefined', at: 1 });
@@ -80,6 +87,24 @@ describe('leitura numerada', () => {
 });
 
 describe('roteiro do navegador', () => {
+  it('download: clica e espera o arquivo, ou baixa pelo endereço; sem download, erro claro', async () => {
+    const b = new FakeBrowser();
+    b.downloadAt = 50;
+    const ses = new BrowserSession();
+    await runBrowserScript(b, ses, 'read');
+    expect(await runBrowserScript(b, ses, 'download 5')).toEqual({ ok: true, output: 'downloaded "senha.pdf" (3.0 MB) → C:/dl/senha.pdf' });
+    expect((await runBrowserScript(b, ses, 'download https://x.com/a/rel.csv')).output).toBe('downloaded "rel.csv" (2 KB) → C:/dl/rel.csv');
+    const none = await runBrowserScript(b, ses, 'download 2');
+    expect(none.ok).toBe(false);
+    expect(none.output).toContain('no download started');
+    // Um download vindo de um clique comum aparece como linha "!", uma vez.
+    b.page = LOGIN;
+    await runBrowserScript(b, ses, 'read');
+    const r = await runBrowserScript(b, ses, 'click 5');
+    expect(r.output).toContain('! downloaded "senha.pdf" (3.0 MB) → C:/dl/senha.pdf');
+    expect((await runBrowserScript(b, ses, 'read')).output).not.toContain('downloaded');
+  });
+
   it('ação devolve a página nova e os problemas que causou, uma vez só', async () => {
     const b = new FakeBrowser();
     const ses = new BrowserSession();

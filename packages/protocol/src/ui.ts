@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MessageKind, MessageStatus, ReplyStatus } from './envelope.ts';
-import { AttachmentId, MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, PortalId, ThreadId, WorkspaceId } from './ids.ts';
+import { AttachmentId, FolderId, MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, PortalId, ThreadId, WorkspaceId } from './ids.ts';
 import type { PortalCommand } from './rpc.ts';
 import { ShareRole, type PresenceView, type ShareStatus } from './share.ts';
 import { NodeState } from './states.ts';
@@ -185,7 +185,21 @@ export const UiAttachment = z.strictObject({
 });
 export type UiAttachment = z.infer<typeof UiAttachment>;
 
-const LayoutTarget = z.union([NodeId, NoteId, PortalId, AttachmentId]);
+/**
+ * Pasta de downloads de um navegador (H8): uma pasta do computador, escolhida no primeiro download
+ * daquele navegador. Fica no canvas mostrando os arquivos e pode ser ligada a agentes.
+ */
+export const UiFolder = z.strictObject({
+  id: FolderId,
+  ws: WorkspaceId,
+  /** Caminho absoluto da pasta no computador. */
+  path: z.string().min(1).max(4096),
+  /** Navegador que baixa nela. */
+  portal: PortalId.optional(),
+});
+export type UiFolder = z.infer<typeof UiFolder>;
+
+const LayoutTarget = z.union([NodeId, NoteId, PortalId, AttachmentId, FolderId]);
 
 export const UiParams = {
   'ui.hello': z.strictObject({ token: UI_TOKEN }),
@@ -293,6 +307,15 @@ export const UiParams = {
     y: z.number().finite(),
   }),
   'attachment.remove': z.strictObject({ attachment: AttachmentId }),
+  /** Pasta de downloads de um navegador (H8), no ponto dado; a pasta já existe no computador. */
+  'folder.add': z.strictObject({
+    portal: PortalId,
+    path: z.string().min(1).max(4096),
+    x: z.number().finite(),
+    y: z.number().finite(),
+  }),
+  /** Tira a pasta do canvas (os arquivos ficam no disco). */
+  'folder.remove': z.strictObject({ folder: FolderId }),
   /** Compartilhar (C6): convite novo para o workspace (abre o servidor na primeira vez). */
   'share.invite': z.strictObject({ ws: WorkspaceId, role: ShareRole }),
   /** Para de compartilhar: fecha a porta e derruba todos os convidados. */
@@ -452,6 +475,7 @@ export interface UiSubscribeResult {
   notes: UiNote[];
   portals: UiPortal[];
   attachments: UiAttachment[];
+  folders: UiFolder[];
   /** Desenhos por workspace. */
   drawings: Record<string, UiDrawing[]>;
   workspaces: UiWorkspace[];
@@ -481,6 +505,8 @@ export type UiNotification =
   | { method: 'portal.removed'; params: { id: string } }
   | { method: 'attachment'; params: { attachment: UiAttachment } }
   | { method: 'attachment.removed'; params: { id: string } }
+  | { method: 'folder'; params: { folder: UiFolder } }
+  | { method: 'folder.removed'; params: { id: string } }
   /**
    * Pedido de um agente para um portal: a janela executa e responde com `portal.result`.
    * `screenshot` responde com o PNG em base64.

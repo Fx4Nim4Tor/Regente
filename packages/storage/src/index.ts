@@ -20,6 +20,7 @@ export {
   SavedNote,
   SavedPortal,
   SavedAttachment,
+  SavedFolder,
   attachmentDir,
   noteFile,
   readNoteText,

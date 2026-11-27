@@ -14,7 +14,7 @@
  */
 import { IMAGE_MARK, parseScript, type RunResult } from '../android/commands.ts';
 import { findItem, formatSnapshot, type PageSnapshot } from './snapshot.ts';
-import type { ConsoleEntry, NetEntry } from './page.ts';
+import type { ConsoleEntry, DownloadEntry, NetEntry } from './page.ts';
 
 /** O navegador, do ponto de vista dos comandos (o BrowserPage implementa; os testes usam um falso). */
 export interface Browser {
@@ -38,8 +38,15 @@ export interface Browser {
   viewport(size: { width: number; height: number } | null): Promise<void>;
   readonly console: ConsoleEntry[];
   readonly network: NetEntry[];
+  /** Downloads deste navegador (H8), na ordem em que começaram. */
+  readonly downloads: DownloadEntry[];
   seenConsole: number;
   seenNetwork: number;
+  seenDownloads: number;
+  /** Baixa um endereço (como "salvar link como"), na pasta de downloads do navegador. */
+  downloadUrl(url: string): void;
+  /** Espera o download nº `index` começar (até `startMs`) e terminar (até `doneMs`); nulo se nem começou. */
+  waitDownload(index: number, startMs: number, doneMs: number): Promise<DownloadEntry | null>;
   dialogs: string[];
 }
 
@@ -56,6 +63,7 @@ const USAGE = `commands (targets: a number from the last read, "text", x,y or cs
   clear <target>               key <enter|tab|escape|backspace|up|down|ctrl+a|...>
   select <target> <option>     check <target>       uncheck <target>
   upload <target> <file> [...] scroll <down|up|top|bottom> [target]
+  download <target|url>        clicks the link/button (or fetches the url) and waits for the file
   open <url>   back   forward   reload   url
   wait <text> [s]   wait --url <part> [s]   wait --gone <text> [s]
   console [--all]   network [--all]   eval <js>   viewport <WxH|reset>
@@ -63,7 +71,7 @@ const USAGE = `commands (targets: a number from the last read, "text", x,y or cs
   add --quiet to skip the page read after an action.`;
 
 /** Comandos que não mexem na página. */
-const PASSIVE = new Set(['read', 'url', 'help', 'guide', 'screenshot', 'wait', 'sleep', 'console', 'network', 'eval']);
+const PASSIVE = new Set(['read', 'url', 'help', 'guide', 'screenshot', 'wait', 'sleep', 'console', 'network', 'eval', 'download']);
 
 export async function runBrowserScript(b: Browser, ses: BrowserSession, script: string, opts: { quiet?: boolean } = {}): Promise<RunResult> {
   let cmds: string[][];
@@ -118,11 +126,19 @@ function problems(b: Browser): string[] {
   b.seenConsole = b.console.length;
   for (const e of c.slice(0, 5)) out.push(`! console error: ${e.text}`);
   if (c.length > 5) out.push(`! …and ${c.length - 5} more console errors (run: console)`);
+  // Downloads que terminaram desde a última vez (os do comando `download` já foram relatados).
+  while (b.seenDownloads < b.downloads.length && b.downloads[b.seenDownloads]!.state !== 'progressing') out.push(`! ${downloadLine(b.downloads[b.seenDownloads++]!)}`);
   const n = b.network.slice(b.seenNetwork);
   b.seenNetwork = b.network.length;
   for (const e of n.slice(0, 5)) out.push(`! ${netLine(e)}`);
   if (n.length > 5) out.push(`! …and ${n.length - 5} more failed requests (run: network)`);
   return out;
+}
+
+const size = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+function downloadLine(d: DownloadEntry): string {
+  if (d.state === 'completed') return `downloaded "${d.name}" (${size(d.bytes)}) → ${d.path}`;
+  return `download ${d.state === 'cancelled' ? 'canceled' : 'failed'}: "${d.name}"${d.error ? ` (${d.error})` : ''}`;
 }
 
 const short = (url: string) => (url.length > 120 ? `${url.slice(0, 119)}…` : url);
@@ -205,6 +221,26 @@ async function runOne(b: Browser, ses: BrowserSession, name: string, args: strin
       await b.click(t.x, t.y, name === 'dblclick' ? 2 : 1, right ? 'right' : 'left');
       await b.settle();
       return { line: `${name === 'dblclick' ? 'double-clicked' : 'clicked'} ${t.label}` };
+    }
+    case 'download': {
+      const what = args.join(' ').trim();
+      if (!what) throw new Error('usage: download <target|url>');
+      const index = b.downloads.length;
+      let label: string;
+      if (/^https?:\/\//i.test(what)) {
+        b.downloadUrl(what);
+        label = what;
+      } else {
+        const t = await target(b, ses, args[0]);
+        await b.click(t.x, t.y, 1, 'left');
+        label = t.label;
+      }
+      const d = await b.waitDownload(index, 15_000, 100_000);
+      if (!d) throw new Error(`no download started after clicking ${label} (if it opened a page with the file, use: download <url of the file>)`);
+      if (d.state === 'progressing') throw new Error(`"${d.name}" is still downloading after 100 s; it will appear in the folder when done`);
+      b.seenDownloads = Math.max(b.seenDownloads, index + 1);
+      if (d.state !== 'completed') throw new Error(downloadLine(d));
+      return { line: downloadLine(d) };
     }
     case 'hover': {
       const t = await target(b, ses, args[0]);

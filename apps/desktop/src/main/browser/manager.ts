@@ -6,7 +6,7 @@
 import type { WebContents } from 'electron';
 import type { RunResult } from '../android/commands.ts';
 import { BrowserSession, runBrowserScript } from './commands.ts';
-import { BrowserPage } from './page.ts';
+import { BrowserPage, type DownloadEntry } from './page.ts';
 
 export class BrowserManager {
   #pages = new Map<number, { page: BrowserPage; ses: BrowserSession }>();
@@ -40,6 +40,11 @@ export class BrowserManager {
    */
   watch(wc: WebContents): void {
     void this.#get(wc).page.ready().catch(() => {});
+  }
+
+  /** Download deste navegador (H8): o agente vê no comando `download` e nas linhas `!`. */
+  download(wc: WebContents, entry: DownloadEntry): void {
+    this.#get(wc).page.trackDownload(entry);
   }
 
   async exec(wc: WebContents, script: string, quiet = false): Promise<RunResult> {

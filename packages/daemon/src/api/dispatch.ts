@@ -19,6 +19,7 @@ import {
   type UiNote,
   type UiPortal,
   type UiAttachment,
+  type UiFolder,
   type AttachmentInfo,
 } from '@regente/protocol';
 import type { MessageBus } from '../bus/bus.ts';
@@ -27,6 +28,7 @@ import { BusError } from '../bus/errors.ts';
 import { NoteError, type NoteStore } from '../notes.ts';
 import type { PortalReply, PortalStore } from '../portals.ts';
 import type { AttachmentStore } from '../attachments.ts';
+import { FolderError, folderName, listFolder, type FolderStore } from '../folders.ts';
 import type { NodeRuntime } from '../state/runtime.ts';
 import type { Principal, TokenRegistry } from './tokens.ts';
 
@@ -71,6 +73,8 @@ export interface ApiContext {
   /** Portais (C4) e o comando levado até a janela. */
   portals: PortalStore;
   attachments: AttachmentStore;
+  /** Pastas de downloads dos navegadores (H8). */
+  folders?: FolderStore;
   portalCommand(portal: string, command: PortalCommand): Promise<PortalReply>;
   /** Contexto extra devolvido por um hook do agente (E5: aviso de Android recém-ligado). */
   hookContext?(node: string, event: string): string | null;
@@ -214,6 +218,27 @@ const HANDLERS: { [M in MethodName]: Handler<M> } = {
     return { attachment: attachmentInfo(ctx, a), text: ctx.attachments.readText(a) };
   },
 
+  // Pastas de downloads (H8): as ligadas a você, e as dos navegadores ligados a você.
+  'folder.list': (ctx, c) => ({
+    folders: usableFolders(ctx, c).map((f) => ({
+      id: f.id,
+      name: folderName(f),
+      path: f.path,
+      ...(f.portal && { portal: ctx.portals.get(f.portal)?.title ?? f.portal }),
+      files: listFolder(f.path).map(({ name, size, path }) => ({ name, size, path })),
+    })),
+  }),
+
+  'folder.read': (ctx, c, p) => {
+    try {
+      const r = ctx.folders!.read(p.file, usableFolders(ctx, c));
+      return { folder: r.folder.path, file: r.file, text: r.text };
+    } catch (e) {
+      if (e instanceof FolderError) throw new RpcFailure(RpcErrorCode.NOT_FOUND, e.message);
+      throw e;
+    }
+  },
+
   // Portais (C4): mesma regra das notas; quem navega é a janela.
   'portal.list': (ctx, c) => ({ portals: ctx.portals.all().filter((p) => canUseNote(ctx, c, p.id)).map(portalInfo) }),
 
@@ -255,6 +280,10 @@ function attachmentInfo(ctx: ApiContext, a: UiAttachment): AttachmentInfo {
 
 function portalInfo(p: UiPortal): PortalInfo {
   return { id: p.id, title: p.title, url: p.url, device: p.device };
+}
+
+function usableFolders(ctx: ApiContext, c: Caller): UiFolder[] {
+  return (ctx.folders?.all() ?? []).filter((f) => canUseNote(ctx, c, f.id) || (!!f.portal && canUseNote(ctx, c, f.portal)));
 }
 
 function canUseNote(ctx: ApiContext, c: Caller, note: string): boolean {

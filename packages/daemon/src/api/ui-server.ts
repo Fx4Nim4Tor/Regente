@@ -378,6 +378,11 @@ class UiConnection {
         const link = idLink(p['attachment']);
         return link ? link.forward(method, params) : LOCAL;
       }
+      case 'folder.add': {
+        // A pasta é do seu computador: não passa para o canvas de outra pessoa.
+        if (idLink(p['portal'])) throw new UiFailure(RpcErrorCode.REJECTED, 'downloads num workspace compartilhado ainda não passam pela conexão');
+        return LOCAL;
+      }
       case 'workspace.open': {
         const ws = p['ws'] as string;
         if (r.has(ws)) {
@@ -444,6 +449,7 @@ class UiConnection {
           notes: [...d.notes.all(), ...r.notes()],
           portals: [...d.portals.all(), ...r.portals()],
           attachments: [...d.attachments.all(), ...r.attachments()],
+          folders: d.folders.all(),
           drawings: { ...d.drawings(), ...r.drawings() },
           workspaces: this.#workspaces(),
           active: this.#active(),
@@ -486,6 +492,9 @@ class UiConnection {
           ),
           // Comandos dos agentes nos portais: a janela executa e responde com portal.result.
           d.portalBroker.addSink((req, portal, command) => this.#notify({ method: 'portal.command', params: { req, portal, command } })),
+          d.folders.onChange((e) =>
+            this.#notify(e.type === 'folder' ? { method: 'folder', params: { folder: e.folder } } : { method: 'folder.removed', params: { id: e.id } }),
+          ),
           d.attachments.onChange((e) =>
             this.#notify(
               e.type === 'attachment' ? { method: 'attachment', params: { attachment: e.attachment } } : { method: 'attachment.removed', params: { id: e.id } },
@@ -617,6 +626,14 @@ class UiConnection {
         return d.addAttachment(params as UiParamsOf<'attachment.add'>);
       case 'attachment.remove':
         return { ok: d.attachments.remove((params as UiParamsOf<'attachment.remove'>).attachment) };
+      case 'folder.add':
+        try {
+          return d.addFolder(params as UiParamsOf<'folder.add'>);
+        } catch (e) {
+          throw new UiFailure(RpcErrorCode.REJECTED, (e as Error).message);
+        }
+      case 'folder.remove':
+        return { ok: d.folders.remove((params as UiParamsOf<'folder.remove'>).folder) };
       case 'workspace.export':
         return d.exportWorkspace((params as UiParamsOf<'workspace.export'>).ws);
       case 'workspace.import': {

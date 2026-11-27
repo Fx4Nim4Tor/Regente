@@ -67,6 +67,8 @@ The human can connect sticky notes to you on the canvas (plans, TODOs, decisions
 The human can attach files (images, PDFs, text, code) to the canvas and connect them to you.
 - \`regente attach\` lists them with their paths; \`regente attach read <name>\` prints a text file.
 - For images and PDFs, \`read\` prints the path: open that file to look at it.
+- Download folders of browsers (yours, or of browsers connected to you): \`regente folder\` lists the
+  files; \`regente folder read <file>\` prints a text file, or the path of a PDF/image to open it.
 
 ## Browser
 

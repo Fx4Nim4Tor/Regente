@@ -55,6 +55,9 @@ export const USAGE = `regente ${REGENTE_VERSION} — talk to other agents throug
   regente attach [list] [--json]                  files attached to the canvas and connected to you
   regente attach read <name|id>                   text files: prints the text; images/PDFs: prints the path
   regente attach path <name|id>
+  regente folder [list] [--json]                  download folders (yours or of browsers connected to you) and their files
+  regente folder read <file>                      text files: prints the text; PDFs/images/others: prints the path
+  regente folder path <file>
   regente portal [list] [--json]                  portals (browsers and Androids) connected to you
   regente browser [list]                          browsers connected to you
   regente browser [name] <command> [--quiet]      read | click N | type N "text" [--enter] | key enter | wait "text"
@@ -92,7 +95,7 @@ const ANDROID_COMMANDS = new Set([
 /** Junta palavras num roteiro do Android, com aspas onde precisa. */
 /** Comandos de `regente browser` (o resto, na primeira posição, é o nome do portal). */
 const BROWSER_COMMANDS = new Set([
-  'read', 'snapshot', 'click', 'tap', 'dblclick', 'hover', 'type', 'fill', 'clear', 'key', 'press', 'select', 'check', 'uncheck', 'upload',
+  'read', 'snapshot', 'click', 'tap', 'dblclick', 'hover', 'type', 'fill', 'clear', 'key', 'press', 'select', 'check', 'uncheck', 'upload', 'download',
   'scroll', 'open', 'goto', 'back', 'forward', 'reload', 'url', 'wait', 'sleep', 'console', 'network', 'eval', 'js', 'viewport', 'screenshot',
   'do', 'help', 'guide',
 ]);
@@ -269,6 +272,36 @@ const COMMANDS: Record<string, Command> = {
       return ExitCode.OK;
     }
     throw new CliError(ExitCode.USAGE, `unknown attach command: ${sub} (list, read, path)`);
+  },
+
+  /** Pastas de downloads dos navegadores (H8): list, read, path. */
+  async folder(client, args, io) {
+    const [sub = 'list', ...rest] = args;
+    const { values, positionals } = parse(rest, JSON_OPT);
+    if (sub === 'list') {
+      const r = await client.call('folder.list', {});
+      if (values['json']) printJson(io, r);
+      else if (r.folders.length === 0) io.stdout('no connected download folders\n');
+      else
+        for (const f of r.folders) {
+          io.stdout(`${f.name}\t${f.path}${f.portal ? `\t(downloads of ${f.portal})` : ''}\n`);
+          if (f.files.length === 0) io.stdout('  (empty)\n');
+          for (const x of f.files) io.stdout(`  ${x.name}\t${x.size} bytes\t${x.path}\n`);
+        }
+      return ExitCode.OK;
+    }
+    if (sub === 'read' || sub === 'path') {
+      const ref = positionals.join(' ');
+      if (!ref) throw new CliError(ExitCode.USAGE, `usage: regente folder ${sub} <file>`);
+      const r = await client.call('folder.read', { file: ref });
+      if (values['json']) printJson(io, r);
+      else if (sub === 'path' || r.text === null) {
+        io.stdout(`${r.file.path}\n`);
+        if (sub === 'read') io.stderr(`[regente] ${r.file.name} is not a text file; open it from the path above\n`);
+      } else io.stdout(r.text.endsWith('\n') || r.text === '' ? r.text : `${r.text}\n`);
+      return ExitCode.OK;
+    }
+    throw new CliError(ExitCode.USAGE, `unknown folder command: ${sub} (list, read, path)`);
   },
 
   /** Portais (navegadores) ligados a você (C4). */

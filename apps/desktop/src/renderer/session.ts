@@ -7,7 +7,7 @@
  * se ligar; sem isso a primeira tela do agente se perderia.
  */
 import { useSyncExternalStore } from 'react';
-import type { PortalCommand, PresenceView, ShareStatus, UiAttachment, UiConnection, UiDrawing, UiHelloResult, UiLayout, UiRect, UiNode, UiNote, UiNotification, UiPortal, UiPreset, UiSubscribeResult, UiWorkspace } from '@regente/protocol';
+import type { PortalCommand, PresenceView, ShareStatus, UiAttachment, UiConnection, UiFolder, UiDrawing, UiHelloResult, UiLayout, UiRect, UiNode, UiNote, UiNotification, UiPortal, UiPreset, UiSubscribeResult, UiWorkspace } from '@regente/protocol';
 import { UiClient, type ClientStatus, type Connection, type SocketLike } from '../shared/client.ts';
 import { MessageLog, type MessageView } from '../shared/model.ts';
 
@@ -57,7 +57,10 @@ export interface PhoneSetup {
 export type PortalEvent =
   | { kind: 'find'; wc: number }
   | { kind: 'found'; wc: number; active: number; matches: number }
-  | { kind: 'notice'; wc: number; text: string };
+  | { kind: 'notice'; wc: number; text: string }
+  /** H8: pasta de downloads escolhida no primeiro download do navegador. */
+  | { kind: 'download-folder'; wc: number; dir: string }
+  | { kind: 'download'; wc: number; state: 'progressing' | 'completed' | 'cancelled' | 'interrupted'; name: string; dir: string };
 
 declare global {
   interface Window {
@@ -75,6 +78,9 @@ declare global {
       setPortalDevice(id: number, device: string, landscape: boolean, reload?: boolean): Promise<boolean>;
       setPortalView(id: number, width: number, height: number, scale: number): Promise<boolean>;
       captureRegion(x: number, y: number, width: number, height: number): Promise<string | null>;
+      setPortalDownloads(id: number, dir: string | null): Promise<boolean>;
+      folderList(dir: string): Promise<Array<{ name: string; size: number; mtime: number }> | null>;
+      folderOpen(dir: string, name: string | null): Promise<string>;
       browserExec(id: number, script: string, quiet: boolean): Promise<{ ok: boolean; output: string }>;
       /** Portal (G1). */
       portal: {
@@ -122,6 +128,8 @@ export interface SessionState {
   notes: UiNote[];
   portals: UiPortal[];
   attachments: UiAttachment[];
+  /** Pastas de downloads dos navegadores (H8). */
+  folders: UiFolder[];
   /** Desenhos por workspace, como vieram na assinatura (depois, só a janela os muda). */
   drawings: Record<string, UiDrawing[]>;
   workspaces: UiWorkspace[];
@@ -164,6 +172,7 @@ class Session {
     notes: [],
     portals: [],
     attachments: [],
+    folders: [],
     drawings: {},
     workspaces: [],
     active: null,
@@ -295,6 +304,7 @@ class Session {
       notes: state.notes,
       portals: state.portals,
       attachments: state.attachments,
+      folders: state.folders ?? [],
       drawings: state.drawings,
       workspaces: state.workspaces,
       active: state.active,
@@ -357,6 +367,15 @@ class Session {
       }
       case 'attachment.removed':
         this.#set({ attachments: this.#state.attachments.filter((x) => x.id !== n.params.id) });
+        break;
+      case 'folder': {
+        const f = n.params.folder;
+        // Um navegador tem uma pasta: a nova substitui a antiga dele.
+        this.#set({ folders: [...this.#state.folders.filter((x) => x.id !== f.id && !(f.portal && x.portal === f.portal)), f] });
+        break;
+      }
+      case 'folder.removed':
+        this.#set({ folders: this.#state.folders.filter((x) => x.id !== n.params.id) });
         break;
       case 'portal.command':
         void this.#runPortal(n.params.req, n.params.portal, n.params.command);

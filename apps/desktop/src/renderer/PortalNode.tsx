@@ -16,7 +16,8 @@ import { ask } from './Confirm.tsx';
 import { AndroidNode } from './AndroidNode.tsx';
 import { usePortalUi, viewOf } from './portal-store.ts';
 
-export type PortalData = { portal: UiPortal };
+/** `downloads`: pasta de downloads deste navegador (H8), se já tem. */
+export type PortalData = { portal: UiPortal; downloads?: string | undefined };
 export type PortalFlowNode = Node<PortalData, 'portal'>;
 
 export const PORTAL_W = 800;

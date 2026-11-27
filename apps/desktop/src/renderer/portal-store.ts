@@ -96,6 +96,16 @@ function portalOfContents(wc: number): string | null {
   return null;
 }
 
+/** Pasta de downloads escolhida para um navegador (H8): quem escuta põe a pasta no canvas. */
+const folderPicked = new Set<(portal: string, dir: string) => void>();
+export function onDownloadFolder(fn: (portal: string, dir: string) => void): () => void {
+  folderPicked.add(fn);
+  return () => folderPicked.delete(fn);
+}
+
+/** Algo mudou numa pasta de downloads: os nós dela recarregam a lista. */
+export const FOLDER_CHANGED = 'regente:folder-changed';
+
 let wired = false;
 /** Eventos do processo principal (Ctrl+F, resultado da busca, downloads). Uma vez só. */
 export function wirePortalEvents(): void {
@@ -113,6 +123,13 @@ export function wirePortalEvents(): void {
         return;
       case 'notice':
         showNotice(id, ev.text);
+        return;
+      case 'download-folder':
+        for (const fn of folderPicked) fn(id, ev.dir);
+        return;
+      case 'download':
+        showNotice(id, ev.state === 'progressing' ? `Baixando ${ev.name}…` : ev.state === 'completed' ? `Baixado: ${ev.name}` : `Download não concluído: ${ev.name}`);
+        if (ev.state !== 'progressing') window.dispatchEvent(new CustomEvent(FOLDER_CHANGED, { detail: ev.dir }));
         return;
     }
   });

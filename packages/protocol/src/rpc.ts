@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Attachment, Envelope, LIMITS, MessageKind, MessageStatus, Priority, ReplyStatus, Sender } from './envelope.ts';
 import { ExitCode } from './exit-codes.ts';
-import { AttachmentId, MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, PortalId, ThreadId, WorkspaceId } from './ids.ts';
+import { AttachmentId, FolderId, MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, PortalId, ThreadId, WorkspaceId } from './ids.ts';
 import { HookEvent, NodeState, SelfStatus } from './states.ts';
 
 /**
@@ -119,6 +119,19 @@ export const AttachmentInfo = z.strictObject({
   path: z.string(),
 });
 export type AttachmentInfo = z.infer<typeof AttachmentInfo>;
+
+/** Arquivo numa pasta de downloads (H8). */
+export const FolderFile = z.strictObject({ name: z.string(), size: z.number().int(), path: z.string() });
+export type FolderFile = z.infer<typeof FolderFile>;
+export const FolderInfo = z.strictObject({
+  id: FolderId,
+  name: z.string(),
+  path: z.string(),
+  /** Navegador que baixa nela. */
+  portal: z.string().optional(),
+  files: z.array(FolderFile),
+});
+export type FolderInfo = z.infer<typeof FolderInfo>;
 
 /** O que um agente pode fazer num portal ligado a ele. */
 export const PortalCommand = z.discriminatedUnion('cmd', [
@@ -241,6 +254,16 @@ export const METHODS = {
   'attach.read': {
     params: z.strictObject({ attachment: AttachmentRef }),
     result: z.strictObject({ attachment: AttachmentInfo, text: z.string().nullable() }),
+  },
+  /** Pastas de downloads ligadas a quem pergunta (o humano vê todas), com os arquivos. */
+  'folder.list': {
+    params: Empty,
+    result: z.strictObject({ folders: z.array(FolderInfo) }),
+  },
+  /** Um arquivo de uma pasta ligada, pelo nome: texto (até 1 MB) ou só o caminho (PDF, imagem…). */
+  'folder.read': {
+    params: z.strictObject({ file: z.string().trim().min(1).max(400) }),
+    result: z.strictObject({ folder: z.string(), file: FolderFile, text: z.string().nullable() }),
   },
   /** Comando num portal; o app precisa estar aberto (o navegador vive na janela). */
   'portal.do': {

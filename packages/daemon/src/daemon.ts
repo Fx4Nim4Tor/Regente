@@ -26,6 +26,7 @@ import {
   type UiParamsOf,
   type UiPortal,
   type UiAttachment,
+  type UiFolder,
   type UiDrawing,
   type NodeUsage,
   type NoteImage,
@@ -63,6 +64,7 @@ import { openBus } from './bus/persist.ts';
 import { NoteStore } from './notes.ts';
 import { PortalBroker, PortalStore, type PortalReply } from './portals.ts';
 import { AttachmentStore } from './attachments.ts';
+import { FolderStore } from './folders.ts';
 import { PtyManager, type PtySpawner, type SpawnSpec } from './pty/manager.ts';
 import type { PtySession } from './pty/session.ts';
 import { ShareHost } from './share/host.ts';
@@ -123,6 +125,8 @@ const ATTACHMENT_SIZE = {
   text: { w: 420, h: 340 },
   other: { w: 280, h: 140 },
 } as const;
+/** Tamanho de uma pasta de downloads nova no canvas (H8). */
+const FOLDER_SIZE = { w: 300, h: 260 } as const;
 const NOTE_W = 280;
 const NOTE_H = 240;
 
@@ -185,6 +189,8 @@ export class Daemon {
   readonly portalBroker = new PortalBroker();
   /** Anexos: arquivos copiados para o workspace (C5). */
   readonly attachments: AttachmentStore;
+  /** Pastas de downloads dos navegadores (H8). */
+  readonly folders = new FolderStore();
   readonly tokens = new TokenRegistry();
   readonly manager: PtyManager;
   /** Compartilhar workspaces seus (C6). */
@@ -241,6 +247,15 @@ export class Daemon {
     this.attachments = new AttachmentStore(opts.root, () => this.#active);
     this.shareHost = new ShareHost(this);
     this.remotes = new RemoteShares(this);
+    this.folders.onChange((e) => {
+      if (e.type === 'removed') {
+        const gone = this.directory.connections().filter(([a, b]) => a === e.id || b === e.id);
+        for (const [a, b] of gone) this.directory.disconnect(a, b);
+        if (gone.length) this.#emitConnections();
+        this.#layout.delete(e.id);
+      }
+      this.#scheduleSave();
+    });
     this.attachments.onChange((e) => {
       if (e.type === 'removed') {
         const gone = this.directory.connections().filter(([a, b]) => a === e.id || b === e.id);
@@ -371,7 +386,7 @@ export class Daemon {
    */
   connect(a: string, b: string): Array<[string, string]> {
     if (a === b) throw new Error('um nó não se conecta a si mesmo');
-    for (const id of [a, b]) if (!this.#nodes.has(id) && !this.notes.has(id) && !this.portals.has(id) && !this.attachments.has(id)) throw new Error(`nó inexistente: ${id}`);
+    for (const id of [a, b]) if (!this.#nodes.has(id) && !this.notes.has(id) && !this.portals.has(id) && !this.attachments.has(id) && !this.folders.has(id)) throw new Error(`nó inexistente: ${id}`);
     if (this.#wsOf(a) !== this.#wsOf(b)) throw new Error('só dá para ligar itens do mesmo workspace');
     if (!this.directory.connected(a, b)) {
       this.directory.connect(a, b);
@@ -433,6 +448,7 @@ export class Daemon {
       notes: this.notes,
       portals: this.portals,
       attachments: this.attachments,
+      folders: this.folders,
       portalCommand: (portal, command) => this.portalCommand(portal, command),
       noteImagePath: (note, img) => this.noteImagePath(note, img),
       hookContext: (node, event) => this.#portalNotice(node, event),
@@ -558,6 +574,21 @@ export class Daemon {
     return a;
   }
 
+  /**
+   * Pasta de downloads de um navegador (H8), escolhida no primeiro download dele; aparece no ponto
+   * dado. Se o navegador já tinha uma, ela é trocada (no mesmo lugar).
+   */
+  addFolder(input: { portal: string; path: string; x: number; y: number }): UiFolder {
+    const portal = this.portals.get(input.portal);
+    if (!portal) throw new Error(`navegador inexistente: ${input.portal}`);
+    const old = this.folders.ofPortal(portal.id);
+    const at = (old && this.#layout.get(old.id)) ?? { x: input.x, y: input.y, ...FOLDER_SIZE };
+    const f = this.folders.add({ ws: portal.ws, portal: portal.id, path: input.path });
+    this.#layout.set(f.id, at);
+    this.#scheduleSave();
+    return f;
+  }
+
   /** Desenhos por workspace. */
   drawings(): Record<string, UiDrawing[]> {
     return Object.fromEntries(this.#drawings);
@@ -586,7 +617,7 @@ export class Daemon {
   setLayout(nodes: ReadonlyArray<{ node: string } & SavedRect>, viewport: SavedViewport | null, ws?: string, origin?: unknown): void {
     const changed: Record<string, SavedRect> = {};
     for (const n of nodes) {
-      if (!this.#nodes.has(n.node) && !this.notes.has(n.node) && !this.portals.has(n.node) && !this.attachments.has(n.node)) continue;
+      if (!this.#nodes.has(n.node) && !this.notes.has(n.node) && !this.portals.has(n.node) && !this.attachments.has(n.node) && !this.folders.has(n.node)) continue;
       const old = this.#layout.get(n.node);
       if (old && old.x === n.x && old.y === n.y && old.w === n.w && old.h === n.h) continue;
       const r = { x: n.x, y: n.y, w: n.w, h: n.h };
@@ -702,6 +733,10 @@ export class Daemon {
     for (const a of this.attachments.of(ws)) {
       ids.add(a.id);
       this.attachments.forget(a.id);
+    }
+    for (const f of this.folders.of(ws)) {
+      ids.add(f.id);
+      this.folders.remove(f.id);
     }
     for (const [a, b] of this.directory.connections()) if (ids.has(a) || ids.has(b)) this.directory.disconnect(a, b);
     this.#emitConnections();
@@ -867,7 +902,7 @@ export class Daemon {
 
   /** Workspace de um nó ou nota. */
   #wsOf(id: string): string | undefined {
-    return this.#nodes.get(id)?.ref.ws ?? this.notes.get(id)?.ws ?? this.portals.get(id)?.ws ?? this.attachments.get(id)?.ws;
+    return this.#nodes.get(id)?.ref.ws ?? this.notes.get(id)?.ws ?? this.portals.get(id)?.ws ?? this.attachments.get(id)?.ws ?? this.folders.get(id)?.ws;
   }
 
   #workspacesChanged(): void {
@@ -921,6 +956,11 @@ export class Daemon {
       const { layout, ...rest } = at;
       this.attachments.restore({ ...rest, ws });
       if (layout) this.#layout.set(at.id, layout);
+    }
+    for (const f of canvas.folders) {
+      const { layout, ...rest } = f;
+      this.folders.restore({ ...rest, ws });
+      if (layout) this.#layout.set(f.id, layout);
     }
     const known = (id: string) => this.#wsOf(id) === ws;
     for (const [a, b] of canvas.connections) if (known(a) && known(b)) this.directory.connect(a, b);
@@ -976,10 +1016,15 @@ export class Daemon {
       const layout = this.#layout.get(a.id);
       return { ...a, ...(layout && { layout }) };
     });
-    const saved = new Set([...nodes.map((n) => n.id), ...notes.map((n) => n.id), ...portals.map((p) => p.id), ...attachments.map((a) => a.id)]);
+    const folders = this.folders.of(ws).map(({ ws: _ws, ...f }) => {
+      const layout = this.#layout.get(f.id);
+      return { ...f, ...(layout && { layout }) };
+    });
+    const saved = new Set([...nodes.map((n) => n.id), ...notes.map((n) => n.id), ...portals.map((p) => p.id), ...attachments.map((a) => a.id), ...folders.map((f) => f.id)]);
     writeCanvas(this.root, ws, {
       portals,
       attachments,
+      folders,
       schemaVersion: CANVAS_SCHEMA_VERSION,
       id: ws,
       nodes,
