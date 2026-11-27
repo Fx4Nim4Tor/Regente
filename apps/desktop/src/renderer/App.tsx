@@ -40,7 +40,7 @@ import { setTool, useTool } from './tool-store.ts';
 import { Cursors, ShareBanner, usePresenceSender } from './Share.tsx';
 import { pickDrawing } from '../shared/drawing.ts';
 import { Icon } from './Icon.tsx';
-import { NODE_H, NODE_W, OFFSTAGE, onStage } from './canvas-layout.ts';
+import { NODE_H, NODE_W, onStage } from './canvas-layout.ts';
 import { TerminalLayer, TerminalNode, type TermFlowNode } from './TerminalNode.tsx';
 import { Toolbar } from './Toolbar.tsx';
 import { NewWorkspace, WorkspaceMenu, WorkspaceRail, WorkspaceSwitch } from './Workspaces.tsx';
@@ -158,15 +158,12 @@ function Shell() {
         return { id: note.id, type: 'note', hidden, position: { x: Math.round(c.x - NOTE_W / 2), y: Math.round(c.y - NOTE_H / 2) }, width: NOTE_W, height: NOTE_H, data: { note } };
       });
       const portals = s.portals.map((portal): PortalFlowNode => {
-        const out = portal.ws !== active;
-        // Navegadores de outro workspace continuam montados, invisíveis e sem receber o mouse (F3):
-        // esconder desmontaria o <webview> e a página (e o que um agente fazia nela) se perderia.
-        const offstage = out && portal.device !== 'android';
-        const stage = { hidden: out && !offstage, className: offstage ? OFFSTAGE : '', selectable: !offstage, draggable: !offstage, zIndex: offstage ? -1 : 0 };
+        // A página (<webview>) mora na camada de tela (G1) e continua viva com o nó escondido.
+        const hidden = portal.ws !== active;
         const was = old.get(portal.id);
-        if (was?.type === 'portal') return { ...was, ...stage, selected: !out && !!was.selected, data: { portal, offstage } };
+        if (was?.type === 'portal') return { ...was, hidden, selected: !hidden && !!was.selected, data: { portal } };
         const r = s.layout?.nodes[portal.id] ?? takePortal(portal.ws) ?? { x: 120, y: 120, w: PORTAL_W, h: PORTAL_H };
-        return { id: portal.id, type: 'portal', ...stage, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data: { portal, offstage } };
+        return { id: portal.id, type: 'portal', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data: { portal } };
       });
       const files = s.attachments.map((attachment): AttachmentFlowNode => {
         const hidden = attachment.ws !== active;

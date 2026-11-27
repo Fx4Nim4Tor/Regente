@@ -1,158 +1,46 @@
 /**
- * Portal (C4): um navegador no canvas, com barra de endereço e modo celular (iPhone, Android,
- * iPad, com user agent e tela de celular). É um `<webview>` dentro do nó do xyflow: ao contrário
- * do xterm, ele acerta o mouse mesmo escalado pelo zoom (testado antes de construir).
+ * Portal (C4): um navegador no canvas, com barra de endereço. Este nó do xyflow tem só a moldura e
+ * o cabeçalho (endereço, voltar, recarregar); a página em si (`<webview>`) mora na camada de tela
+ * `PortalLayer` (G1), fora do `scale` do zoom do canvas, para as janelas nativas da página (lista
+ * do select, calendário, menu) abrirem no lugar certo.
  *
- * Agentes ligados ao portal o controlam pela CLI (`regente portal …`); o comando chega aqui pela
- * sessão e este componente executa (abrir, ler o texto, clicar, digitar, capturar a tela).
+ * Agentes ligados ao portal o controlam pela CLI (`regente browser …`); quem executa é a camada.
  */
-import { createElement, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { NodeResizer, type Node, type NodeProps } from '@xyflow/react';
-import { PORTAL_DEVICES, normalizeWebUrl as normalizeUrl, type PortalCommand, type PortalDevice, type UiPortal } from '@regente/protocol';
+import { PORTAL_DEVICES, normalizeWebUrl as normalizeUrl, type UiPortal } from '@regente/protocol';
 import { Icon } from './Icon.tsx';
 import { ConnHandles } from './Links.tsx';
 import { session } from './session.ts';
 import { ask } from './Confirm.tsx';
 import { AndroidNode } from './AndroidNode.tsx';
+import { usePortalUi, viewOf } from './portal-store.ts';
 
-/** `offstage`: o portal é de outro workspace; fica montado (a página segue viva para os agentes), mas invisível. */
-export type PortalData = { portal: UiPortal; offstage?: boolean };
+export type PortalData = { portal: UiPortal };
 export type PortalFlowNode = Node<PortalData, 'portal'>;
 
 export const PORTAL_W = 800;
 export const PORTAL_H = 560;
 const HEAD = 40;
-const PARTITION = 'persist:regente-portal';
-
-/** O que este componente usa do `<webview>` do Electron. */
-interface WebviewEl extends HTMLElement {
-  src: string;
-  loadURL(url: string): Promise<void>;
-  getURL(): string;
-  getTitle(): string;
-  canGoBack(): boolean;
-  canGoForward(): boolean;
-  goBack(): void;
-  goForward(): void;
-  reload(): void;
-  setUserAgent(ua: string): void;
-  getUserAgent(): string;
-  executeJavaScript(code: string): Promise<unknown>;
-  insertText(text: string): Promise<void>;
-  getWebContentsId(): number;
-}
+/** Onde a página fica dentro do nó: abaixo do cabeçalho (40 px + borda), dentro da borda de 1 px. */
+export const PORTAL_BODY_INSET = { x: 1, top: HEAD + 1, bottom: 1 };
 
 /** Navegador, ou o simulador Android (D5), conforme o aparelho do portal. */
 export function PortalNode(props: NodeProps<PortalFlowNode>) {
   return props.data.portal.device === 'android' ? <AndroidNode {...props} /> : <WebPortal {...props} />;
 }
 
-function WebPortal({ data, selected, width, height }: NodeProps<PortalFlowNode>) {
+function WebPortal({ data, selected }: NodeProps<PortalFlowNode>) {
   const p = data.portal;
-  const view = useRef<WebviewEl | null>(null);
-  const ready = useRef(false);
+  const ui = usePortalUi(p.id);
   const [address, setAddress] = useState(p.url === 'about:blank' ? '' : p.url);
-  const [loading, setLoading] = useState(false);
-  const [nav, setNav] = useState({ back: false, forward: false });
-  // O endereço inicial é lido uma vez: depois quem navega é o próprio webview.
-  const [initialSrc] = useState(p.url);
-
-  const dev = PORTAL_DEVICES[p.device];
-  const [dw, dh] = p.landscape ? [dev.height, dev.width] : [dev.width, dev.height];
-  const bodyW = (width ?? PORTAL_W) - 2;
-  const bodyH = (height ?? PORTAL_H) - HEAD - 2;
-  const scale = dev.mobile ? Math.min(1, (bodyW - 24) / dw, (bodyH - 24) / dh) : 1;
-
-  // Eventos do webview: endereço e título vão ao daemon (guardar, mostrar aos agentes).
+  const editing = useRef(false);
+  // A página navegou: o campo mostra o endereço novo (salvo enquanto você digita nele).
   useEffect(() => {
-    const v = view.current;
-    if (!v) return undefined;
-    const sync = () => setNav({ back: v.canGoBack(), forward: v.canGoForward() });
-    const onNav = (e: Event) => {
-      const url = (e as Event & { url: string; isMainFrame?: boolean }).url;
-      if ((e as { isMainFrame?: boolean }).isMainFrame === false) return;
-      sync();
-      // A página em branco "navega" de novo ao trocar o user agent; isso não pode apagar o
-      // endereço que você está digitando.
-      if (url === 'about:blank') return;
-      setAddress(url);
-      if (/^https?:\/\//i.test(url)) session.request('portal.update', { portal: p.id, url }).catch(() => {});
-    };
-    const onTitle = (e: Event) => {
-      const title = String((e as Event & { title: string }).title ?? '').slice(0, 200);
-      if (title) session.request('portal.update', { portal: p.id, title }).catch(() => {});
-    };
-    const onReady = () => {
-      if (!ready.current) {
-        ready.current = true;
-        // O user agent já veio no atributo; aqui só a tela de celular, sem recarregar (recarregar a
-        // página em branco roubava o foco de quem estava digitando o endereço).
-        if (PORTAL_DEVICES[p.device].mobile) void window.regente.setPortalDevice(v.getWebContentsId(), p.device, p.landscape).catch(() => false);
-      }
-      sync();
-    };
-    const start = () => setLoading(true);
-    const stop = () => {
-      setLoading(false);
-      sync();
-    };
-    v.addEventListener('did-navigate', onNav);
-    v.addEventListener('did-navigate-in-page', onNav);
-    v.addEventListener('page-title-updated', onTitle);
-    v.addEventListener('dom-ready', onReady);
-    v.addEventListener('did-start-loading', start);
-    v.addEventListener('did-stop-loading', stop);
-    return () => {
-      v.removeEventListener('did-navigate', onNav);
-      v.removeEventListener('did-navigate-in-page', onNav);
-      v.removeEventListener('page-title-updated', onTitle);
-      v.removeEventListener('dom-ready', onReady);
-      v.removeEventListener('did-start-loading', start);
-      v.removeEventListener('did-stop-loading', stop);
-    };
-    // Registrado uma vez por portal; aparelho e giro são tratados abaixo.
-  }, [p.id]);
+    if (ui.url && !editing.current) setAddress(ui.url);
+  }, [ui.url]);
 
-  // Trocou o aparelho ou girou: user agent, tela de celular e recarrega.
-  const applied = useRef(`${p.device}|${p.landscape}`);
-  useEffect(() => {
-    const key = `${p.device}|${p.landscape}`;
-    const v = view.current;
-    if (!v || !ready.current || applied.current === key) return;
-    applied.current = key;
-    void applyDevice(v, p.device, p.landscape);
-  }, [p.device, p.landscape]);
-
-  // Comandos dos agentes (regente browser … e regente portal …). O nó continua montado mesmo com o
-  // workspace dele fechado (fica "fora do palco", invisível), então valem sempre.
-  useEffect(
-    () =>
-      session.onPortalCommand(p.id, async (c: PortalCommand) => {
-        const v = view.current;
-        if (!v) return { ok: false, output: 'the browser is not open' };
-        let script = toScript(c);
-        if (!ready.current) {
-          // Ainda sem página (o webview nem ligou): só abrir faz sentido, pelo atributo src
-          // (loadURL ainda lançaria). O resto do roteiro roda depois.
-          const first = parseOpen(script);
-          if (!first) return { ok: false, output: 'the browser has no page yet; start with: open <url>' };
-          const url = normalizeUrl(first.url);
-          if (!url) return { ok: false, output: 'only http:// and https:// addresses' };
-          v.src = url;
-          const loaded = await new Promise<boolean>((resolve) => {
-            const t = setTimeout(() => resolve(false), 20_000);
-            v.addEventListener('dom-ready', () => (clearTimeout(t), resolve(true)), { once: true });
-          });
-          if (!loaded) return { ok: false, output: 'the page did not load in 20 s' };
-          script = first.rest || 'read';
-        }
-        // Captura do comando antigo `regente portal X screenshot`: o daemon espera só o base64.
-        if (c.cmd === 'screenshot') return { ok: true, output: await window.regente.capturePortal(v.getWebContentsId()) };
-        return window.regente.browserExec(v.getWebContentsId(), script, c.cmd === 'browser' && !!c.quiet);
-      }),
-    [p.id],
-  );
-
+  const view = () => viewOf(p.id);
   const go = (e: FormEvent) => {
     e.preventDefault();
     // O valor do campo, não o estado: o Enter pode vir antes de o React redesenhar.
@@ -161,9 +49,10 @@ function WebPortal({ data, selected, width, height }: NodeProps<PortalFlowNode>)
   const navigate = (typed: string) => {
     const url = normalizeUrl(typed);
     if (!url) return session.say('o portal só abre endereços http:// ou https://');
+    editing.current = false;
     // Pelo atributo src: navega a qualquer momento (loadURL só depois do primeiro dom-ready e,
     // antes disso, lança). O dom-ready da página nova marca o portal como pronto.
-    const v = view.current;
+    const v = view();
     if (v) v.src = url;
   };
   const update = (patch: Record<string, unknown>) => session.request('portal.update', { portal: p.id, ...patch }).catch((e: Error) => session.say(`não consegui mudar o portal: ${e.message}`));
@@ -171,15 +60,7 @@ function WebPortal({ data, selected, width, height }: NodeProps<PortalFlowNode>)
     if (!(await ask(`Fechar o portal "${p.title}"? Os agentes ligados a ele deixam de usá-lo.`))) return;
     session.request('portal.remove', { portal: p.id }).catch((e: Error) => session.say(`não consegui fechar o portal: ${e.message}`));
   };
-
-  const webview = createElement('webview', {
-    ref: view,
-    src: initialSrc,
-    partition: PARTITION,
-    className: 'portal-view',
-    useragent: dev.mobile ? dev.ua : DESKTOP_UA,
-    style: dev.mobile ? { width: dw, height: dh } : { width: '100%', height: '100%' },
-  });
+  const dev = PORTAL_DEVICES[p.device];
 
   return (
     <>
@@ -187,14 +68,19 @@ function WebPortal({ data, selected, width, height }: NodeProps<PortalFlowNode>)
       <div className="portal" data-portal={p.id} data-device={p.device}>
         <div className="portal-head">
           <Icon name="globe" size={14} />
-          <button className="icon-btn nodrag" title="Voltar" aria-label="Voltar" disabled={!nav.back} onClick={() => view.current?.goBack()}>
+          <button className="icon-btn nodrag" title="Voltar" aria-label="Voltar" disabled={!ui.back} onClick={() => view()?.goBack()}>
             <Icon name="back" size={14} />
           </button>
-          <button className="icon-btn nodrag" title="Avançar" aria-label="Avançar" disabled={!nav.forward} onClick={() => view.current?.goForward()}>
+          <button className="icon-btn nodrag" title="Avançar" aria-label="Avançar" disabled={!ui.forward} onClick={() => view()?.goForward()}>
             <Icon name="forward" size={14} />
           </button>
-          <button className="icon-btn nodrag" title="Recarregar" aria-label="Recarregar" onClick={() => view.current?.reload()}>
-            <Icon name={loading ? 'close' : 'reload'} size={14} />
+          <button
+            className="icon-btn nodrag"
+            title={ui.loading ? 'Parar' : 'Recarregar'}
+            aria-label={ui.loading ? 'Parar' : 'Recarregar'}
+            onClick={() => (ui.loading ? view()?.stop() : view()?.reload())}
+          >
+            <Icon name={ui.loading ? 'close' : 'reload'} size={14} />
           </button>
           <form className="portal-address nodrag" onSubmit={go}>
             <input
@@ -202,6 +88,8 @@ function WebPortal({ data, selected, width, height }: NodeProps<PortalFlowNode>)
               placeholder="Digite um endereço (ex.: localhost:3000)"
               spellCheck={false}
               value={address}
+              onFocus={() => (editing.current = true)}
+              onBlur={() => (editing.current = false)}
               onChange={(e) => setAddress(e.target.value)}
               // Enter tratado aqui: dentro do nó do xyflow o envio implícito do formulário nem sempre acontece.
               onKeyDown={(e) => {
@@ -233,62 +121,10 @@ function WebPortal({ data, selected, width, height }: NodeProps<PortalFlowNode>)
             <Icon name="close" size={13} />
           </button>
         </div>
-        <div className={`portal-body nodrag nowheel${dev.mobile ? ' device' : ''}`}>
-          {/* Mesma estrutura nos dois modos: trocar o pai do <webview> o recriaria (e a página se perderia). */}
-          <div
-            className={dev.mobile ? 'portal-frame phone' : 'portal-frame'}
-            style={dev.mobile ? { width: dw + 16, height: dh + 16, ...(scale !== 1 && { transform: `scale(${scale})` }) } : undefined}
-          >
-            {webview}
-          </div>
-        </div>
+        {/* A página fica na camada de tela, por cima deste espaço. */}
+        <div className={`portal-body${dev.mobile ? ' device' : ''}`} />
         <ConnHandles hint="Arraste até um agente para ligá-los" />
       </div>
     </>
   );
-}
-
-/** Como um Chrome comum: sem o nome do app nem "Electron/…" (alguns sites estranham). */
-const DESKTOP_UA = navigator.userAgent.replace(/\s(?:@regente\/desktop|regente|Electron)\/\S+/gi, '');
-
-/**
- * Trocou o aparelho: o processo principal troca o user agent, liga/desliga a tela de celular e
- * recarrega, nessa ordem (a página já nasce com a largura e o user agent certos).
- */
-async function applyDevice(v: WebviewEl, device: PortalDevice, landscape: boolean): Promise<void> {
-  await window.regente.setPortalDevice(v.getWebContentsId(), device, landscape, true).catch(() => false);
-}
-
-/** Aspas para o roteiro (o mesmo formato de `quoteArgs` no processo principal). */
-const q = (s: string) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n')}"`;
-
-/**
- * Tudo vira um roteiro rodado no processo principal pelo CDP (F3); os comandos antigos de
- * `regente portal` também (seletor CSS vira o alvo `css:`).
- */
-function toScript(c: PortalCommand): string {
-  switch (c.cmd) {
-    case 'browser':
-    case 'android':
-      return c.script;
-    case 'open':
-      return `open ${q(c.url)}`;
-    case 'read':
-      return 'read --all';
-    case 'url':
-    case 'back':
-    case 'screenshot':
-      return c.cmd;
-    case 'click':
-      return `click ${q(`css:${c.selector}`)}`;
-    case 'type':
-      return `type ${q(`css:${c.selector}`)} ${q(c.text)}`;
-  }
-}
-
-/** `open <url>` no começo do roteiro (e o resto). */
-function parseOpen(script: string): { url: string; rest: string } | null {
-  const m = script.trim().match(/^(?:open|goto)\s+(?:"([^"]+)"|'([^']+)'|([^\s;]+))\s*(?:[;\n]\s*([\s\S]*))?$/i);
-  if (!m) return null;
-  return { url: (m[1] ?? m[2] ?? m[3] ?? '').trim(), rest: (m[4] ?? '').trim() };
 }

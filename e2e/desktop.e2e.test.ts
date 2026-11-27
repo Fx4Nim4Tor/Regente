@@ -132,6 +132,24 @@ function hasGit(): boolean {
   }
 }
 
+/** Captura da tela inteira (janelas do sistema, como a lista de um `<select>`, não saem no print da página). */
+function screenGrab(name: string): void {
+  if (process.platform !== 'win32') return;
+  mkdirSync(SHOTS, { recursive: true });
+  const file = join(SHOTS, `${name}.png`).replace(/'/g, "''");
+  const ps = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $bmp.Save('${file}')`;
+  try {
+    execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { timeout: 15_000 });
+  } catch {
+    // só uma captura para conferir a olho
+  }
+}
+
+/** Tecla de verdade para a janela em foco do sistema (ex.: fechar uma caixa de diálogo nativa). */
+function osKey(keys: string): void {
+  execFileSync('powershell.exe', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${keys}')`], { timeout: 15_000 });
+}
+
 async function shot(page: Page, name: string): Promise<void> {
   mkdirSync(SHOTS, { recursive: true });
   await page.screenshot({ path: join(SHOTS, `${name}.png`) });
@@ -654,7 +672,7 @@ describe('janela do Regente', () => {
       await shot(page, 'c4-portal');
 
       // Clique de verdade dentro do navegador (mouse da tela → página).
-      const wv = (await portal.locator('webview').boundingBox())!;
+      const wv = (await page.locator('.portal-box webview').boundingBox())!;
       const btn = (await inPortal('JSON.stringify(document.getElementById("btn").getBoundingClientRect())')) as string;
       const r = JSON.parse(btn) as { x: number; y: number; width: number; height: number };
       await page.mouse.click(wv.x + r.x + r.width / 2, wv.y + r.y + r.height / 2);
@@ -781,8 +799,8 @@ describe('janela do Regente', () => {
       await page.fill('#ws-new-name', 'Outro');
       await page.click('#ws-new-submit');
       await expect.poll(() => page.innerText('#ws-switch .ws-name')).toBe('Outro');
-      expect(await page.locator('.react-flow__node.offstage .portal').count()).toBe(1);
-      expect(await page.locator('.react-flow__node.offstage').evaluate((e) => getComputedStyle(e).opacity)).toBe('0');
+      expect(await page.locator('.portal-box.offstage').count()).toBe(1);
+      expect(await page.locator('.portal-box.offstage').evaluate((e) => getComputedStyle(e).opacity)).toBe('0');
       const still = await exec('read');
       expect(still.output).toContain('"Apagado: true"');
       expect(still.output).toContain('"Plano" select {= "Pro"}');
@@ -790,6 +808,127 @@ describe('janela do Regente', () => {
       expect(await page.locator('#empty').count()).toBe(1);
       await shot(page, 'f3-browser');
       expect(readMs).toBeLessThan(1500);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('G1: navegador fora do zoom do canvas: select no lugar, diálogo seu aparece, Ctrl+F, download avisado, agente com zoom', async () => {
+    const html = `<!doctype html><title>Form</title>
+      <select id="s" style="position:absolute;left:300px;top:200px;width:200px;height:30px"><option>Um</option><option>Dois</option><option>Tres</option></select>
+      <input id="d" type="date" style="position:absolute;left:300px;top:260px">
+      <button id="c" style="position:absolute;left:20px;top:20px;width:120px;height:40px" onclick="document.getElementById('r').textContent = 'r=' + confirm('Apagar?')">Apagar</button>
+      <a id="dl" href="/arquivo.zip" style="position:absolute;left:20px;top:80px">Baixar</a>
+      <p id="r" style="position:absolute;left:20px;top:120px"></p>
+      <p style="position:absolute;left:20px;top:400px">agulha no palheiro, outra agulha</p>`;
+    const server = createServer((req, res) => {
+      if (req.url === '/arquivo.zip') return res.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': 'attachment; filename="arquivo.zip"' }).end('PK');
+      return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(html);
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const page = await launch();
+      const box = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+      await page.click('button[aria-label="Novo navegador (portal)"]');
+      await page.mouse.move(box.w / 2 - 400, 100);
+      await page.mouse.down();
+      await page.mouse.move(box.w / 2 + 400, 660, { steps: 6 });
+      await page.mouse.up();
+      const portal = page.locator('.portal');
+      await portal.waitFor();
+      await portal.locator('.portal-address input').fill(`127.0.0.1:${port}`);
+      await portal.locator('.portal-address input').press('Enter');
+      const wvSel = '.portal-box webview';
+      const inPortal = (js: string) => page.evaluate(([sel, code]) => (document.querySelector(sel!) as unknown as { executeJavaScript(c: string): Promise<unknown> }).executeJavaScript(code!), [wvSel, js]);
+      await expect.poll(() => inPortal('document.title').catch(() => ''), { timeout: 15_000 }).toBe('Form');
+      await settle(page);
+      const exec = (script: string) =>
+        page.evaluate(([sel, s]) => {
+          const wv = document.querySelector(sel!) as unknown as { getWebContentsId(): number };
+          return (window as unknown as { regente: { browserExec(id: number, s: string, q: boolean): Promise<{ ok: boolean; output: string }> } }).regente.browserExec(wv.getWebContentsId(), s!, false);
+        }, [wvSel, script]);
+
+      /** Em cada zoom: sem `scale` em repouso, zoom da página = zoom do canvas, mesma largura em CSS. */
+      const check = async (label: string) => {
+        await settle(page);
+        await page.waitForTimeout(400); // o zoom da página é aplicado quando o gesto para
+        const zoom = Number((await page.innerText('.zoom-value')).replace('%', '')) / 100;
+        const st = await page.evaluate((sel) => {
+          const wv = document.querySelector(sel) as unknown as HTMLElement & { getZoomFactor(): number };
+          const host = wv.parentElement!;
+          return { transform: getComputedStyle(host).transform, factor: wv.getZoomFactor(), w: wv.getBoundingClientRect().width };
+        }, wvSel);
+        expect(st.transform, label).toBe('none');
+        expect(st.factor, label).toBeCloseTo(zoom, 1);
+        const cssW = Number(await inPortal('innerWidth'));
+        expect(Math.abs(cssW * st.factor - st.w), label).toBeLessThan(3);
+        // Clique de verdade no botão, em coordenadas da tela: o zoom da página converte certo.
+        await inPortal(`document.getElementById('r').textContent = ''`);
+        const r = JSON.parse((await inPortal('JSON.stringify(document.getElementById("c").getBoundingClientRect())')) as string) as { x: number; y: number; width: number; height: number };
+        const wv = (await page.locator(wvSel).boundingBox())!;
+        await page.mouse.click(wv.x + (r.x + r.width / 2) * st.factor, wv.y + (r.y + r.height / 2) * st.factor);
+        // Clicado por você: a caixa do sistema aparece e espera (não é aceita sozinha).
+        if (process.platform === 'win32') {
+          await page.waitForTimeout(700);
+          expect(await inPortal(`document.getElementById('r').textContent`).catch(() => 'bloqueada')).not.toBe('r=true');
+          screenGrab(`g1-confirm-${label}`);
+          osKey('{ESC}');
+          await expect.poll(() => inPortal(`document.getElementById('r').textContent`), { timeout: 5000 }).toBe('r=false');
+        }
+        // Agente: aceito e relatado, no mesmo zoom.
+        const del = await exec('click Apagar');
+        expect(del.output, label).toContain('! dialog: confirm "Apagar?" (accepted)');
+        expect(await inPortal(`document.getElementById('r').textContent`)).toBe('r=true');
+        expect((await exec('select "css:#s" Dois')).output, label).toContain('selected "Dois"');
+        // Lista do select aberta por um clique de verdade: captura da tela inteira (o popup é uma
+        // janela do sistema, fora da página) para conferir a posição.
+        const s = JSON.parse((await inPortal('JSON.stringify(document.getElementById("s").getBoundingClientRect())')) as string) as { x: number; y: number; width: number; height: number };
+        await page.mouse.click(wv.x + (s.x + s.width / 2) * st.factor, wv.y + (s.y + s.height / 2) * st.factor);
+        await page.waitForTimeout(500);
+        screenGrab(`g1-select-${label}`);
+        await page.keyboard.press('Escape');
+        await page.waitForTimeout(200);
+      };
+
+      await check('100');
+      await page.click('button[aria-label="Menos zoom"]');
+      await page.click('button[aria-label="Menos zoom"]');
+      await check('69');
+      await page.click('.zoom-value');
+      await page.click('button[aria-label="Mais zoom"]');
+      await page.click('button[aria-label="Mais zoom"]');
+      await check('144');
+
+      // Menu do botão direito (do sistema): captura para conferir, Esc fecha.
+      if (process.platform === 'win32') {
+        const wb = (await page.locator(wvSel).boundingBox())!;
+        await page.mouse.click(wb.x + 300, wb.y + 500, { button: 'right' });
+        await page.waitForTimeout(600);
+        screenGrab('g1-menu');
+        osKey('{ESC}');
+        await page.waitForTimeout(200);
+      }
+      // Ctrl+F dentro da página: barra de busca do portal, com contagem. A tecla vai ao webContents
+      // do portal (o teclado do Playwright entra pela janela, não pela página de dentro).
+      const wcId = await page.evaluate((sel) => (document.querySelector(sel) as unknown as { getWebContentsId(): number }).getWebContentsId(), wvSel);
+      await app!.evaluate(({ webContents }, id) => {
+        const wc = webContents.fromId(id)!;
+        wc.focus();
+        wc.sendInputEvent({ type: 'keyDown', keyCode: 'F', modifiers: ['control'] });
+        wc.sendInputEvent({ type: 'keyUp', keyCode: 'F', modifiers: ['control'] });
+      }, wcId);
+      await page.locator('.portal-find input').waitFor({ timeout: 5000 });
+      await page.fill('.portal-find input', 'agulha');
+      await page.press('.portal-find input', 'Enter');
+      await expect.poll(() => page.innerText('.portal-find-count')).toBe('1/2');
+      await page.press('.portal-find input', 'Escape');
+      expect(await page.locator('.portal-find').count()).toBe(0);
+
+      // Download: bloqueado, com aviso no portal.
+      await exec('click Baixar');
+      await expect.poll(() => page.locator('.portal-notice').innerText().catch(() => ''), { timeout: 10_000 }).toContain('Download bloqueado no portal: arquivo.zip');
+      await shot(page, 'g1-browser');
     } finally {
       server.close();
     }

@@ -14,17 +14,13 @@ export interface CanvasNode {
   width?: number | undefined;
   height?: number | undefined;
   selected?: boolean | undefined;
+  /** Onde fica o conteúdo da camada de tela; padrão: o corpo do terminal (entre título e rodapé). */
+  inset?: { x: number; top: number; bottom: number } | undefined;
 }
 
-/**
- * Classe dos navegadores de outro workspace (F3): continuam montados (a página segue viva para os
- * agentes), mas invisíveis e fora de seleção, enquadramento, ligações e recortes.
- */
-export const OFFSTAGE = 'offstage';
-
-/** O nó está no workspace aberto (nem escondido, nem fora do palco). */
-export function onStage(n: { hidden?: boolean | undefined; className?: string | undefined }): boolean {
-  return !n.hidden && n.className !== OFFSTAGE;
+/** O nó está no workspace aberto. */
+export function onStage(n: { hidden?: boolean | undefined }): boolean {
+  return !n.hidden;
 }
 
 interface Rect {
@@ -45,7 +41,8 @@ const OUTSIDE_MARGIN = 8;
 
 export function bodyRect(n: CanvasNode): Rect {
   const r = nodeRect(n);
-  return { x: r.x, y: r.y + HEAD_H, w: r.w, h: r.h - HEAD_H - FOOT_H };
+  const i = n.inset ?? { x: 0, top: HEAD_H, bottom: FOOT_H };
+  return { x: r.x + i.x, y: r.y + i.top, w: r.w - 2 * i.x, h: r.h - i.top - i.bottom };
 }
 
 export interface Stacking {

@@ -2258,18 +2258,78 @@ button.danger-solid:hover:not(:disabled) {
   color: var(--danger);
 }
 
+/* ───────── página do portal na camada de tela (G1, PortalLayer.tsx) */
+
+.portal-box {
+  background: #fff;
+}
+
+.portal-box.device {
+  background: var(--surface-2);
+}
+
 /*
- * Navegador de outro workspace (F3): montado (a página segue viva para os agentes), mas invisível e
- * sem receber o mouse. Opacidade zero, e não `visibility: hidden`, para a página não ser tratada
- * como escondida (timers e animações continuam normais).
+ * Navegador de outro workspace: montado (a página segue viva para os agentes), mas invisível e sem
+ * receber o mouse. Opacidade zero, e não `visibility: hidden`, para a página não ser tratada como
+ * escondida (timers e animações continuam normais).
  */
-.react-flow__node.offstage {
+.portal-box.offstage,
+.portal-box.offstage * {
   opacity: 0;
   pointer-events: none !important;
 }
 
-.react-flow__node.offstage * {
-  pointer-events: none !important;
+.portal-host {
+  transform-origin: 0 0;
+}
+
+.portal-box.device .portal-host {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform-origin: 0 0;
+}
+
+.portal-find {
+  position: absolute;
+  top: 6px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 4px 4px 8px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+}
+
+.portal-find input {
+  width: 180px;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.portal-find-count {
+  min-width: 42px;
+  text-align: right;
+  color: var(--muted);
+}
+
+.portal-notice {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  max-width: 90%;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: #222;
+  color: #fff;
+  font-size: 12px;
+  box-shadow: var(--shadow);
 }
 
 /* Menu "Desempenho" do Android (F1). */

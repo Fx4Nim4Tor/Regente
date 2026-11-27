@@ -10,7 +10,7 @@ import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, delimiter, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BrowserWindow, app, dialog, ipcMain, net, protocol, session, shell, webContents, type IpcMainInvokeEvent } from 'electron';
+import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, net, protocol, session, shell, webContents, type IpcMainInvokeEvent } from 'electron';
 import { AttachmentId, PORTAL_DEVICES, WorkspaceId, type PortalDevice } from '@regente/protocol';
 import { TEMPLATE_MAX_BYTES, regenteHome } from '@regente/storage';
 import { DaemonSupervisor } from './daemon-process.ts';
@@ -37,6 +37,45 @@ const browsers = new BrowserManager((line) => {
     // sem registro
   }
 });
+
+/** Avisos do processo principal para a janela sobre um portal (G1). */
+function portalEvent(ev: Record<string, unknown>): void {
+  const host = win?.webContents;
+  if (host && !host.isDestroyed()) host.send('regente:portal-event', ev);
+}
+
+/** Menu do botão direito no portal (G1), como num navegador. */
+function portalContextMenu(contents: Electron.WebContents, p: Electron.ContextMenuParams): void {
+  const items: Electron.MenuItemConstructorOptions[] = [];
+  if (p.linkURL && isWebUrl(p.linkURL)) {
+    items.push({ label: 'Abrir link', click: () => void contents.loadURL(p.linkURL) }, { label: 'Copiar endereço do link', click: () => clipboard.writeText(p.linkURL) }, { type: 'separator' });
+  }
+  if (p.isEditable) {
+    items.push(
+      { label: 'Desfazer', role: 'undo', enabled: p.editFlags.canUndo },
+      { label: 'Refazer', role: 'redo', enabled: p.editFlags.canRedo },
+      { type: 'separator' },
+      { label: 'Recortar', role: 'cut', enabled: p.editFlags.canCut },
+      { label: 'Copiar', role: 'copy', enabled: p.editFlags.canCopy },
+      { label: 'Colar', role: 'paste', enabled: p.editFlags.canPaste },
+      { label: 'Selecionar tudo', role: 'selectAll' },
+      { type: 'separator' },
+    );
+  } else if (p.selectionText) {
+    items.push({ label: 'Copiar', role: 'copy' }, { type: 'separator' });
+  }
+  const nav = contents.navigationHistory;
+  items.push(
+    { label: 'Voltar', enabled: nav.canGoBack(), click: () => nav.goBack() },
+    { label: 'Avançar', enabled: nav.canGoForward(), click: () => nav.goForward() },
+    { label: 'Recarregar', click: () => contents.reload() },
+    { label: 'Buscar na página', accelerator: 'CmdOrCtrl+F', click: () => portalEvent({ kind: 'find', wc: contents.id }) },
+    { type: 'separator' },
+    { label: 'Inspecionar', click: () => contents.inspectElement(p.x, p.y) },
+  );
+  Menu.buildFromTemplate(items).popup(win ? { window: win } : {});
+}
+
 /** Raiz do repositório em desenvolvimento (`apps/desktop/out` → três acima). */
 const REPO = join(OUT, '..', '..', '..');
 const EXE = process.platform === 'win32' ? '.exe' : '';
@@ -165,6 +204,17 @@ if (!app.requestSingleInstanceLock()) {
       };
       contents.on('will-navigate', onlyWeb);
       contents.on('will-redirect', onlyWeb);
+      // G1: menu do botão direito, Ctrl+F (busca na página) e resultado da busca.
+      contents.on('context-menu', (_ev, p) => portalContextMenu(contents, p));
+      contents.on('before-input-event', (ev, input) => {
+        if (input.type === 'keyDown' && (input.control || input.meta) && !input.alt && !input.shift && input.key.toLowerCase() === 'f') {
+          ev.preventDefault();
+          portalEvent({ kind: 'find', wc: contents.id });
+        }
+      });
+      contents.on('found-in-page', (_ev, r) => portalEvent({ kind: 'found', wc: contents.id, active: r.activeMatchOrdinal, matches: r.matches }));
+      // Sem zoom de pinça/Ctrl+roda na página: o zoom é o do canvas.
+      contents.on('did-finish-load', () => void contents.setVisualZoomLevelLimits(1, 1).catch(() => {}));
       // Console e rede guardados desde já, para os agentes testarem (F3: `regente browser console`).
       contents.once('dom-ready', () => browsers.watch(contents));
       return;
@@ -193,7 +243,10 @@ if (!app.requestSingleInstanceLock()) {
     // Portais: sem câmera, microfone, localização, notificações etc.; sem downloads.
     const portalSession = session.fromPartition(PORTAL_PARTITION);
     portalSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
-    portalSession.on('will-download', (e) => e.preventDefault());
+    portalSession.on('will-download', (e, item, wc) => {
+      e.preventDefault();
+      portalEvent({ kind: 'notice', wc: wc.id, text: `Download bloqueado no portal: ${item.getFilename()}` });
+    });
 
     /** O webContents de um portal desta janela (nunca outro). */
     const portalContents = (e: IpcMainInvokeEvent, id: unknown): Electron.WebContents | null => {
@@ -298,6 +351,19 @@ if (!app.requestSingleInstanceLock()) {
         default:
           throw new Error(`operação desconhecida: ${op}`);
       }
+    });
+    // G1: busca na página.
+    ipcMain.handle('regente:portal-find', (e, id: unknown, text: unknown, forward: unknown, next: unknown) => {
+      const wc = portalContents(e, id);
+      if (!wc || typeof text !== 'string' || !text || text.length > 1000) return false;
+      wc.findInPage(text, { forward: forward !== false, findNext: next === true });
+      return true;
+    });
+    ipcMain.handle('regente:portal-find-stop', (e, id: unknown) => {
+      const wc = portalContents(e, id);
+      if (!wc) return false;
+      wc.stopFindInPage('clearSelection');
+      return true;
     });
     // Comandos dos agentes no navegador (F3): roteiro rodado pelo CDP no portal.
     ipcMain.handle('regente:browser-exec', (e, id: unknown, script: unknown, quiet: unknown) => {

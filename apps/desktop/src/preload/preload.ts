@@ -22,6 +22,16 @@ contextBridge.exposeInMainWorld('regente', {
   setPortalDevice: (id: number, device: string, landscape: boolean, reload = false): Promise<boolean> => ipcRenderer.invoke('regente:portal-device', id, device, landscape, reload),
   /** Navegador para os agentes (F3): roteiro `regente browser` rodado pelo CDP no portal. */
   browserExec: (id: number, script: string, quiet: boolean): Promise<{ ok: boolean; output: string }> => ipcRenderer.invoke('regente:browser-exec', id, script, quiet),
+  /** Portal (G1): busca na página e avisos (download bloqueado, Ctrl+F). */
+  portal: {
+    find: (id: number, text: string, forward: boolean, next: boolean): Promise<boolean> => ipcRenderer.invoke('regente:portal-find', id, text, forward, next),
+    stopFind: (id: number): Promise<boolean> => ipcRenderer.invoke('regente:portal-find-stop', id),
+    onEvent: (fn: (ev: unknown) => void): (() => void) => {
+      const h = (_e: unknown, ev: unknown) => fn(ev);
+      ipcRenderer.on('regente:portal-event', h);
+      return () => ipcRenderer.removeListener('regente:portal-event', h);
+    },
+  },
   /** Simulador Android (D5). */
   android: {
     list: (): Promise<{ sdk: string | null; avds: string[] }> => ipcRenderer.invoke('regente:android-list'),

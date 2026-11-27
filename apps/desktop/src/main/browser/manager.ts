@@ -46,8 +46,14 @@ export class BrowserManager {
     const { page, ses } = this.#get(wc);
     const t0 = Date.now();
     await page.ready();
-    const r = await runBrowserScript(page, ses, script, { quiet });
-    this.#log(`exec ${JSON.stringify(script.length > 200 ? `${script.slice(0, 200)}…` : script)} → ${r.ok ? 'ok' : 'erro'} em ${Date.now() - t0} ms`);
-    return r;
+    // Diálogos da página durante o comando: respondidos sozinhos e relatados ao agente (G1).
+    await page.agentBegin();
+    try {
+      const r = await runBrowserScript(page, ses, script, { quiet });
+      this.#log(`exec ${JSON.stringify(script.length > 200 ? `${script.slice(0, 200)}…` : script)} → ${r.ok ? 'ok' : 'erro'} em ${Date.now() - t0} ms`);
+      return r;
+    } finally {
+      await page.agentEnd();
+    }
   }
 }

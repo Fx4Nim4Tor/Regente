@@ -22,6 +22,11 @@ import { session, useSession } from './session.ts';
 import { useTheme, xtermTheme } from './theme.ts';
 import { ask } from './Confirm.tsx';
 import { SkillIcon } from './SkillsPanel.tsx';
+import { PORTAL_BODY_INSET, type PortalFlowNode } from './PortalNode.tsx';
+import { PortalView } from './PortalLayer.tsx';
+
+/** Portal de navegador (o Android desenha a tela no próprio nó). */
+const isWebPortal = (n: Node): n is PortalFlowNode => n.type === 'portal' && (n as PortalFlowNode).data.portal.device !== 'android';
 import { SKILL_MIME, acceptsSkills, installSkill, loadCatalog, removeSkill, showSkill, skillById, useSkills } from './skills-store.ts';
 
 export type TermData = {
@@ -195,17 +200,22 @@ export function TerminalLayer({ onFocus }: { onFocus: (id: string, additive: boo
   // Arrastando uma ligação: o mouse atravessa os terminais até o nó por baixo (alvo = o nó todo).
   const linking = useConnection((c) => c.inProgress);
   // Notas também tampam terminais que ficam atrás delas. Nós de outros workspaces não contam.
+  // Navegadores (G1) também moram aqui: a página fica abaixo do cabeçalho do portal.
   const stack = occlusion(
-    nodes.filter(onStage),
+    nodes.filter(onStage).map((n) => (isWebPortal(n) ? { ...n, inset: PORTAL_BODY_INSET } : n)),
     zoom,
   );
   const terms = nodes.filter((n): n is TermFlowNode => n.type === 'terminal');
-  // Ordem do DOM fixa (mover um xterm no DOM tira o foco do teclado); a pilha é por z-index.
-  // Terminais de outros workspaces continuam montados (a tela segue viva), só invisíveis.
+  const portals = nodes.filter(isWebPortal);
+  // Ordem do DOM fixa (mover um xterm ou um webview no DOM tira o foco ou recarrega a página); a
+  // pilha é por z-index. Os de outros workspaces continuam montados (seguem vivos), só invisíveis.
   return (
     <div className={`term-layer${linking ? ' linking' : ''}`}>
       {terms.map((n) => (
         <TermView key={n.id} flow={n} x={x} y={y} zoom={zoom} onFocus={onFocus} stack={stack.get(n.id)} />
+      ))}
+      {portals.map((n) => (
+        <PortalView key={n.id} flow={n} x={x} y={y} zoom={zoom} onFocus={onFocus} stack={stack.get(n.id)} />
       ))}
     </div>
   );

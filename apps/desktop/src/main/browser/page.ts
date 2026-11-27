@@ -6,7 +6,8 @@
  * - depois de uma ação, espera a página assentar: navegação terminada, rede quieta e o DOM parado;
  * - erros do console, exceções e respostas HTTP com erro ficam guardados para `console`/`network`
  *   e aparecem como aviso na resposta da ação que os causou;
- * - `alert`/`confirm` são aceitos e relatados (senão a página travaria esperando um clique).
+ * - `alert`/`confirm` abertos durante um comando de agente são aceitos e relatados (senão a página
+ *   travaria esperando um clique); fora disso aparecem para você responder (G1).
  */
 import type { WebContents } from 'electron';
 import { normalizeWebUrl as normalizeUrl } from '@regente/protocol';
@@ -35,6 +36,37 @@ const LONG_REQUEST_MS = 2500;
 
 type Msg = (event: Electron.Event, method: string, params: Record<string, unknown>) => void;
 
+/** Marca no `console.debug` com que a página relata um diálogo respondido durante um comando. */
+const DIALOG_MARK = '__regente_dialog__';
+
+/** Troca `alert/confirm/prompt` (nesta página e nos frames do mesmo site) por respostas imediatas. */
+const DIALOG_PATCH = `(() => {
+  const patch = (w) => {
+    try {
+      if (!w.__regenteDlg) {
+        const tell = (type, m) => { try { w.console.debug(${JSON.stringify(DIALOG_MARK)} + JSON.stringify([type, String(m == null ? '' : m).slice(0, 200)])); } catch (e) {} };
+        w.__regenteDlg = { alert: w.alert, confirm: w.confirm, prompt: w.prompt };
+        w.alert = function (m) { tell('alert', m); };
+        w.confirm = function (m) { tell('confirm', m); return true; };
+        w.prompt = function (m, d) { tell('prompt', m); return d === undefined ? '' : String(d); };
+      }
+      for (let i = 0; i < w.frames.length; i++) patch(w.frames[i]);
+    } catch (e) {}
+  };
+  patch(window);
+})()`;
+
+const DIALOG_UNPATCH = `(() => {
+  const un = (w) => {
+    try {
+      const o = w.__regenteDlg;
+      if (o) { w.alert = o.alert; w.confirm = o.confirm; w.prompt = o.prompt; delete w.__regenteDlg; }
+      for (let i = 0; i < w.frames.length; i++) un(w.frames[i]);
+    } catch (e) {}
+  };
+  un(window);
+})()`;
+
 export class BrowserPage implements Browser {
   readonly wc: WebContents;
   readonly console: ConsoleEntry[] = [];
@@ -43,6 +75,9 @@ export class BrowserPage implements Browser {
   seenConsole = 0;
   seenNetwork = 0;
   dialogs: string[] = [];
+  /** Comandos de agente em curso (diálogos só são aceitos sozinhos durante eles). */
+  agentActive = 0;
+  #patchScript: string | null = null;
   #ready: Promise<void> | null = null;
   #inflight = new Map<string, { method: string; url: string; t: number; type: string }>();
   #loading = false;
@@ -83,6 +118,33 @@ export class BrowserPage implements Browser {
     this.#ready = null;
   }
 
+  /**
+   * Começo de um comando de agente (G1): `alert`/`confirm`/`prompt` passam a responder sozinhos
+   * dentro da página (aceitos e relatados). Responder pelo CDP não basta: o Electron já abriu a
+   * caixa do sistema e ela ficaria órfã na tela. Vale também para páginas que abrirem durante o
+   * comando.
+   */
+  async agentBegin(): Promise<void> {
+    this.agentActive++;
+    if (this.agentActive > 1) return;
+    try {
+      const r = await this.send<{ identifier: string }>('Page.addScriptToEvaluateOnNewDocument', { source: DIALOG_PATCH });
+      this.#patchScript = r.identifier;
+    } catch {
+      // sem o script para páginas novas: o CDP ainda aceita (com a caixa órfã)
+    }
+    await this.eval(DIALOG_PATCH).catch(() => {});
+  }
+
+  async agentEnd(): Promise<void> {
+    this.agentActive = Math.max(0, this.agentActive - 1);
+    if (this.agentActive > 0) return;
+    const id = this.#patchScript;
+    this.#patchScript = null;
+    if (id) await this.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: id }).catch(() => {});
+    await this.eval(DIALOG_UNPATCH).catch(() => {});
+  }
+
   send<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
     return this.wc.debugger.sendCommand(method, params) as Promise<T>;
   }
@@ -102,6 +164,16 @@ export class BrowserPage implements Browser {
     switch (method) {
       case 'Runtime.consoleAPICalled': {
         const type = String(p['type']);
+        const first = (p['args'] as Array<{ value?: unknown }> | undefined)?.[0]?.value;
+        if (type === 'debug' && typeof first === 'string' && first.startsWith(DIALOG_MARK)) {
+          try {
+            const [kind, message] = JSON.parse(first.slice(DIALOG_MARK.length)) as [string, string];
+            this.dialogs.push(`${kind} "${message}" (accepted)`);
+          } catch {
+            // marca malformada: ignora
+          }
+          return;
+        }
         if (type !== 'error' && type !== 'warning' && type !== 'assert') return;
         const args = (p['args'] as Array<{ value?: unknown; description?: string }> | undefined) ?? [];
         const text = args.map((a) => (a.value !== undefined ? (typeof a.value === 'string' ? a.value : JSON.stringify(a.value)) : (a.description ?? ''))).join(' ');
@@ -150,6 +222,11 @@ export class BrowserPage implements Browser {
         this.#loading = false;
         return;
       case 'Page.javascriptDialogOpening': {
+        // Fora de um comando de agente quem abriu foi você: a caixa do sistema aparece e você
+        // responde (G1; antes era aceita sozinha, e um "Apagar?" passava sem você ver).
+        if (this.agentActive === 0) return;
+        // Durante um comando, os diálogos já são respondidos dentro da página (`DIALOG_PATCH`);
+        // este é o caso que escapou (ex.: `beforeunload`): aceito e relatado, senão a página travaria.
         const type = String(p['type']);
         const message = String(p['message'] ?? '');
         this.dialogs.push(`${type} "${message.slice(0, 200)}" (accepted)`);

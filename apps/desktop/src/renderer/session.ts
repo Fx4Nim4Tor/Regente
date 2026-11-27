@@ -29,6 +29,12 @@ export interface AndroidPerfInfo {
   fallback: string | null;
 }
 
+/** Eventos do processo principal sobre um portal (G1), pelo id do webContents. */
+export type PortalEvent =
+  | { kind: 'find'; wc: number }
+  | { kind: 'found'; wc: number; active: number; matches: number }
+  | { kind: 'notice'; wc: number; text: string };
+
 declare global {
   interface Window {
     regente: {
@@ -44,6 +50,12 @@ declare global {
       openAttachment(ws: string, id: string, name: string): Promise<string>;
       setPortalDevice(id: number, device: string, landscape: boolean, reload?: boolean): Promise<boolean>;
       browserExec(id: number, script: string, quiet: boolean): Promise<{ ok: boolean; output: string }>;
+      /** Portal (G1). */
+      portal: {
+        find(id: number, text: string, forward: boolean, next: boolean): Promise<boolean>;
+        stopFind(id: number): Promise<boolean>;
+        onEvent(fn: (ev: PortalEvent) => void): () => void;
+      };
       /** Simulador Android (D5). */
       android: {
         list(): Promise<{ sdk: string | null; avds: string[] }>;
