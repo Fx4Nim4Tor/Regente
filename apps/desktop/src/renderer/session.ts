@@ -78,6 +78,7 @@ declare global {
       setPortalDevice(id: number, device: string, landscape: boolean, reload?: boolean): Promise<boolean>;
       setPortalView(id: number, width: number, height: number, scale: number): Promise<boolean>;
       captureRegion(x: number, y: number, width: number, height: number): Promise<string | null>;
+      copyImage(dataUrl: string): Promise<boolean>;
       setPortalDownloads(id: number, dir: string | null): Promise<boolean>;
       folderList(dir: string): Promise<Array<{ name: string; size: number; mtime: number }> | null>;
       folderOpen(dir: string, name: string | null): Promise<string>;

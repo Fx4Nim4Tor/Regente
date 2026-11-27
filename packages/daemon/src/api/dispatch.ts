@@ -75,7 +75,8 @@ export interface ApiContext {
   attachments: AttachmentStore;
   /** Pastas de downloads dos navegadores (H8). */
   folders?: FolderStore;
-  portalCommand(portal: string, command: PortalCommand): Promise<PortalReply>;
+  /** `node`: o agente que pediu (a pasta de downloads criada durante o comando nasce ligada a ele, H10). */
+  portalCommand(portal: string, command: PortalCommand, node?: string | null): Promise<PortalReply>;
   /** Contexto extra devolvido por um hook do agente (E5: aviso de Android recém-ligado). */
   hookContext?(node: string, event: string): string | null;
   /** Guia do Android para o modelo deste agente (E5). */
@@ -250,7 +251,7 @@ const HANDLERS: { [M in MethodName]: Handler<M> } = {
       const nodeId = c.sender.kind === 'node' ? c.sender.node : null;
       if (/^(guide|help)$/i.test(p.command.script.trim())) return { portal: portalInfo(portal), ok: true, output: ctx.androidGuide?.(nodeId) ?? '' };
       const intro = nodeId ? ctx.androidIntro?.(nodeId) : null;
-      const r = await ctx.portalCommand(portal.id, p.command);
+      const r = await ctx.portalCommand(portal.id, p.command, c.sender.kind === 'node' ? c.sender.node : null);
       return { portal: portalInfo(ctx.portals.get(portal.id) ?? portal), ok: r.ok, output: intro ? `${intro}\n\n---\n${r.output}` : r.output };
     }
     if (p.command.cmd === 'browser') {
@@ -258,10 +259,10 @@ const HANDLERS: { [M in MethodName]: Handler<M> } = {
       const nodeId = c.sender.kind === 'node' ? c.sender.node : null;
       if (/^(guide|help)$/i.test(p.command.script.trim())) return { portal: portalInfo(portal), ok: true, output: ctx.browserGuide?.(nodeId) ?? '' };
       const intro = nodeId ? ctx.browserIntro?.(nodeId) : null;
-      const r = await ctx.portalCommand(portal.id, p.command);
+      const r = await ctx.portalCommand(portal.id, p.command, c.sender.kind === 'node' ? c.sender.node : null);
       return { portal: portalInfo(ctx.portals.get(portal.id) ?? portal), ok: r.ok, output: intro ? `${intro}\n\n---\n${r.output}` : r.output };
     }
-    const r = await ctx.portalCommand(portal.id, p.command);
+    const r = await ctx.portalCommand(portal.id, p.command, c.sender.kind === 'node' ? c.sender.node : null);
     return { portal: portalInfo(ctx.portals.get(portal.id) ?? portal), ok: r.ok, output: r.output };
   },
 };

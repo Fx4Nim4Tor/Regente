@@ -3003,3 +3003,233 @@ button.danger-solid:hover:not(:disabled) {
 .android .icon-btn.warn {
   color: var(--danger);
 }
+
+/* ───────── print de um item (H10): película com os itens acesos, e o editor */
+
+.shot-picker {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  cursor: default;
+}
+
+.shot-dim {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  fill: rgba(15, 18, 24, 0.55);
+}
+
+.shot-target {
+  position: absolute;
+  padding: 0;
+  border: 2px solid color-mix(in srgb, var(--accent) 55%, white);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent),
+    0 0 14px 2px color-mix(in srgb, var(--accent) 55%, transparent);
+  animation: shot-glow 1.6s ease-in-out infinite;
+}
+
+.shot-target.hot {
+  border-color: color-mix(in srgb, var(--accent) 30%, white);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent),
+    0 0 26px 6px color-mix(in srgb, var(--accent) 70%, transparent);
+  animation: none;
+}
+
+@keyframes shot-glow {
+  50% {
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent),
+      0 0 22px 5px color-mix(in srgb, var(--accent) 70%, transparent);
+  }
+}
+
+.shot-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px 8px 16px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+}
+
+.shot-hint-cancel {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.shot-editor {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: flex;
+  flex-direction: column;
+  background: rgba(15, 18, 24, 0.82);
+}
+
+.shot-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 16px;
+  background: var(--surface);
+  color: var(--text);
+  border-bottom: 1px solid var(--border);
+}
+
+.shot-tools,
+.shot-colors,
+.shot-sizes,
+.shot-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.shot-actions {
+  margin-left: auto;
+  gap: 8px;
+}
+
+.shot-tool {
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.shot-tool:hover {
+  background: var(--surface-2);
+}
+
+.shot-tool.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.shot-color {
+  width: 22px;
+  height: 22px;
+  border: 2px solid var(--border);
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.shot-color.active {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.shot-size {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.shot-size span {
+  border-radius: 50%;
+  background: var(--text);
+}
+
+.shot-size.active {
+  border-color: var(--accent);
+}
+
+.shot-cancel,
+.shot-save {
+  padding: 7px 14px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.shot-cancel {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.shot-save {
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.shot-area {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.shot-canvas {
+  position: relative;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+}
+
+.shot-canvas img,
+.shot-ink {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+}
+
+.shot-ink {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.shot-ink.tool-text {
+  cursor: text;
+}
+
+.shot-ink.tool-eraser {
+  cursor: cell;
+}
+
+.shot-text {
+  position: absolute;
+  min-width: 120px;
+  padding: 0 2px;
+  border: 1px dashed var(--accent);
+  background: rgba(255, 255, 255, 0.08);
+  font-weight: 600;
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  line-height: 1.2;
+  outline: none;
+}

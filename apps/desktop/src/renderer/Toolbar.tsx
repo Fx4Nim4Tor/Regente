@@ -54,6 +54,7 @@ export function Toolbar() {
         {tool('pencil', 'Desenhar', { active: drawing, onClick: () => setTool(drawing ? 'select' : 'pen') })}
         {tool('globe', 'Novo navegador (portal)', { onClick: () => toggle('place-portal'), active: current === 'place-portal' })}
         {tool('phone', 'Celular Android (simulador)', { onClick: () => toggle('place-android'), active: current === 'place-android' })}
+        {tool('camera', 'Print de um item', { onClick: () => setTool(current === 'shot' ? 'select' : 'shot'), active: current === 'shot' })}
       </div>
       {drawing && (
         <div className="subtools" role="toolbar" aria-label="Forma">

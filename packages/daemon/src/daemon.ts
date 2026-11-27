@@ -125,6 +125,8 @@ const ATTACHMENT_SIZE = {
   text: { w: 420, h: 340 },
   other: { w: 280, h: 140 },
 } as const;
+/** Por quanto tempo depois de um comando o agente ainda conta como quem usa o navegador (H10). */
+const PORTAL_USER_LINGER_MS = 5000;
 /** Tamanho de uma pasta de downloads nova no canvas (H8). */
 const FOLDER_SIZE = { w: 300, h: 260 } as const;
 const NOTE_W = 280;
@@ -449,7 +451,7 @@ export class Daemon {
       portals: this.portals,
       attachments: this.attachments,
       folders: this.folders,
-      portalCommand: (portal, command) => this.portalCommand(portal, command),
+      portalCommand: (portal, command, node) => this.portalCommand(portal, command, node),
       noteImagePath: (note, img) => this.noteImagePath(note, img),
       hookContext: (node, event) => this.#portalNotice(node, event),
       androidGuide: (node) => androidGuide(node ? this.#modelOf(node) : null),
@@ -545,10 +547,23 @@ export class Daemon {
     return [androids.length ? androidConnectedNotice(androids) : '', browsers.length ? browserConnectedNotice(browsers) : ''].filter(Boolean).join('\n');
   }
 
-  async portalCommand(portal: string, command: PortalCommand): Promise<PortalReply> {
-    // Roteiros do Android podem ligar o aparelho, esperar textos (`wait`) ou instalar um app.
-    // Roteiros (Android e navegador) podem esperar textos (`wait`), ligar o aparelho ou carregar páginas.
-    const reply = await this.portalBroker.request(portal, command, command.cmd === 'android' ? 180_000 : command.cmd === 'browser' ? 120_000 : 30_000);
+  /**
+   * Agente usando cada navegador agora (H10): a pasta de downloads criada durante o comando dele
+   * nasce ligada a ele também.
+   */
+  #portalUsers = new Map<string, { node: string }>();
+
+  async portalCommand(portal: string, command: PortalCommand, node?: string | null): Promise<PortalReply> {
+    const user = node ? { node } : null;
+    if (user) this.#portalUsers.set(portal, user);
+    let reply: PortalReply;
+    try {
+      // Roteiros (Android e navegador) podem esperar textos (`wait`), ligar o aparelho ou carregar páginas.
+      reply = await this.portalBroker.request(portal, command, command.cmd === 'android' ? 180_000 : command.cmd === 'browser' ? 120_000 : 30_000);
+    } finally {
+      // Fica uns segundos depois: um clique que baixa pode terminar antes de a janela criar a pasta.
+      if (user) setTimeout(() => this.#portalUsers.get(portal) === user && this.#portalUsers.delete(portal), PORTAL_USER_LINGER_MS).unref?.();
+    }
     const save = (b64: string) => {
       const dir = join(runDir(this.root), 'portal-shots');
       mkdirSync(dir, { recursive: true });
@@ -585,8 +600,20 @@ export class Daemon {
     const at = (old && this.#layout.get(old.id)) ?? { x: input.x, y: input.y, ...FOLDER_SIZE };
     const f = this.folders.add({ ws: portal.ws, portal: portal.id, path: input.path });
     this.#layout.set(f.id, at);
+    // Nasce ligada à origem (H10): o navegador e, se um agente estava usando ele, o agente.
+    this.#tryConnect(f.id, portal.id);
+    const user = this.#portalUsers.get(portal.id);
+    if (user) this.#tryConnect(f.id, user.node);
     this.#scheduleSave();
     return f;
+  }
+
+  #tryConnect(a: string, b: string): void {
+    try {
+      if (!this.directory.connected(a, b)) this.connect(a, b);
+    } catch {
+      // agente removido ou de outro workspace: sem ligação
+    }
   }
 
   /** Desenhos por workspace. */

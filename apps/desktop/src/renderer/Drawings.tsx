@@ -62,7 +62,7 @@ export function DrawCapture({ onDraft, onCommit }: { onDraft: (d: UiDrawing | nu
   const drag = useRef<{ id: string; points: number[] } | null>(null);
   const [typing, setTyping] = useState<{ sx: number; sy: number; fx: number; fy: number } | null>(null);
 
-  if (tool === 'select' || isPlaceTool(tool)) return null;
+  if (tool === 'select' || tool === 'shot' || isPlaceTool(tool)) return null;
 
   const at = (e: PointerEvent) => rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
   const shape = (id: string, points: number[]): UiDrawing => {

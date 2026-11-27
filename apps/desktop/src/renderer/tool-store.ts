@@ -1,7 +1,8 @@
 /** Ferramenta ativa do canvas (L6). Esc volta para "selecionar". */
 import { useSyncExternalStore } from 'react';
 
-export type Tool = 'select' | 'pen' | 'arrow' | 'rect' | 'text' | 'place-terminal' | 'place-note' | 'place-portal' | 'place-attachment' | 'place-android';
+/** `shot`: escolhendo o item para o print (H10). */
+export type Tool = 'select' | 'pen' | 'arrow' | 'rect' | 'text' | 'shot' | 'place-terminal' | 'place-note' | 'place-portal' | 'place-attachment' | 'place-android';
 
 let current: Tool = 'select';
 const listeners = new Set<() => void>();

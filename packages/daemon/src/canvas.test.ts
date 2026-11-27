@@ -237,6 +237,42 @@ describe('anexos e portais (C4, C5)', () => {
     expect(e.connections().some(([x, y]) => x === a.id || y === a.id)).toBe(false);
   });
 
+  it('H10: pasta de downloads nasce ligada ao navegador e ao agente que o usava; volta ao reabrir', async () => {
+    root = mkdtempSync(join(tmpdir(), 'regente-pasta-'));
+    const dl = join(root, 'downloads');
+    mkdirSync(dl);
+    const first = await open();
+    const d = first.daemon;
+    const dev = d.addFromPreset({ preset: 'fake', name: 'Dev' });
+    const portal = d.addPortal({ x: 0, y: 0, w: 800, h: 560, url: 'https://exemplo.dev/' });
+    const pair = (a: string, b: string) => d.connections().some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+
+    // Você baixou (nenhum agente usando o navegador): só a ligação com o navegador.
+    const mine = d.addFolder({ portal: portal.id, path: dl, x: 900, y: 0 });
+    expect(pair(mine.id, portal.id)).toBe(true);
+    expect(pair(mine.id, dev.ref.node)).toBe(false);
+
+    // O agente pediu um comando que baixou: a pasta nova (a do mesmo navegador é trocada) liga aos dois.
+    let answer: ((r: { ok: boolean; output: string }) => void) | null = null;
+    const off = d.portalBroker.addSink((req) => {
+      answer = (r) => d.portalBroker.result(req, r);
+    });
+    const running = d.portalCommand(portal.id, { cmd: 'browser', script: 'download "Relatório"' }, dev.ref.node);
+    const theirs = d.addFolder({ portal: portal.id, path: dl, x: 900, y: 0 });
+    answer!({ ok: true, output: 'downloaded' });
+    await running;
+    off();
+    expect(d.folders.all()).toEqual([theirs]);
+    expect(pair(theirs.id, portal.id)).toBe(true);
+    expect(pair(theirs.id, dev.ref.node)).toBe(true);
+    expect(d.layout().nodes[theirs.id]).toEqual({ x: 900, y: 0, w: 300, h: 260 });
+    await close(d);
+
+    const second = await open();
+    expect(second.daemon.folders.all()).toEqual([theirs]);
+    expect(second.daemon.connections()).toHaveLength(2);
+  });
+
   it('modelo não escreve anexo fora da pasta dele', () => {
     const base = { kind: 'regente-workspace', v: 1, name: 'X', color: 0, agents: [], notes: [], connections: [], drawings: [], viewport: null };
     expect(() => parseTemplate(JSON.stringify({ ...base, attachments: [{ ref: 'f1', name: '..\\..\\evil.txt', kind: 'text', data: '' }] }))).toThrow(/nome de arquivo inválido/);

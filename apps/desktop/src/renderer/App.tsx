@@ -31,6 +31,7 @@ import { activePairs, pairKey } from '../shared/model.ts';
 import { ChatPanel, type PairFilter } from './ChatPanel.tsx';
 import { Composer } from './Composer.tsx';
 import { DrawCapture, DrawingLayer } from './Drawings.tsx';
+import { ScreenshotTool } from './Screenshot.tsx';
 import { FloatingEdge } from './Links.tsx';
 import { NoteNode, type NoteFlowNode } from './NoteNode.tsx';
 import { PlaceCapture } from './Placement.tsx';
@@ -779,6 +780,7 @@ function Shell() {
       {pop === 'new' && <NewWorkspace onClose={closePop} />}
       {rail && <WorkspaceRail onNew={() => setPop((p) => (p === 'new' ? null : 'new'))} />}
 
+      <ScreenshotTool />
       <ConfirmDialog />
       <ChatPanel open={chat} filter={filter} onFilter={setFilter} />
       <SkillsSidebar />

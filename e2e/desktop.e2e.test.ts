@@ -864,6 +864,99 @@ describe('janela do Regente', () => {
     }
   });
 
+  it('H10: print de um item: película com os itens acesos, editor com desenho, desfazer e Ctrl+C copia', async () => {
+    const html = `<!doctype html><title>Painel</title><body style="margin:0;background:#16a34a"><h1 style="color:#fff">Controle de ponto</h1></body>`;
+    const server = createServer((_req, res) => res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(html));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const page = await launch();
+      await addNode(page, 'Dev', 'fakeagent');
+      await expect.poll(() => panel(page, 'Dev').getAttribute('data-state'), { timeout: 20_000 }).toBe('idle');
+      const box = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+      await page.click('button[aria-label="Novo navegador (portal)"]');
+      await page.mouse.move(box.w - 700, 90);
+      await page.mouse.down();
+      await page.mouse.move(box.w - 240, 460, { steps: 6 });
+      await page.mouse.up();
+      const portal = page.locator('.portal');
+      await portal.waitFor();
+      await portal.locator('.portal-address input').fill(`127.0.0.1:${port}`);
+      await portal.locator('.portal-address input').press('Enter');
+      await page.waitForTimeout(1500);
+
+      // Esc cancela o seletor.
+      await page.click('button[aria-label="Print de um item"]');
+      await page.locator('.shot-picker').waitFor();
+      await expect.poll(() => page.locator('.shot-target').count()).toBe(2);
+      await page.keyboard.press('Escape');
+      await expect.poll(() => page.locator('.shot-picker').count()).toBe(0);
+
+      // Print do navegador: a página em tamanho real, verde.
+      await page.click('button[aria-label="Print de um item"]');
+      await page.locator('.shot-target[data-kind="portal"]').click();
+      const editor = page.locator('.shot-editor');
+      await editor.waitFor({ timeout: 10_000 });
+      expect(await page.locator('.shot-picker').count()).toBe(0);
+      const img = editor.locator('.shot-canvas img');
+      await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(300);
+      const green = await img.evaluate((i: HTMLImageElement) => {
+        const c = document.createElement('canvas');
+        c.width = i.naturalWidth;
+        c.height = i.naturalHeight;
+        const ctx = c.getContext('2d')!;
+        ctx.drawImage(i, 0, 0);
+        return [...ctx.getImageData(Math.floor(i.naturalWidth / 2), i.naturalHeight - 5, 1, 1).data].slice(0, 3);
+      });
+      expect(green).toEqual([22, 163, 74]);
+
+      // Caneta e seta; Ctrl+Z tira a seta, Ctrl+Y devolve.
+      const ink = (await editor.locator('.shot-ink').boundingBox())!;
+      const draw = async (x0: number, y0: number, x1: number, y1: number) => {
+        await page.mouse.move(ink.x + x0, ink.y + y0);
+        await page.mouse.down();
+        await page.mouse.move(ink.x + x1, ink.y + y1, { steps: 8 });
+        await page.mouse.up();
+      };
+      await draw(40, 40, 160, 90);
+      await editor.locator('.shot-tool', { hasText: 'Seta' }).click();
+      await draw(60, 150, 200, 150);
+      await expect.poll(() => editor.locator('[data-mark]').count()).toBe(2);
+      await page.keyboard.press('Control+Z');
+      await expect.poll(() => editor.locator('[data-mark]').count()).toBe(1);
+      await page.keyboard.press('Control+Y');
+      await expect.poll(() => editor.locator('[data-mark]').count()).toBe(2);
+      // Borracha apaga o traço inteiro.
+      await editor.locator('.shot-tool', { hasText: 'Borracha' }).click();
+      await page.mouse.click(ink.x + 130, ink.y + 150);
+      await expect.poll(() => editor.locator('[data-mark="arrow"]').count()).toBe(0);
+      await shot(page, 'h10-editor');
+
+      // Ctrl+C: copia a imagem editada (do tamanho do print) e fecha.
+      const natural = await img.evaluate((i: HTMLImageElement) => [i.naturalWidth, i.naturalHeight]);
+      await page.keyboard.press('Control+C');
+      await expect.poll(() => page.locator('.shot-editor').count()).toBe(0);
+      const copied = await app!.evaluate(async ({ clipboard, nativeImage }) => {
+        const items = await clipboard.read();
+        if (!items.some((it) => it.types.includes('image/png'))) throw new Error(`tipos na área de transferência: ${JSON.stringify(items.map((it) => it.types))}`);
+        const blob = await items.find((it) => it.types.includes('image/png'))!.getType('image/png');
+        const s = nativeImage.createFromBuffer(Buffer.from(await (blob as Blob).arrayBuffer())).getSize();
+        return [s.width, s.height];
+      });
+      expect(copied).toEqual(natural);
+
+      // Print do terminal: o pedaço da janela, editor abre e Cancelar fecha.
+      await page.click('button[aria-label="Print de um item"]');
+      await page.locator('.shot-target[data-kind="terminal"]').click();
+      await editor.waitFor({ timeout: 10_000 });
+      await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(100);
+      await editor.locator('.shot-cancel').click();
+      await expect.poll(() => page.locator('.shot-editor').count()).toBe(0);
+    } finally {
+      server.close();
+    }
+  });
+
   it('H8: o agente baixa pelo navegador; a pasta (pedida no primeiro download) aparece no canvas, ligável a outro agente', async () => {
     const csv = 'nome;horas\nAna;8\n';
     const html = `<!doctype html><title>Relatórios</title><a href="/relatorio.pdf">Baixar relatório</a> <a href="/dados.csv">Baixar dados</a>`;
@@ -911,6 +1004,8 @@ describe('janela do Regente', () => {
       expect(fb0.x - (nb.x + nb.width)).toBeLessThan(80);
       expect(Math.abs(fb0.y - nb.y)).toBeLessThan(2);
       await expect.poll(() => folder.locator('.folder-file-name').allInnerTexts()).toEqual(['relatorio.pdf']);
+      // Nasce ligada ao navegador de origem (H10); aqui o download veio da janela, sem agente.
+      await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);
       expect(await folder.locator('.folder-sub').innerText()).toBe('Downloads de Relatórios');
       // Um clique comum (seu ou do agente) que baixa vai para a mesma pasta, sem perguntar de novo.
       expect((await exec('click "Baixar dados"')).output).toContain(`! downloaded "dados.csv" (1 KB) → ${join(dl, 'dados.csv')}`);
@@ -924,7 +1019,7 @@ describe('janela do Regente', () => {
       await settle(page);
       const h = (await panel(page, 'Sh').locator('.react-flow__handle-right').boundingBox())!;
       const fb = (await folder.boundingBox())!;
-      for (let attempt = 0; attempt < 2 && (await page.locator('.react-flow__edge.link').count()) === 0; attempt++) {
+      for (let attempt = 0; attempt < 2 && (await page.locator('.react-flow__edge.link').count()) < 2; attempt++) {
         await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
         await page.mouse.down();
         await page.mouse.move(fb.x + fb.width / 2, fb.y + fb.height / 2, { steps: 14 });
@@ -932,7 +1027,7 @@ describe('janela do Regente', () => {
         await page.mouse.up();
         await page.waitForTimeout(500);
       }
-      await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);
+      await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(2);
       await term(page, 'Sh').click();
       await page.keyboard.insertText('regente folder; regente folder read dados.csv; regente folder read relatorio.pdf');
       await page.keyboard.press('Enter');
@@ -951,7 +1046,7 @@ describe('janela do Regente', () => {
       page = await launch(true, { REGENTE_TEST_DOWNLOAD_DIR: dl });
       await page.locator('.folder').waitFor({ timeout: 20_000 });
       await expect.poll(() => page.locator('.folder .folder-file-name').count()).toBe(3);
-      await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);
+      await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(2);
     } finally {
       server.close();
       rmSync(dl, { recursive: true, force: true });

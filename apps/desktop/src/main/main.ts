@@ -10,7 +10,7 @@ import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, delimiter, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, net, protocol, session, shell, webContents, type IpcMainInvokeEvent } from 'electron';
+import { BrowserWindow, ClipboardItem, Menu, app, clipboard, dialog, ipcMain, nativeImage, net, protocol, session, shell, webContents, type IpcMainInvokeEvent } from 'electron';
 import { AttachmentId, PORTAL_DEVICES, WorkspaceId, type PortalDevice } from '@regente/protocol';
 import { TEMPLATE_MAX_BYTES, regenteHome } from '@regente/storage';
 import { DaemonSupervisor } from './daemon-process.ts';
@@ -430,6 +430,19 @@ if (!app.requestSingleInstanceLock()) {
       const target = name === null ? (isAbsolute(dir) ? dir : null) : fileIn(dir, name);
       if (!target || !existsSync(target)) return 'arquivo não encontrado';
       return shell.openPath(target);
+    });
+    // Print editado (H10): para a área de transferência (só da janela do app; até 60 MB).
+    ipcMain.handle('regente:copy-image', async (e, dataUrl: unknown) => {
+      if (!fromApp(e) || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,') || dataUrl.length > 60 * 1024 * 1024) return false;
+      if (nativeImage.createFromDataURL(dataUrl).isEmpty()) return false;
+      const png = Buffer.from(dataUrl.slice('data:image/png;base64,'.length), 'base64');
+      // Outro programa pode estar segurando a área de transferência: confere e tenta de novo.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await clipboard.write([new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) })]).catch(() => {});
+        if (await clipboard.has('image/png').catch(() => false)) return true;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      return false;
     });
     ipcMain.handle('regente:portal-capture', async (e, id: unknown) => {
       const wc = portalContents(e, id);

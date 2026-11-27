@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('regente', {
   /** Portal (H3): layout preso no tamanho do nó, desenhado na escala do zoom do workspace. */
   setPortalView: (id: number, width: number, height: number, scale: number): Promise<boolean> => ipcRenderer.invoke('regente:portal-view', id, width, height, scale),
   /** Downloads (H8): pasta de cada navegador; listar e abrir os arquivos de uma pasta. */
+  /** Print (H10): a imagem editada vai para a área de transferência. */
+  copyImage: (dataUrl: string): Promise<boolean> => ipcRenderer.invoke('regente:copy-image', dataUrl),
   setPortalDownloads: (id: number, dir: string | null): Promise<boolean> => ipcRenderer.invoke('regente:portal-downloads', id, dir),
   folderList: (dir: string): Promise<Array<{ name: string; size: number; mtime: number }> | null> => ipcRenderer.invoke('regente:folder-list', dir),
   folderOpen: (dir: string, name: string | null): Promise<string> => ipcRenderer.invoke('regente:folder-open', dir, name),
