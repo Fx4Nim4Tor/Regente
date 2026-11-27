@@ -29,6 +29,30 @@ export interface AndroidPerfInfo {
   fallback: string | null;
 }
 
+/** Aparelho Android na lista (G3). */
+export interface AvdEntry {
+  name: string;
+  api: number | null;
+  recommended: boolean;
+  warning: string | null;
+}
+
+export interface InstallProgress {
+  phase: 'download' | 'verify' | 'extract' | 'done';
+  done: number;
+  total: number;
+}
+
+/** Situação do Android 14 do Regente (G3). */
+export interface PhoneSetup {
+  sdk: boolean;
+  installed: boolean;
+  exists: boolean;
+  sizeMb: number | null;
+  license: { id: string; text: string; accepted: boolean } | null;
+  installing: InstallProgress | null;
+}
+
 /** Eventos do processo principal sobre um portal (G1), pelo id do webContents. */
 export type PortalEvent =
   | { kind: 'find'; wc: number }
@@ -58,7 +82,11 @@ declare global {
       };
       /** Simulador Android (D5). */
       android: {
-        list(): Promise<{ sdk: string | null; avds: string[] }>;
+        list(): Promise<{ sdk: string | null; avds: string[]; devices: AvdEntry[] }>;
+        setup(): Promise<PhoneSetup>;
+        install(accept: boolean): Promise<string>;
+        warming(avd: string): Promise<boolean>;
+        onProgress(fn: (p: InstallProgress) => void): () => void;
         info(avd: string): Promise<{ boot: 'running' | 'ready' | 'none' | 'changed'; poster: string | null }>;
         perf(avd: string): Promise<AndroidPerfInfo>;
         perf(avd: string, set: AndroidPerf): Promise<{ restarted: boolean }>;

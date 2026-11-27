@@ -34,7 +34,16 @@ contextBridge.exposeInMainWorld('regente', {
   },
   /** Simulador Android (D5). */
   android: {
-    list: (): Promise<{ sdk: string | null; avds: string[] }> => ipcRenderer.invoke('regente:android-list'),
+    list: (): Promise<unknown> => ipcRenderer.invoke('regente:android-list'),
+    /** Android 14 do Regente (G3). */
+    setup: (): Promise<unknown> => ipcRenderer.invoke('regente:android-setup'),
+    install: (accept: boolean): Promise<string> => ipcRenderer.invoke('regente:android-install', accept),
+    warming: (avd: string): Promise<boolean> => ipcRenderer.invoke('regente:android-warming', avd),
+    onProgress: (fn: (p: unknown) => void): (() => void) => {
+      const h = (_e: unknown, p: unknown) => fn(p);
+      ipcRenderer.on('regente:android-progress', h);
+      return () => ipcRenderer.removeListener('regente:android-progress', h);
+    },
     info: (avd: string): Promise<{ boot: 'running' | 'ready' | 'none' | 'changed'; poster: string | null }> => ipcRenderer.invoke('regente:android-info', avd),
     /** Desempenho (F1): sem `set` lê; com `set` grava e reinicia o aparelho se preciso. */
     perf: (avd: string, set?: { ramMb: number; cores: number; gpu: 'host' | 'auto' }): Promise<unknown> => ipcRenderer.invoke('regente:android-perf', avd, set),

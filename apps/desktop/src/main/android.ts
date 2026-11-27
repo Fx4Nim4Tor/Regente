@@ -12,7 +12,7 @@
  * pelo console do emulador (`kill`, que guarda o estado para o próximo boot rápido).
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import * as grpc from '@grpc/grpc-js';
@@ -21,13 +21,48 @@ import { nativeImage } from 'electron';
 import { Adb } from './android/adb.ts';
 import { DeviceAgent, type UiDump } from './android/agent.ts';
 import { DeviceSession, runScript, type Device } from './android/commands.ts';
-import { alive, consoleCommand, killTree, listAvds, runningEmulators, sdkDir } from './android/emulator.ts';
+import { alive, consoleCommand, killTree, listAvds, parseIni, runningEmulators, sdkDir } from './android/emulator.ts';
+import { REGENTE_PHONE, WARM_MARK, createPhone, phoneExists } from './android/avd-create.ts';
+import { acceptLicense, fetchImageInfo, imageInstalled, installImage, licenseAccepted, type ImageInfo, type InstallProgress } from './android/sdk-images.ts';
 import { RAM_CHOICES, CORE_CHOICES, gpuInUse, isSoftwareGpu, loadPerf, perfArgs, perfLimits, quickBoot, savePerf, type AndroidPerf, type PerfLimits } from './android/perf.ts';
 
 export { sdkDir };
 export type { AndroidPerf };
 
 const BOOT_TIMEOUT_MS = 300_000;
+/** Tela ao vivo: no máximo ~30 quadros por segundo para a janela (G3). */
+const FRAME_MS = 33;
+/** Aquecimento do primeiro boot: espera a carga do aparelho baixar, por até este tempo. */
+const WARMUP_MAX_MS = 12 * 60_000;
+
+/** Um aparelho na lista, com a versão do Android (G3). */
+export interface AvdEntry {
+  name: string;
+  /** Nível da API (34 = Android 14), se der para ler do `config.ini`. */
+  api: number | null;
+  /** O aparelho do Regente (Android 14 com Play Store). */
+  recommended: boolean;
+  /** Aviso de compatibilidade (Android novo demais para muitos apps). */
+  warning: string | null;
+}
+
+/** Nome comercial da versão do Android pela API. */
+export function androidVersion(api: number | null): string {
+  const names: Record<number, string> = { 29: '10', 30: '11', 31: '12', 32: '12L', 33: '13', 34: '14', 35: '15', 36: '16', 37: '17' };
+  return api === null ? '?' : (names[api] ?? `API ${api}`);
+}
+
+/** Situação do Android 14 do Regente: imagem instalada, aparelho criado, licença. */
+export interface PhoneSetup {
+  sdk: boolean;
+  installed: boolean;
+  exists: boolean;
+  /** Tamanho do download (MB), se a imagem falta. */
+  sizeMb: number | null;
+  license: { id: string; text: string; accepted: boolean } | null;
+  /** Instalação em curso agora. */
+  installing: InstallProgress | null;
+}
 const EXE = process.platform === 'win32' ? '.exe' : '';
 /** Sem nó no canvas por este tempo, o aparelho é desligado (salvando o estado). */
 const IDLE_SHUTDOWN_MS = 120_000;
@@ -281,10 +316,119 @@ export class AndroidManager {
     return this.#sdk !== null;
   }
 
-  /** Aparelhos virtuais (AVDs) criados no Android Studio, lidos dos arquivos (instantâneo). */
-  list(): { sdk: string | null; avds: string[] } {
-    if (!this.#sdk) return { sdk: null, avds: [] };
-    return { sdk: this.#sdk, avds: listAvds().map((a) => a.name) };
+  /**
+   * Aparelhos virtuais (AVDs), lidos dos arquivos (instantâneo). O Regente Phone vem primeiro; os de
+   * Android novo demais (API 35+) levam um aviso de compatibilidade.
+   */
+  list(): { sdk: string | null; avds: string[]; devices: AvdEntry[] } {
+    if (!this.#sdk) return { sdk: null, avds: [], devices: [] };
+    const devices = listAvds().map((a): AvdEntry => {
+      let api: number | null = null;
+      try {
+        const cfg = parseIni(readFileSync(join(a.dir, 'config.ini'), 'utf8'));
+        const m = (cfg['target'] ?? cfg['image.sysdir.1'] ?? '').match(/android-(\d+)/);
+        api = m ? Number(m[1]) : null;
+      } catch {
+        // sem versão
+      }
+      const recommended = a.name === REGENTE_PHONE;
+      const warning = api !== null && api >= 35 ? `Android ${androidVersion(api)} é novo demais: muitos apps ainda não são compatíveis. Use o Regente Phone (Android 14) para testar apps.` : null;
+      return { name: a.name, api, recommended, warning };
+    });
+    devices.sort((x, y) => Number(y.recommended) - Number(x.recommended) || x.name.localeCompare(y.name));
+    return { sdk: this.#sdk, avds: devices.map((d) => d.name), devices };
+  }
+
+  #image: ImageInfo | null = null;
+  #installing: InstallProgress | null = null;
+  #installJob: Promise<string> | null = null;
+
+  /** Situação do Android 14 (G3). Consulta o índice do Google só quando a imagem falta. */
+  async phoneSetup(): Promise<PhoneSetup> {
+    const sdk = this.#sdk;
+    if (!sdk) return { sdk: false, installed: false, exists: false, sizeMb: null, license: null, installing: null };
+    const installed = imageInstalled(sdk);
+    const exists = phoneExists();
+    if (installed) return { sdk: true, installed, exists, sizeMb: null, license: null, installing: this.#installing };
+    this.#image ??= await fetchImageInfo();
+    const img = this.#image;
+    return {
+      sdk: true,
+      installed,
+      exists,
+      sizeMb: Math.round(img.size / 1048576),
+      license: { id: img.licenseId, text: img.licenseText, accepted: licenseAccepted(sdk, img.licenseId, img.licenseText) },
+      installing: this.#installing,
+    };
+  }
+
+  /**
+   * Instala o Android 14 e cria o Regente Phone (G3). `accept`: você aceitou a licença agora na
+   * tela (sem isso, só segue se ela já estava aceita no SDK). Devolve o nome do aparelho.
+   */
+  installPhone(accept: boolean, onProgress: (p: InstallProgress) => void): Promise<string> {
+    if (this.#installJob) return this.#installJob;
+    const sdk = this.#sdk;
+    if (!sdk) return Promise.reject(new Error('Android SDK não encontrado (instale o Android Studio)'));
+    this.#installJob = (async () => {
+      try {
+        if (!imageInstalled(sdk)) {
+          this.#image ??= await fetchImageInfo();
+          const img = this.#image;
+          if (accept) acceptLicense(sdk, img.licenseId, img.licenseText);
+          if (!licenseAccepted(sdk, img.licenseId, img.licenseText)) throw new Error('aceite a licença do Android SDK para baixar o Android 14');
+          this.#log(`instalando Android 14 (${Math.round(img.size / 1048576)} MB) de ${img.url}`);
+          await installImage(sdk, img, (p) => {
+            this.#installing = p;
+            onProgress(p);
+          });
+        }
+        createPhone();
+        this.#log(`${REGENTE_PHONE}: aparelho criado`);
+        onProgress({ phase: 'done', done: 1, total: 1 });
+        return REGENTE_PHONE;
+      } finally {
+        this.#installing = null;
+        this.#installJob = null;
+      }
+    })();
+    return this.#installJob;
+  }
+
+  /** Aparelhos no primeiro boot (aquecimento em curso), para o nó avisar. */
+  #warming = new Set<string>();
+
+  warming(avd: string): boolean {
+    return this.#warming.has(avd);
+  }
+
+  /**
+   * Primeiro boot do Regente Phone (G3): o Play Services se atualiza e o Android compila apps em
+   * segundo plano por minutos, e é aí que aparecem os "não está respondendo". O aparelho já fica
+   * usável; o nó avisa "preparando" até a carga baixar, e as animações ficam em 0,5 (continua
+   * parecendo um celular e alivia o vídeo).
+   */
+  async #warmup(avd: string, dir: string): Promise<void> {
+    if (this.#warming.has(avd)) return;
+    this.#warming.add(avd);
+    const t0 = Date.now();
+    try {
+      await this.shell(avd, 'settings put global window_animation_scale 0.5; settings put global transition_animation_scale 0.5; settings put global animator_duration_scale 0.5', 20_000);
+      let calm = 0;
+      while (Date.now() - t0 < WARMUP_MAX_MS && this.#emus.get(avd) && calm < 3) {
+        await new Promise((r) => setTimeout(r, 10_000));
+        const load = Number((await this.shell(avd, 'cat /proc/loadavg', 10_000).catch(() => '9')).split(/\s+/)[0]);
+        calm = load < 1.5 ? calm + 1 : 0;
+      }
+      if (!this.#emus.get(avd)) return;
+      const anr = await this.shell(avd, 'logcat -d -b events -s am_anr 2>/dev/null | grep -c am_anr', 15_000).catch(() => '?');
+      writeFileSync(join(dir, WARM_MARK), `${new Date().toISOString()} ${Math.round((Date.now() - t0) / 1000)} s, ANRs no boot: ${anr.trim()}\n`);
+      this.#log(`${avd}: aquecimento do primeiro boot terminou em ${Math.round((Date.now() - t0) / 1000)} s (ANRs: ${anr.trim()})`);
+    } catch (e) {
+      this.#log(`${avd}: aquecimento interrompido: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      this.#warming.delete(avd);
+    }
   }
 
   /**
@@ -453,6 +597,8 @@ export class AndroidManager {
       // de bloqueio e mantém acesa enquanto está "na tomada" (o emulador sempre está).
       void this.shell(avd, 'input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; svc power stayon true', 15_000).catch((e: unknown) => this.#log(`não consegui acordar a tela: ${e instanceof Error ? e.message : String(e)}`));
       void this.#retryOffline(emu, () => this.#agent(emu).dump(0)).catch((e: unknown) => this.#log(`primeira leitura falhou: ${e instanceof Error ? e.message : String(e)}`));
+      // Primeiro boot do aparelho do Regente: aquecimento (G3).
+      if (avd === REGENTE_PHONE && dir && !existsSync(join(dir, WARM_MARK))) void this.#warmup(avd, dir);
     }
     return emu.lcd;
   }
@@ -504,7 +650,26 @@ export class AndroidManager {
       width: Math.max(64, Math.round(width)),
       height: Math.max(64, Math.round(height)),
     });
-    s.on('data', (img) => send({ view, width: img.format.width, height: img.format.height, data: new Uint8Array(img.image.buffer, img.image.byteOffset, img.image.byteLength) }));
+    // No máximo um quadro a cada FRAME_MS (G3): os do meio são trocados pelo mais novo, e o último
+    // sempre chega (a tela parada não fica com um quadro velho).
+    let last = 0;
+    let pending: AndroidFrame | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const flush = () => {
+      timer = null;
+      if (!pending) return;
+      last = Date.now();
+      const f = pending;
+      pending = null;
+      send(f);
+    };
+    s.on('data', (img) => {
+      pending = { view, width: img.format.width, height: img.format.height, data: new Uint8Array(img.image.buffer, img.image.byteOffset, img.image.byteLength) };
+      const wait = FRAME_MS - (Date.now() - last);
+      if (wait <= 0) flush();
+      else timer ??= setTimeout(flush, wait);
+    });
+    s.on('close', () => timer && clearTimeout(timer));
     s.on('error', () => {});
     Object.assign(s, { avd });
     this.#streams.set(view, s as grpc.ClientReadableStream<unknown>);

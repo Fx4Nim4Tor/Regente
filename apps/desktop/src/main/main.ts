@@ -282,6 +282,23 @@ if (!app.requestSingleInstanceLock()) {
       if (!fromApp(e)) throw new Error('origem recusada');
       return android.list();
     });
+    // Android 14 do Regente (G3): situação, instalação (com o aceite da licença feito por você na
+    // tela) e aquecimento do primeiro boot.
+    ipcMain.handle('regente:android-setup', (e) => {
+      if (!fromApp(e)) throw new Error('origem recusada');
+      return android.phoneSetup();
+    });
+    ipcMain.handle('regente:android-install', (e, accept: unknown) => {
+      if (!fromApp(e)) throw new Error('origem recusada');
+      const target = e.sender;
+      return android.installPhone(accept === true, (p) => {
+        if (!target.isDestroyed()) target.send('regente:android-progress', p);
+      });
+    });
+    ipcMain.handle('regente:android-warming', (e, avd: unknown) => {
+      if (!fromApp(e) || typeof avd !== 'string') throw new Error('pedido inválido');
+      return android.warming(avd);
+    });
     ipcMain.handle('regente:android-info', (e, avd: unknown) => {
       if (!fromApp(e) || typeof avd !== 'string') throw new Error('pedido inválido');
       return android.info(avd);

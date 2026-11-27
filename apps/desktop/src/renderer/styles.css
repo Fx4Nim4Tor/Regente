@@ -2247,6 +2247,82 @@ button.danger-solid:hover:not(:disabled) {
   font-size: 12px;
 }
 
+/* Android 14 do Regente (G3): instalar, licença, progresso, avisos. */
+.android-setup {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+}
+
+.android-setup progress {
+  width: 100%;
+}
+
+.android-setup-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.android-setup-note.small {
+  font-size: 11px;
+}
+
+.android-pick:has(.android-license) {
+  max-width: 340px;
+}
+
+.android-license-text {
+  max-height: 260px;
+  overflow: auto;
+  margin: 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  font-size: 11px;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.android-pick .android-agree {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.android-compat {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, #e0a100 16%, transparent);
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+}
+
+.android-warm {
+  position: absolute;
+  z-index: 1;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 86%;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgb(0 0 0 / 70%);
+  color: #f1f1f5;
+  font-size: 11.5px;
+  text-align: center;
+  pointer-events: none;
+}
+
 .android-msg {
   margin: 16px;
   font-size: 13px;

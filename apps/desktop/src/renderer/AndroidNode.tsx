@@ -13,7 +13,110 @@ import { ask } from './Confirm.tsx';
 import { Icon } from './Icon.tsx';
 import { ConnHandles } from './Links.tsx';
 import type { PortalFlowNode } from './PortalNode.tsx';
-import { session, useSession, type AndroidPerf, type AndroidPerfInfo } from './session.ts';
+import { session, useSession, type AndroidPerf, type AndroidPerfInfo, type AvdEntry, type InstallProgress, type PhoneSetup } from './session.ts';
+
+const VERSIONS: Record<number, string> = { 29: '10', 30: '11', 31: '12', 32: '12L', 33: '13', 34: '14', 35: '15', 36: '16', 37: '17' };
+
+function deviceLabel(a: AvdEntry): string {
+  const v = a.api === null ? '' : ` · Android ${VERSIONS[a.api] ?? `API ${a.api}`}`;
+  return `${a.name.replace(/_/g, ' ')}${v}${a.recommended ? ' (recomendado)' : ''}`;
+}
+
+const mb = (bytes: number) => Math.round(bytes / 1048576);
+
+/**
+ * Android 14 com Play Store (G3): o aparelho recomendado para testar apps. Se falta, oferece baixar
+ * a imagem oficial do Google (a licença do Android SDK aparece antes, para você aceitar) e cria o
+ * "Regente Phone".
+ */
+function PhoneSetupCard({ onReady }: { onReady: (avd: string) => void }) {
+  const [setup, setSetup] = useState<PhoneSetup | null>(null);
+  const [err, setErr] = useState('');
+  const [license, setLicense] = useState(false);
+  const [agreed, setAgreed] = useState(false);
+  const [progress, setProgress] = useState<InstallProgress | null>(null);
+  useEffect(() => {
+    window.regente.android
+      .setup()
+      .then((s) => {
+        setSetup(s);
+        if (s.installing) setProgress(s.installing);
+      })
+      .catch((e: Error) => setErr(`não consegui consultar o Android 14: ${e.message}`));
+    return window.regente.android.onProgress(setProgress);
+  }, []);
+  if (err) return <p className="android-msg error">{err}</p>;
+  if (!setup) return <span className="android-setup-note">Conferindo o Android 14…</span>;
+  if (!setup.sdk || (setup.installed && setup.exists)) return null;
+  const install = (accept: boolean) => {
+    setErr('');
+    setLicense(false);
+    setProgress({ phase: 'download', done: 0, total: (setup.sizeMb ?? 0) * 1048576 });
+    window.regente.android
+      .install(accept)
+      .then((avd) => onReady(avd))
+      .catch((e: Error) => {
+        setProgress(null);
+        setErr(e.message);
+      });
+  };
+  if (progress) {
+    const pct = progress.total ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : 0;
+    return (
+      <div className="android-setup" role="status">
+        <strong>Instalando o Android 14</strong>
+        <progress max={100} value={progress.phase === 'download' ? pct : undefined} />
+        <span className="android-setup-note">
+          {progress.phase === 'download'
+            ? `Baixando do Google: ${mb(progress.done)} de ${mb(progress.total)} MB`
+            : progress.phase === 'verify'
+              ? 'Conferindo o arquivo (SHA-1)…'
+              : progress.phase === 'extract'
+                ? 'Descompactando…'
+                : 'Criando o Regente Phone…'}
+        </span>
+      </div>
+    );
+  }
+  if (license && setup.license) {
+    return (
+      <div className="android-setup android-license">
+        <strong>Licença do Android SDK</strong>
+        <span className="android-setup-note">Para baixar a imagem do Google, leia e aceite a licença (a mesma do SDK Manager do Android Studio).</span>
+        <pre className="android-license-text" tabIndex={0}>
+          {setup.license.text}
+        </pre>
+        <label className="android-agree">
+          <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} /> Li e aceito a licença
+        </label>
+        <div className="row end">
+          <button type="button" onClick={() => setLicense(false)}>
+            Cancelar
+          </button>
+          <button type="button" className="primary android-license-accept" disabled={!agreed} onClick={() => install(true)}>
+            Aceitar e baixar
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="android-setup">
+      <strong>Android 14 com Play Store</strong>
+      <span className="android-setup-note">
+        Recomendado para testar apps: a maioria dos apps roda nele. {setup.installed ? 'A imagem já está instalada.' : `Download de ${setup.sizeMb ?? '?'} MB do Google.`}
+      </span>
+      <button
+        type="button"
+        className="primary android-install"
+        onClick={() => (setup.installed || setup.license?.accepted ? install(false) : setLicense(true))}
+      >
+        {setup.installed ? 'Criar o Regente Phone' : 'Instalar Android 14'}
+      </button>
+      {!setup.installed && <span className="android-setup-note small">Ou pelo Android Studio: SDK Manager → Android 14 → Google Play Intel x86_64 Atom System Image.</span>}
+    </div>
+  );
+}
 
 const gb = (mb: number) => `${Number.isInteger(mb / 1024) ? mb / 1024 : (mb / 1024).toFixed(1)} GB`;
 
@@ -142,7 +245,7 @@ export function AndroidNode({ data, selected, width, height }: NodeProps<PortalF
   const { workspaces } = useSession();
   const remote = workspaces.find((w) => w.id === p.ws)?.remote;
   const [status, setStatus] = useState<Status>(p.avd ? { kind: 'booting' } : { kind: 'pick' });
-  const [avds, setAvds] = useState<string[] | null>(null);
+  const [avds, setAvds] = useState<AvdEntry[] | null>(null);
   const [choice, setChoice] = useState('');
   const [lcd, setLcd] = useState({ width: 1080, height: 2400 });
   const [boot, setBoot] = useState<{ boot: 'running' | 'ready' | 'none' | 'changed'; poster: string | null } | null>(null);
@@ -165,8 +268,8 @@ export function AndroidNode({ data, selected, width, height }: NodeProps<PortalF
     void window.regente.android
       .list()
       .then((r) => {
-        setAvds(r.avds);
-        setChoice(r.avds[0] ?? '');
+        setAvds(r.devices);
+        setChoice(r.devices[0]?.name ?? '');
         if (!r.sdk) setStatus({ kind: 'error', message: 'Android SDK não encontrado. Instale o Android Studio e crie um aparelho virtual (Device Manager).' });
       })
       .catch((e: Error) => setStatus({ kind: 'error', message: e.message }));
@@ -305,10 +408,30 @@ export function AndroidNode({ data, selected, width, height }: NodeProps<PortalF
       })
       .catch((e: Error) => setStatus({ kind: 'error', message: e.message }));
   };
+  const pick = (avd: string) =>
+    session.request('portal.update', { portal: p.id, avd, title: `Android · ${avd.replace(/_/g, ' ')}` }).catch((e: Error) => session.say(`não consegui escolher o aparelho: ${e.message}`));
   const choose = () => {
-    if (!choice) return;
-    session.request('portal.update', { portal: p.id, avd: choice, title: `Android · ${choice.replace(/_/g, ' ')}` }).catch((e: Error) => session.say(`não consegui escolher o aparelho: ${e.message}`));
+    if (choice) void pick(choice);
   };
+
+  // Primeiro uso do Regente Phone: avisa enquanto o Android termina de se preparar (G3).
+  const [warming, setWarming] = useState(false);
+  useEffect(() => {
+    if (status.kind !== 'on' || !p.avd || remote) return undefined;
+    const avd = p.avd;
+    let alive = true;
+    const check = () =>
+      void window.regente.android
+        .warming(avd)
+        .then((w) => alive && setWarming(w))
+        .catch(() => {});
+    check();
+    const t = setInterval(check, 5000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [status.kind, p.avd, remote]);
 
   return (
     <>
@@ -356,22 +479,24 @@ export function AndroidNode({ data, selected, width, height }: NodeProps<PortalF
           ) : status.kind === 'pick' ? (
             <div className="android-pick">
               <Icon name="phone" size={28} />
+              <PhoneSetupCard onReady={(avd) => pick(avd)} />
               {avds === null ? (
                 <span>Procurando aparelhos…</span>
               ) : avds.length === 0 ? (
-                <span>Nenhum aparelho virtual. Crie um no Android Studio (Device Manager).</span>
+                <span>Nenhum outro aparelho virtual.</span>
               ) : (
                 <>
                   <label>
                     Aparelho
                     <select className="android-avd" value={choice} onChange={(e) => setChoice(e.target.value)}>
                       {avds.map((a) => (
-                        <option key={a} value={a}>
-                          {a.replace(/_/g, ' ')}
+                        <option key={a.name} value={a.name}>
+                          {deviceLabel(a)}
                         </option>
                       ))}
                     </select>
                   </label>
+                  {avds.find((a) => a.name === choice)?.warning && <p className="android-compat">{avds.find((a) => a.name === choice)!.warning}</p>}
                   <button type="button" className="primary android-start" onClick={choose}>
                     Ligar
                   </button>
@@ -393,6 +518,11 @@ export function AndroidNode({ data, selected, width, height }: NodeProps<PortalF
                         : 'Ligando o Android…'}
                   </span>
                 </>
+              )}
+              {status.kind === 'on' && warming && (
+                <span className="android-warm" role="status" title="O Play Services se atualiza e o Android prepara os apps no primeiro uso; depois disso o aparelho fica leve.">
+                  Preparando o aparelho (primeiro uso): pode ficar lento por alguns minutos
+                </span>
               )}
               <canvas
                 ref={canvas}

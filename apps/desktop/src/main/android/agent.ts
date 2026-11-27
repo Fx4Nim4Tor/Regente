@@ -72,6 +72,9 @@ function freePort(): Promise<number> {
   });
 }
 
+/** Ajudante sem uso por este tempo é encerrado (G3). */
+export const AGENT_IDLE_MS = 120_000;
+
 export class DeviceAgent {
   readonly #adb: Adb;
   readonly #serial: string;
@@ -85,12 +88,31 @@ export class DeviceAgent {
   /** O ajudante falhou ao subir: usa o `uiautomator` por um tempo e depois tenta de novo. */
   #broken: string | null = null;
   #brokenAt = 0;
+  /**
+   * Sem pedidos por {@link AGENT_IDLE_MS}, o ajudante é encerrado (G3): com ele conectado, a
+   * acessibilidade fica ligada e todo app do aparelho trabalha mais. O próximo pedido o sobe de
+   * novo (~1 s; o `.dex` já está no aparelho).
+   */
+  #idle: ReturnType<typeof setTimeout> | null = null;
+  readonly #idleMs: number;
 
-  constructor(adb: Adb, serial: string, dexPath: string, log: (line: string) => void = () => {}) {
+  constructor(adb: Adb, serial: string, dexPath: string, log: (line: string) => void = () => {}, idleMs = AGENT_IDLE_MS) {
     this.#adb = adb;
     this.#serial = serial;
     this.#dex = dexPath;
     this.#log = log;
+    this.#idleMs = idleMs;
+  }
+
+  #armIdle(): void {
+    if (this.#idle) clearTimeout(this.#idle);
+    this.#idle = setTimeout(() => {
+      this.#idle = null;
+      if (this.#pending.length) return this.#armIdle();
+      if (this.#sock) this.#log(`ajudante do Android encerrado em ${this.#serial} (sem uso)`);
+      this.close();
+    }, this.#idleMs);
+    this.#idle.unref?.();
   }
 
   /** Marca o momento de uma ação; `dump(..., changeMs)` depois espera a tela reagir a ela. */
@@ -158,6 +180,8 @@ export class DeviceAgent {
   }
 
   close(): void {
+    if (this.#idle) clearTimeout(this.#idle);
+    this.#idle = null;
     this.#sock?.destroy();
     this.#sock = null;
     this.#shell?.sock.destroy();
@@ -257,6 +281,7 @@ export class DeviceAgent {
           reject(e);
         },
       });
+      this.#armIdle();
       sock.write(JSON.stringify(req) + '\n');
     });
   }
