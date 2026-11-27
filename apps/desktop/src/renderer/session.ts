@@ -74,6 +74,7 @@ declare global {
       openAttachment(ws: string, id: string, name: string): Promise<string>;
       setPortalDevice(id: number, device: string, landscape: boolean, reload?: boolean): Promise<boolean>;
       setPortalView(id: number, width: number, height: number, scale: number): Promise<boolean>;
+      captureRegion(x: number, y: number, width: number, height: number): Promise<string | null>;
       browserExec(id: number, script: string, quiet: boolean): Promise<{ ok: boolean; output: string }>;
       /** Portal (G1). */
       portal: {

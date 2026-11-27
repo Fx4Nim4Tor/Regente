@@ -394,6 +394,15 @@ if (!app.requestSingleInstanceLock()) {
       if (!wc) throw new Error('portal não encontrado');
       return (await wc.capturePage()).toPNG().toString('base64');
     });
+    // Pedaço da janela do Regente como imagem (H5): cobre um portal enquanto o zoom assenta. É uma
+    // cópia da janela, não da página: capturar o próprio `<webview>` faz o Chromium redimensioná-lo.
+    ipcMain.handle('regente:capture-region', async (e, x: unknown, y: unknown, width: unknown, height: unknown) => {
+      if (!fromApp(e) || !win) return null;
+      const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : NaN);
+      const rect = { x: n(x), y: n(y), width: n(width), height: n(height) };
+      if (Object.values(rect).some(Number.isNaN) || rect.width < 1 || rect.height < 1 || rect.width > 10_000 || rect.height > 10_000) return null;
+      return (await win.webContents.capturePage(rect)).toDataURL();
+    });
     // Layout da página preso no tamanho do nó; o zoom do workspace só muda a escala (H3).
     ipcMain.handle('regente:portal-view', async (e, id: unknown, width: unknown, height: unknown, scale: unknown) => {
       const wc = portalContents(e, id);

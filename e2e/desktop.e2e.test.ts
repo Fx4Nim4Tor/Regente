@@ -873,6 +873,10 @@ describe('janela do Regente', () => {
         }
       };
       await wheel(5, 120);
+      // Sem piscar (H5): ao assentar, uma cópia da tela cobre o portal enquanto a escala nova chega, e
+      // sai sozinha quando a página já desenhou nela.
+      await expect.poll(() => page.locator('.portal-cover').count(), { timeout: 3000, interval: 20 }).toBe(1);
+      await expect.poll(() => page.locator('.portal-cover').count(), { timeout: 3000 }).toBe(0);
       expect(await check('afastado')).toBeLessThan(0.6);
       await wheel(8, 120);
       expect(await check('bem afastado')).toBeLessThan(0.25);

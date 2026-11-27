@@ -57,7 +57,18 @@ const apply = async (wc: WebContents, v: PortalView) => {
     screenHeight: d.height,
   });
   applied.set(wc, key);
+  await painted(wc);
 };
+
+/**
+ * Espera a página desenhar já com a trava nova (dois quadros dela), para quem cobriu a troca com uma
+ * imagem saber quando pode descobrir. Com limite: uma página escondida pode não desenhar.
+ */
+const painted = (wc: WebContents) =>
+  Promise.race([
+    cdp(wc, 'Runtime.evaluate', { expression: 'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))', awaitPromise: true }).catch(() => {}),
+    new Promise((r) => setTimeout(r, 600)),
+  ]);
 
 /** Prende o layout da página no tamanho do nó e desenha no zoom do workspace; `null` solta. */
 export async function setPortalView(wc: WebContents, v: PortalView | null): Promise<void> {

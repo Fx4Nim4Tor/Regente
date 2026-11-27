@@ -46,6 +46,9 @@ export function PortalView({ flow, x, y, zoom, stack, onFocus }: Props) {
   const view = useRef<WebviewEl | null>(null);
   const ready = useRef(false);
   const [rz, setRz] = useState(zoom); // zoom assentado do workspace: a escala com que a página é desenhada
+  const boxEl = useRef<HTMLDivElement>(null);
+  // Cópia da tela por cima do portal enquanto a escala nova assenta (H5).
+  const [cover, setCover] = useState<string | null>(null);
   // O endereço inicial é lido uma vez: depois quem navega é o próprio webview.
   const [initialSrc] = useState(p.url);
   const ui = usePortalUi(id);
@@ -164,16 +167,55 @@ export function PortalView({ flow, x, y, zoom, stack, onFocus }: Props) {
   }, [p.device, p.landscape]);
 
   // Zoom parou: assenta uma vez (redesenhar a página a cada quadro do gesto pesaria).
+  // Sem piscar (H5): o tamanho do webview muda aqui na hora, mas a página só se redesenha na escala
+  // nova uns 150-200 ms depois, no processo dela; nesse meio ela aparecia maior e cortada. Então,
+  // antes de trocar, a imagem que já está na tela (certa) é copiada da janela e fica por cima até a
+  // página confirmar que desenhou na escala nova.
   useEffect(() => {
     if (zoom === rz) return undefined;
-    const t = setTimeout(() => setRz(zoom), ZOOM_SETTLE_MS);
-    return () => clearTimeout(t);
-  }, [zoom, rz]);
+    let gone = false;
+    const t = setTimeout(async () => {
+      const box = boxEl.current;
+      if (box && ready.current && !mobile && !flow.hidden) {
+        const r = box.getBoundingClientRect();
+        const img = await window.regente.captureRegion(r.left, r.top, r.width, r.height).catch(() => null);
+        if (gone) return;
+        if (img) {
+          // A cópia tem de estar na tela antes da troca: decodifica, mostra e espera um quadro.
+          const pic = new Image();
+          pic.src = img;
+          await pic.decode().catch(() => {});
+          if (gone) return;
+          setCover(img);
+          await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+          if (gone) return setCover(null);
+        }
+      }
+      if (!gone) setRz(zoom);
+    }, ZOOM_SETTLE_MS);
+    return () => {
+      gone = true;
+      clearTimeout(t);
+    };
+  }, [zoom, rz, mobile, flow.hidden]);
   // Zoom assentado ou nó redimensionado: escala e layout preso, antes da pintura. O layout só muda
-  // quando o nó muda de tamanho (como uma janela); o zoom, nunca.
+  // quando o nó muda de tamanho (como uma janela); o zoom, nunca. Quando a página confirma que já
+  // desenhou na escala nova, a cópia sai (dois quadros depois, para a tela já ter a página nova).
   useLayoutEffect(() => {
-    void applyView(rz);
+    let alive = true;
+    void applyView(rz).finally(() => {
+      if (alive) requestAnimationFrame(() => requestAnimationFrame(() => alive && setCover(null)));
+    });
+    return () => {
+      alive = false;
+    };
   }, [rz, w, h, mobile]);
+  // Garantia: a cópia nunca fica presa por cima da página.
+  useEffect(() => {
+    if (!cover) return undefined;
+    const t = setTimeout(() => setCover(null), 1500);
+    return () => clearTimeout(t);
+  }, [cover]);
 
   // Comandos dos agentes (regente browser … e regente portal …). A camada fica sempre montada,
   // mesmo com o workspace do portal fechado, então valem sempre.
@@ -229,11 +271,12 @@ export function PortalView({ flow, x, y, zoom, stack, onFocus }: Props) {
   });
 
   return (
-    <div className={`term-box portal-box${mobile ? ' device' : ''}${flow.hidden ? ' offstage' : ''}`} data-portal-view={id} data-settled-zoom={rz} data-zoom={zoom} style={boxStyle}>
+    <div ref={boxEl} className={`term-box portal-box${mobile ? ' device' : ''}${flow.hidden ? ' offstage' : ''}`} data-portal-view={id} data-settled-zoom={rz} data-zoom={zoom} style={boxStyle}>
       {/* Mesma estrutura nos dois modos: trocar o pai do <webview> o recriaria (e a página se perderia). */}
       <div className={mobile ? 'portal-host portal-frame phone' : 'portal-host'} style={hostStyle}>
         {webview}
       </div>
+      {cover && <img className="portal-cover" src={cover} alt="" aria-hidden="true" />}
       {ui.find.open && <FindBar id={id} view={view} matches={ui.find} />}
       {ui.notice && (
         <div className="portal-notice" role="status">
