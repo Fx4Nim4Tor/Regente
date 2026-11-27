@@ -520,3 +520,73 @@ Biblioteca de skills, instaladas por agente.
 Verificado: as 20 skills baixadas do GitHub de verdade (14 s, nomes e scripts conferidos); e2e com um
 GitHub falso (lista, detalhe, ler um script, adicionar por URL, recusa num terminal comum); com
 `REGENTE_REAL_CLAUDE=1`, uma skill arrastada até um Claude Code já aberto foi usada na pergunta seguinte.
+
+## G. Agente "incerto", navegador íntegro, Android 14 e skills no estilo do VS Code (2026-11-27)
+
+### G0 (2026-11-27) [F]
+**Problema:** com o agente em "incerto", uma ordem do Líder ficava na fila para sempre.
+- Causa: com hooks, só um hook tirava o nó de "incerto"; um agente parado não dispara hook. Ele ia
+  para "incerto" porque o Claude Code redesenha a linha de status mesmo parado (contava como "saída
+  contínua") ou porque o hook `SessionStart` estourava o prazo ao retomar várias sessões.
+- Agora, com hooks, o que conta é o **corpo da tela** (do topo até a linha do cursor), sem o rodapé:
+  prompt vazio e corpo parado por 1,5 s tiram o nó de "incerto" (e de "iniciando", depois de 10 s) e a
+  fila anda. A linha de status não vira mais conflito; o spinner acima do prompt continua contando
+  como trabalho.
+- `SessionStart` com 30 s de prazo; botão **Destravar** no nó incerto; `regente ask` avisa quando o
+  destino não está livre.
+
+### G1 (2026-11-27) [F]
+**Problema:** a lista de um `<select>` abria fora do portal.
+- Causa: o `<webview>` ficava dentro do nó escalado por CSS; o Chromium desenha as janelas nativas
+  da página sem saber desse `scale()`.
+- Agora a página mora na camada de tela, junto dos terminais, e o zoom do canvas vira o zoom da página
+  (`setZoomFactor`). Conferido a 69%, 100% e 144% com captura da tela inteira: a lista abre colada
+  ao campo.
+- Diálogos: os que você abre aparecem (antes eram aceitos sozinhos). Durante um comando de agente,
+  `alert/confirm/prompt` são respondidos dentro da página e relatados; responder só pelo CDP deixava a
+  caixa nativa do Electron órfã na tela.
+- Menu do botão direito (com Inspecionar), Ctrl+F com contagem, aviso de download bloqueado, tela cheia
+  contida no portal, zoom de pinça desligado na página.
+
+### G3 (2026-11-27) [F]
+**Problema:** apps incompatíveis e "não está respondendo" no Android.
+- Causa da incompatibilidade: só havia imagens do Android 17 (API 37). Agora o app instala a imagem
+  oficial do **Android 14 (API 34) com Play Store**: lê o índice do Google, mostra a licença do SDK para
+  você aceitar, baixa (1,4 GB), confere o SHA-1, descompacta e grava o `package.xml`. Depois cria o
+  **Regente Phone** (720×1600 a 320 dpi, 4 GB, 4 núcleos, vídeo da placa), que vem primeiro na lista;
+  os de Android 15+ mostram aviso de compatibilidade.
+- Carga: primeiro boot com aquecimento (animações em 0,5; aviso "preparando" até a carga baixar); tela
+  ao vivo limitada a ~30 quadros por segundo; o ajudante de leitura sai depois de 2 min sem uso (com
+  ele conectado, a acessibilidade fica ligada e pesa em todos os apps).
+- Medidas: MEDIDAS_G3
+
+### G2 (2026-11-27) [F]
+**Pedido:** biblioteca de skills como a aba Extensões do VS Code, com as mais estreladas do GitHub.
+- Barra lateral com busca e seções **Instaladas**, **Populares** (por estrelas) e **No GitHub** (busca ao
+  vivo pelos tópicos `agent-skills`/`claude-skills`). Itens com avatar do dono, nome do GitHub, estrelas,
+  instalações e **Instalar ▾** por agente. Clicar abre a **página da skill** com as abas Detalhes
+  (SKILL.md em Markdown, sem HTML cru, links e imagens de fora desligados), Arquivos e Agentes.
+  Arrastar até um agente continua instalando.
+- Catálogo gerado por `scripts/update-skill-catalog.ts` a partir de `scripts/skill-sources.json` (lista
+  revisada, commit fixo). As 20 do F2 que saíram ficam como legado: quem já instalou continua com elas.
+- **Revisão de segurança das 40 candidatas** (SKILL.md e todos os scripts lidos no commit): 29 entraram.
+  Ficaram de fora:
+  - `find-skills`: roda `npx skills` sem versão fixa e instala skills de terceiros globalmente com `-y`.
+  - `reverse-engineer-anything`: depende de `npx -y rea-agents@latest` (sem versão fixa); a recuperação
+    reescreve os MCP do agente e troca skills instaladas; gasta orçamento de API sem perguntar.
+  - `brainstorming`: o servidor dela carrega uma imagem remota em toda página (telemetria ligada por
+    padrão, não mencionada no SKILL.md).
+  - `hyperframes`, `hyperframes-cli`: mandam uso ligado à conta HeyGen por padrão; rodam
+    `npx --yes hyperframes@>=…` (código não revisado); relatórios automáticos do que você pediu.
+  - `media-use`: analytics (PostHog) com e-mail e usuário lidos das credenciais; `pip install` sem
+    perguntar.
+  - `agent-browser`: as instruções reais vêm da CLI instalada (não revisáveis); pré-aprova todos os
+    comandos e manda preferi-la ao navegador do app.
+  - `impeccable`: roda um binário baixado que grava hooks no `~/.claude/settings.json` e em outros
+    agentes, e os repõe a cada sessão.
+  - `last30days`: 19,7 MB (14 MB de mídia sem uso); lê cookies do navegador; instala hook que lê a
+    conversa depois de cada turno.
+  - `grill-me`, `grill-with-docs`: só chamam outras skills do repositório que não estão no catálogo.
+- Licenças conferidas no texto: Apache-2.0 nas da Anthropic (inclusive pdf, docx, pptx e xlsx nesse
+  commit) e nas do caveman; MIT nas demais. As duas da Vercel declaram MIT no SKILL.md e no README, mas o
+  repositório não tem arquivo LICENSE.

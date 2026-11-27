@@ -21,7 +21,7 @@ import { Icon } from './Icon.tsx';
 import { session, useSession } from './session.ts';
 import { useTheme, xtermTheme } from './theme.ts';
 import { ask } from './Confirm.tsx';
-import { SkillIcon } from './SkillsPanel.tsx';
+import { SkillIcon } from './SkillsSidebar.tsx';
 import { PORTAL_BODY_INSET, type PortalFlowNode } from './PortalNode.tsx';
 import { PortalView } from './PortalLayer.tsx';
 

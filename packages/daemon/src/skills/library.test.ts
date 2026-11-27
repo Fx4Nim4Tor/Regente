@@ -129,3 +129,56 @@ describe('biblioteca de skills', () => {
     expect(parseFrontmatter('sem frontmatter')).toEqual({});
   });
 });
+
+describe('skills no estilo do VS Code (G2)', () => {
+  it('catálogo: as populares revisadas em ordem de estrelas, com dono e resumo; as antigas viram legado', () => {
+    const popular = CATALOG.filter((s) => !s.legacy);
+    expect(popular.length).toBeGreaterThanOrEqual(25);
+    for (const [i, s] of popular.entries()) {
+      expect(s.rank, s.id).toBe(i + 1);
+      expect(s.title, s.id).toBe(s.name);
+      expect(s.owner, s.id).toMatch(/^[\w.-]+$/);
+      expect(s.stars, s.id).toBeGreaterThan(1000);
+      if (i > 0) expect(s.stars!, s.id).toBeLessThanOrEqual(popular[i - 1]!.stars!);
+    }
+    // As que a revisão tirou não entram (telemetria, npx sem versão, hooks no settings.json…).
+    for (const name of ['find-skills', 'reverse-engineer-anything', 'brainstorming', 'hyperframes', 'media-use', 'agent-browser', 'impeccable', 'last30days']) {
+      expect(popular.some((s) => s.name === name), name).toBe(false);
+    }
+    // Instaladas pelo F2 continuam valendo pelo id.
+    expect(CATALOG.find((s) => s.id === 'superpowers/executing-plans')?.legacy).toBe(true);
+  });
+
+  it('busca no GitHub por tópico, junta, ordena por estrelas e guarda; avatar vira data: URL e fica em disco', async () => {
+    const seen: string[] = [];
+    const repo = (full: string, stars: number, extra: Record<string, unknown> = {}) => ({ full_name: full, owner: { login: full.split('/')[0] }, description: `skills de ${full}`, stargazers_count: stars, license: { spdx_id: 'MIT' }, ...extra });
+    const gh = (async (input: string | URL | Request) => {
+      const url = String(input);
+      seen.push(url);
+      if (url.startsWith('https://api.test/search/repositories')) {
+        const q = new URL(url).searchParams.get('q')!;
+        const items = q.includes('topic:agent-skills') ? [repo('a/one', 10), repo('b/two', 500), repo('c/old', 900, { archived: true })] : [repo('b/two', 500), repo('d/three', 50)];
+        return new Response(JSON.stringify({ items }));
+      }
+      if (url === 'https://api.test/repos/e/direct') return new Response(JSON.stringify(repo('e/direct', 7)));
+      if (url === 'https://web.test/acme.png?size=64') return new Response(new Uint8Array([137, 80, 78, 71]), { headers: { 'content-type': 'image/png' } });
+      return new Response('?', { status: 404 });
+    }) as typeof fetch;
+    const lib = new SkillLibrary(root, { github: { ...GH, web: 'https://web.test' }, fetch: gh });
+    const hits = await lib.search('  test  ');
+    expect(hits.map((h) => h.repo)).toEqual(['b/two', 'd/three', 'a/one']);
+    expect(hits[0]).toMatchObject({ owner: 'b', stars: 500, license: 'MIT' });
+    const n = seen.length;
+    await lib.search('test');
+    expect(seen.length).toBe(n);
+    expect((await lib.search('e/direct')).map((h) => h.repo)).toEqual(['e/direct']);
+    expect(await lib.search('x')).toEqual([]);
+
+    expect(await lib.avatar('acme')).toBe('data:image/png;base64,iVBORw==');
+    const before = seen.length;
+    expect(await lib.avatar('acme')).toBe('data:image/png;base64,iVBORw==');
+    expect(seen.length).toBe(before);
+    expect(await lib.avatar('../etc')).toBeNull();
+    expect(await lib.avatar('ninguem')).toBeNull();
+  });
+});

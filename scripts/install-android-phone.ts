@@ -19,15 +19,15 @@ if (!imageInstalled(sdk)) {
     console.error(`licença ${info.licenseId} não aceita; rode com --accept-license depois de ler:\n\n${info.licenseText}`);
     process.exit(2);
   }
-  console.log(`baixando ${info.url} (${Math.round(info.size / 1048576)} MB)`);
+  console.warn(`baixando ${info.url} (${Math.round(info.size / 1048576)} MB)`);
   let last = -1;
   const t0 = Date.now();
   await installImage(sdk, info, (p) => {
     const pct = Math.floor((p.done / p.total) * 100);
     if (p.phase !== 'download' || pct >= last + 5) {
       last = pct;
-      console.log(`${p.phase} ${pct}% ${Math.round((Date.now() - t0) / 1000)} s`);
+      console.warn(`${p.phase} ${pct}% ${Math.round((Date.now() - t0) / 1000)} s`);
     }
   });
 }
-console.log(`imagem: ok; aparelho: ${createPhone()}`);
+console.warn(`imagem: ok; aparelho: ${createPhone()}`);

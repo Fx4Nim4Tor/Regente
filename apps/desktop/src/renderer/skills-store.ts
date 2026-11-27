@@ -15,7 +15,57 @@ export const CATEGORY: Record<UiSkill['category'], { label: string; icon: IconNa
   frontend: { label: 'Frontend', icon: 'palette' },
   git: { label: 'Git', icon: 'branch' },
   plan: { label: 'Planejamento', icon: 'list' },
+  design: { label: 'Design', icon: 'sparkle' },
+  marketing: { label: 'Marketing', icon: 'megaphone' },
+  media: { label: 'Vídeo e mídia', icon: 'film' },
+  security: { label: 'Segurança', icon: 'shield' },
 };
+
+/** 334512 → "334k"; 1620392 → "1,6 mi" (como as contagens do VS Code). */
+export function compact(n: number | null | undefined): string {
+  if (n === null || n === undefined) return '–';
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace('.', ',').replace(/,0$/, '')} mi`;
+  if (n >= 1000) return `${Math.round(n / 1000)}k`;
+  return String(n);
+}
+
+/** Avatares dos donos no GitHub (G2), pedidos ao daemon uma vez por dono. */
+const avatars = new Map<string, string | null>();
+const avatarWait = new Map<string, Promise<string | null>>();
+const avatarListeners = new Set<() => void>();
+
+export function avatarOf(owner: string | undefined): string | null | undefined {
+  if (!owner) return null;
+  if (avatars.has(owner)) return avatars.get(owner);
+  if (!avatarWait.has(owner)) {
+    avatarWait.set(
+      owner,
+      session
+        .request('skills.avatar', { owner })
+        .then((r) => (r as { url: string | null }).url)
+        .catch(() => null)
+        .then((url) => {
+          avatars.set(owner, url);
+          for (const l of avatarListeners) l();
+          return url;
+        }),
+    );
+  }
+  return undefined;
+}
+
+export function useAvatar(owner: string | undefined): string | null | undefined {
+  return useSyncExternalStore(
+    (l) => {
+      avatarListeners.add(l);
+      return () => avatarListeners.delete(l);
+    },
+    () => avatarOf(owner),
+  );
+}
+
+/** Agentes de um workspace que podem receber skills. */
+export const skillAgents = (nodes: readonly UiNode[], ws: string | null) => nodes.filter((n) => (!ws || n.ws === ws) && acceptsSkills(n));
 
 /** Tipo do arrasto de um cartão da biblioteca (não se confunde com arquivo ou URL soltos no canvas). */
 export const SKILL_MIME = 'application/x-regente-skill';

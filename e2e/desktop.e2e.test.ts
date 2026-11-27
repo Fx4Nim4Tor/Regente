@@ -934,42 +934,62 @@ describe('janela do Regente', () => {
     }
   });
 
-  it('F2: biblioteca de skills: lista, detalhe com arquivos, adicionar do GitHub e arrastar até um agente', async () => {
+  it('G2: skills como as extensões do VS Code: seções, página com abas, Markdown seguro, busca no GitHub, avatar e arrastar', async () => {
     const gh = await fakeGitHub();
     try {
       const page = await launch(false, { REGENTE_SKILLS_GITHUB: gh.url });
       await addNode(page, 'Sh', 'shell');
       await page.click('#toggle-skills');
-      const panelEl = page.locator('.skills-panel.open');
-      await panelEl.waitFor();
-      await expect.poll(() => panelEl.locator('.skill-card').count(), { timeout: 15_000 }).toBeGreaterThanOrEqual(20);
-      await panelEl.locator('input[aria-label="Buscar skills"]').fill('pdf');
-      expect(await panelEl.locator('.skill-card').count()).toBe(1);
+      const side = page.locator('.skills-panel.open');
+      await side.waitFor();
+      // Populares: as revisadas, pelo nome do GitHub, em ordem de estrelas, com estrelas e publicador.
+      await expect.poll(() => side.locator('.skill-item[data-skill]').count(), { timeout: 15_000 }).toBeGreaterThanOrEqual(25);
+      const names = await side.locator('.skill-item-name').allInnerTexts();
+      expect(names).toContain('pdf');
+      expect(names).toContain('systematic-debugging');
+      expect(names).not.toContain('find-skills');
+      expect(await side.locator('.skill-item[data-skill="anthropic/pdf"] .skill-item-meta').innerText()).toMatch(/Anthropic.*\d+k/s);
+      // Avatar do dono, vindo do daemon como data: URL.
+      await expect.poll(() => side.locator('.skill-item[data-skill="anthropic/pdf"] img.skill-avatar').getAttribute('src').catch(() => ''), { timeout: 10_000 }).toMatch(/^data:image\/png;base64,/);
 
-      // Detalhe: baixa do "GitHub" no commit fixo, mostra arquivos e o SKILL.md; um script pode ser lido.
-      await panelEl.locator('.skill-card[data-skill="anthropic/pdf"]').click();
-      await expect.poll(() => panelEl.locator('.skill-md').textContent().catch(() => ''), { timeout: 15_000 }).toContain('# PDF from fake GitHub');
-      expect(await panelEl.locator('.skill-files').innerText()).toContain('scripts/fill.py');
-      expect(await panelEl.locator('.skill-warn').count()).toBe(1);
-      await panelEl.locator('.skill-files button', { hasText: 'scripts/fill.py' }).click();
+      // Página da skill: cabeçalho, abas, Markdown renderizado sem HTML cru, arquivos com aviso de script.
+      await side.locator('input[aria-label="Buscar skills"]').fill('pdf');
+      await side.locator('.skill-item[data-skill="anthropic/pdf"]').click();
+      const pageEl = page.locator('.skill-page[data-skill="anthropic/pdf"]');
+      await pageEl.waitFor();
+      expect(await pageEl.locator('.skill-page-title h1').innerText()).toContain('pdf');
+      await expect.poll(() => pageEl.locator('.skill-md-render h1').textContent().catch(() => ''), { timeout: 15_000 }).toBe('PDF from fake GitHub');
+      expect(await pageEl.locator('.skill-md-render script, .skill-md-render img').count()).toBe(0);
+      expect(await pageEl.locator('.skill-md-render').innerText()).toContain('<script>alert(1)</script>');
+      await pageEl.locator('.skill-tabs button', { hasText: 'Arquivos' }).click();
+      expect(await pageEl.locator('.skill-files').innerText()).toContain('scripts/fill.py');
+      expect(await pageEl.locator('.skill-warn').count()).toBe(1);
+      await pageEl.locator('.skill-files button', { hasText: 'scripts/fill.py' }).click();
       await expect.poll(() => page.locator('.skill-file-view pre').textContent().catch(() => '')).toBe('print("fill")\n');
       await page.click('button[aria-label="Fechar o arquivo"]');
-      expect(await panelEl.locator('.skill-install').innerText()).toContain('Nenhum agente Claude Code');
-      await shot(page, 'f2-detalhe');
+      await pageEl.locator('.skill-tabs button', { hasText: 'Agentes' }).click();
+      expect(await pageEl.locator('.skill-agents').innerText()).toContain('Nenhum agente Claude Code');
+      // Instalar ▾: lista os agentes que aceitam skills (aqui, nenhum).
+      await pageEl.locator('.install-btn').click();
+      expect(await pageEl.locator('.install-pop').innerText()).toContain('Nenhum agente Claude Code');
+      await shot(page, 'g2-pagina');
 
-      // Adicionar do GitHub: entra como não verificada.
-      await panelEl.locator('button[aria-label="Voltar à biblioteca"]').click();
-      await panelEl.locator('input[aria-label="Buscar skills"]').fill('');
-      await panelEl.locator('input[aria-label="Endereço do repositório no GitHub"]').fill('https://github.com/acme/tools');
-      await panelEl.locator('.skills-add button[type="submit"]').click();
-      await expect.poll(() => panelEl.locator('.skill-detail[data-skill="acme/tools/skills/zebra-facts"]').count(), { timeout: 15_000 }).toBe(1);
-      expect(await panelEl.locator('.skill-detail .badge.warn').innerText()).toBe('não verificada');
+      // Busca ao vivo no GitHub: "No GitHub" com o repositório; "Ver skills" traz as dele como não verificadas.
+      await side.locator('input[aria-label="Buscar skills"]').fill('zebra');
+      const repo = side.locator('.skill-item.repo[data-repo="acme/tools"]');
+      await repo.waitFor({ timeout: 15_000 });
+      await repo.locator('button', { hasText: 'Ver skills' }).click();
+      await page.locator('.skill-page[data-skill="acme/tools/skills/zebra-facts"]').waitFor({ timeout: 15_000 });
+      expect(await page.locator('.skill-page .badge.warn').innerText()).toBe('não verificada');
+      expect(await side.locator('.skills-section-head', { hasText: 'Adicionadas por você' }).count()).toBe(1);
+      await page.keyboard.press('Escape');
+      expect(await page.locator('.skill-page').count()).toBe(0);
+      await shot(page, 'g2-busca');
 
       // Arrastar até um agente que não é Claude Code: recusado com explicação.
-      await panelEl.locator('button[aria-label="Voltar à biblioteca"]').click();
-      await panelEl.locator('.skill-card[data-skill="anthropic/pdf"]').dragTo(term(page, 'Sh'));
+      await side.locator('input[aria-label="Buscar skills"]').fill('');
+      await side.locator('.skill-item[data-skill="anthropic/pdf"]').dragTo(term(page, 'Sh'));
       await expect.poll(() => page.locator('#notice').textContent()).toContain('Sh não aceita skills');
-      await shot(page, 'f2-biblioteca');
     } finally {
       gh.close();
     }
@@ -1550,7 +1570,7 @@ async function fakeGitHub(): Promise<{ url: string; close(): void }> {
   const ACME_SHA = '2222222222222222222222222222222222222222';
   const repos: Record<string, Record<string, string>> = {
     [`anthropics/skills@${PDF_SHA}`]: {
-      'skills/pdf/SKILL.md': '---\nname: pdf\ndescription: PDF\n---\n\n# PDF from fake GitHub\n',
+      'skills/pdf/SKILL.md': '---\nname: pdf\ndescription: PDF\n---\n\n# PDF from fake GitHub\n\n<script>alert(1)</script>\n\n![x](https://rastreio.example/p.png)\n',
       'skills/pdf/scripts/fill.py': 'print("fill")\n',
     },
     [`acme/tools@${ACME_SHA}`]: {
@@ -1565,6 +1585,9 @@ async function fakeGitHub(): Promise<{ url: string; close(): void }> {
     if (m) return json({ tree: Object.entries(repos[`${m[1]}@${m[2]}`] ?? {}).map(([path, c]) => ({ path, type: 'blob', size: c.length })) });
     if (/^\/api\/repos\/acme\/tools\/commits\//.test(url)) return json({ sha: ACME_SHA });
     if (url === '/api/repos/acme/tools') return json({ license: { spdx_id: 'MIT' } });
+    if (url.startsWith('/api/search/repositories')) return json({ items: decodeURIComponent(url).includes('zebra') ? [{ full_name: 'acme/tools', owner: { login: 'acme' }, description: 'Zebra skills', stargazers_count: 42, license: { spdx_id: 'MIT' } }] : [] });
+    // Avatar: um PNG de 1x1.
+    if (/^\/web\/[\w.-]+\.png/.test(url)) return res.writeHead(200, { 'content-type': 'image/png' }).end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
     m = url.match(/^\/raw\/([^/]+\/[^/]+)\/(\w+)\/(.+)$/);
     const body = m ? repos[`${m[1]}@${m[2]}`]?.[decodeURIComponent(m[3]!)] : undefined;
     if (body !== undefined) return res.writeHead(200).end(body);
@@ -1587,9 +1610,9 @@ describe.runIf(process.env['REGENTE_REAL_CLAUDE'] === '1')('F2: Claude real com 
         const panelEl = page.locator('.skills-panel.open');
         await panelEl.locator('input[aria-label="Endereço do repositório no GitHub"]').fill('https://github.com/acme/tools');
         await panelEl.locator('.skills-add button[type="submit"]').click();
-        await panelEl.locator('.skill-detail[data-skill="acme/tools/skills/zebra-facts"]').waitFor({ timeout: 15_000 });
-        await panelEl.locator('button[aria-label="Voltar à biblioteca"]').click();
-        await panelEl.locator('.skill-card[data-skill="acme/tools/skills/zebra-facts"]').dragTo(term(page, 'Líder'));
+        await page.locator('.skill-page[data-skill="acme/tools/skills/zebra-facts"]').waitFor({ timeout: 15_000 });
+        await page.keyboard.press('Escape');
+        await panelEl.locator('.skill-item[data-skill="acme/tools/skills/zebra-facts"]').dragTo(term(page, 'Líder'));
         await page.click('.confirm button.danger-solid');
         await panel(page, 'Líder').locator('.panel-skill[data-skill="acme/tools/skills/zebra-facts"]').waitFor({ timeout: 15_000 });
         await shot(page, 'f2-skill-no-agente');
@@ -1615,3 +1638,118 @@ function androidSdk(): boolean {
   const base = process.env['ANDROID_HOME'] || process.env['ANDROID_SDK_ROOT'] || (process.env['LOCALAPPDATA'] ? join(process.env['LOCALAPPDATA'], 'Android', 'Sdk') : '');
   return !!base && existsSync(join(base, 'emulator', process.platform === 'win32' ? 'emulator.exe' : 'emulator')) && process.env['REGENTE_SKIP_ANDROID'] !== '1';
 }
+
+/**
+ * G3 (opt-in, REGENTE_ANDROID_G3=1): o aparelho de testes de apps. Liga o aparelho (padrão: o Regente
+ * Phone; REGENTE_ANDROID_AVD escolhe outro, para comparar), espera o aquecimento do primeiro boot,
+ * confere páginas de 4 KB e ARM traduzido (apps só para celular instalam), e usa o aparelho por
+ * 10 min contando ANRs e quadros travados. As medidas vão para `e2e/out/g3-<aparelho>.json`.
+ */
+describe.runIf(process.env['REGENTE_ANDROID_G3'] === '1' && androidSdk())('G3: Android 14 fluido e compatível', () => {
+  it(
+    'liga, aquece, roda apps ARM e passa 10 min sem "não está respondendo"',
+    async () => {
+      const want = process.env['REGENTE_ANDROID_AVD'] || 'Regente_Phone';
+      const minutes = Number(process.env['REGENTE_ANDROID_MINUTES'] || 10);
+      const page = await launch();
+      await page.click('button[aria-label="Celular Android (simulador)"]');
+      await page.locator('.place-capture').click({ position: { x: 300, y: 120 } });
+      await page.locator('.android-avd').waitFor({ timeout: 60_000 });
+      const options = await page.locator('.android-avd option').evaluateAll((os) => os.map((o) => ({ v: (o as HTMLOptionElement).value, t: o.textContent })));
+      console.warn('[g3] aparelhos:', JSON.stringify(options));
+      if (want === 'Regente_Phone') {
+        expect(options[0]).toMatchObject({ v: 'Regente_Phone' });
+        expect(options[0]!.t).toContain('Android 14 (recomendado)');
+        expect(await page.locator('.android-install').count()).toBe(0);
+      }
+      await page.selectOption('.android-avd', want);
+      const t0 = Date.now();
+      await page.click('.android-start');
+      await expect.poll(() => page.locator('.portal.android').getAttribute('data-status'), { timeout: 300_000, interval: 1000 }).toBe('on');
+      const bootS = Math.round((Date.now() - t0) / 1000);
+      console.warn(`[g3] ${want} ligado em ${bootS} s`);
+      const emu = runningEmulators().find((r) => r.avd === want)!;
+      const sdk = process.env['ANDROID_HOME'] || process.env['ANDROID_SDK_ROOT'] || join(process.env['LOCALAPPDATA']!, 'Android', 'Sdk');
+      // Logo depois do boot o adb pode ver o aparelho "offline" por alguns segundos: tenta de novo.
+      const adb = (...a: string[]): string => {
+        for (let i = 0; ; i++) {
+          try {
+            return execFileSync(join(sdk, 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb'), ['-s', `emulator-${emu.port}`, ...a], { encoding: 'utf8', timeout: 60_000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+          } catch (e) {
+            if (i >= 30) throw new Error(`adb ${a.join(' ')}: ${(e as { stderr?: string }).stderr ?? String(e)}`, { cause: e });
+            execFileSync(process.platform === 'win32' ? 'powershell.exe' : 'sleep', process.platform === 'win32' ? ['-NoProfile', '-Command', 'Start-Sleep -Seconds 2'] : ['2']);
+          }
+        }
+      };
+      const run = async (script: string) =>
+        (await page.evaluate(([a, s]) => (window as unknown as { regente: { android: { run(x: string, op: string, arg: unknown): Promise<unknown> } } }).regente.android.run(a!, 'exec', { script: s }), [want, script])) as { ok: boolean; output: string };
+
+      const facts = {
+        pageSize: adb('shell', 'getconf', 'PAGESIZE'),
+        release: adb('shell', 'getprop', 'ro.build.version.release'),
+        sdk: adb('shell', 'getprop', 'ro.build.version.sdk'),
+        abis: adb('shell', 'getprop', 'ro.product.cpu.abilist'),
+        lcd: adb('shell', 'wm', 'size'),
+        density: adb('shell', 'wm', 'density'),
+        animation: adb('shell', 'settings', 'get', 'global', 'window_animation_scale'),
+      };
+      console.warn('[g3] aparelho:', JSON.stringify(facts));
+      expect(facts.pageSize).toBe('4096');
+      if (want === 'Regente_Phone') {
+        expect(facts.release).toBe('14');
+        // Apps só para celular (ARM) instalam: o x86_64 traduz arm64.
+        expect(facts.abis).toMatch(/arm64-v8a/);
+      }
+
+      // Aquecimento do primeiro boot (só no Regente Phone): o nó avisa e o aviso some sozinho.
+      let warmS = 0;
+      if (want === 'Regente_Phone' && (await page.locator('.android-warm').count()) > 0) {
+        const w0 = Date.now();
+        await expect.poll(() => page.locator('.android-warm').count(), { timeout: 13 * 60_000, interval: 5000 }).toBe(0);
+        warmS = Math.round((Date.now() - w0) / 1000);
+        console.warn(`[g3] aquecimento: ${warmS} s`);
+        expect(adb('shell', 'settings', 'get', 'global', 'window_animation_scale')).toBe('0.5');
+      }
+
+      // Uso por N minutos: apps do sistema, rolagem, voltar. Conta ANRs e quadros travados.
+      adb('logcat', '-b', 'events', '-c');
+      adb('shell', 'dumpsys', 'gfxinfo', 'com.android.settings', 'reset');
+      const qemuCpu = () => {
+        if (process.platform !== 'win32') return 0;
+        const out = execFileSync('powershell.exe', ['-NoProfile', '-Command', `(Get-Process -Id ${emu.pid}).CPU`], { encoding: 'utf8' });
+        return Number(out.trim().replace(',', '.')) || 0;
+      };
+      const cpu0 = qemuCpu();
+      const u0 = Date.now();
+      const apps = ['settings', 'chrome', 'clock', 'contacts', 'files'];
+      let rounds = 0;
+      while (Date.now() - u0 < minutes * 60_000) {
+        const app = apps[rounds % apps.length]!;
+        const r = await run(`launch ${app}`);
+        if (r.ok) {
+          for (let i = 0; i < 3; i++) await run('scroll down --quiet');
+          await run('scroll up --quiet');
+        }
+        await run(`do 'key back; key back; home' --quiet`);
+        rounds++;
+      }
+      const usedS = (Date.now() - u0) / 1000;
+      const cpuPct = Math.round(((qemuCpu() - cpu0) / usedS) * 100);
+      const anrs = adb('logcat', '-d', '-b', 'events', '-s', 'am_anr').split('\n').filter((l) => /am_anr/.test(l));
+      const gfx = adb('shell', 'dumpsys', 'gfxinfo', 'com.android.settings');
+      const frames = Number(gfx.match(/Total frames rendered: (\d+)/)?.[1] ?? 0);
+      const janky = gfx.match(/Janky frames: (\d+) \(([\d.]+)%\)/);
+      // Parado: CPU do emulador com nada acontecendo por 60 s.
+      const idle0 = qemuCpu();
+      await page.waitForTimeout(60_000);
+      const idlePct = Math.round(((qemuCpu() - idle0) / 60) * 100);
+      const result = { avd: want, bootS, warmS, ...facts, minutes, rounds, anrs: anrs.length, anrLines: anrs.slice(0, 5), settingsFrames: frames, jankyPct: janky ? Number(janky[2]) : null, qemuCpuPctInUse: cpuPct, qemuCpuPctIdle: idlePct };
+      console.warn('[g3] resultado:', JSON.stringify(result));
+      mkdirSync(SHOTS, { recursive: true });
+      writeFileSync(join(SHOTS, `g3-${want}.json`), JSON.stringify(result, null, 2));
+      await shot(page, `g3-${want}`);
+      if (want === 'Regente_Phone') expect(anrs).toEqual([]);
+    },
+    40 * 60_000,
+  );
+});

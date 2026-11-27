@@ -539,10 +539,14 @@ class UiConnection {
       }
       case 'skills.catalog':
         return { skills: d.skills.catalog() };
+      case 'skills.avatar':
+        return { url: await d.skills.avatar((params as UiParamsOf<'skills.avatar'>).owner) };
       case 'skills.detail':
       case 'skills.file':
       case 'skills.add':
+      case 'skills.search':
         try {
+          if (method === 'skills.search') return { repos: await d.skills.search((params as UiParamsOf<'skills.search'>).query) };
           if (method === 'skills.detail') return await d.skills.detail((params as UiParamsOf<'skills.detail'>).id);
           if (method === 'skills.file') {
             const { id, path } = params as UiParamsOf<'skills.file'>;

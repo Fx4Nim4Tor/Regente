@@ -96,7 +96,7 @@ async function main(): Promise<number> {
   // e o canvas (nós, ligações, layout) volta igual ao reabrir.
   // Testes de ponta a ponta: um GitHub falso local no lugar do de verdade (biblioteca de skills, F2).
   const gh = values.fakeagent ? process.env['REGENTE_SKILLS_GITHUB'] : undefined;
-  const skillSource = gh ? { github: { api: `${gh}/api`, raw: `${gh}/raw` } } : undefined;
+  const skillSource = gh ? { github: { api: `${gh}/api`, raw: `${gh}/raw`, web: `${gh}/web` } } : undefined;
   const daemon = new Daemon({ root, cliPath, ui: true, workspace: defaultWorkspace(root), extraPresets, requireConnections: true, persistCanvas: true, trustClaudeFolders: true, ...(skillSource && { skillSource }) });
   const warnings = await daemon.start();
   for (const w of warnings) console.error(`regented: aviso: ${w}`);

@@ -1,0 +1,382 @@
+{
+  "reviewed": "2026-11-27",
+  "note": "Lista revisada (SKILL.md e scripts lidos no commit). Trocar um commit exige revisar de novo.",
+  "skills": [
+    {
+      "id": "anthropic/frontend-design",
+      "repo": "anthropics/skills",
+      "path": "skills/frontend-design",
+      "name": "frontend-design",
+      "sha": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",
+      "license": "Apache-2.0",
+      "publisher": "Anthropic",
+      "category": "frontend",
+      "installs": 1174527
+    },
+    {
+      "id": "mattpocock/improve-codebase-architecture",
+      "repo": "mattpocock/skills",
+      "path": "skills/engineering/improve-codebase-architecture",
+      "name": "improve-codebase-architecture",
+      "sha": "6f7f7831a625f040a8e06a0e7954826b87ce775a",
+      "license": "MIT",
+      "publisher": "Matt Pocock",
+      "category": "dev",
+      "installs": 1315901
+    },
+    {
+      "id": "mattpocock/tdd",
+      "repo": "mattpocock/skills",
+      "path": "skills/engineering/tdd",
+      "name": "tdd",
+      "sha": "6f7f7831a625f040a8e06a0e7954826b87ce775a",
+      "license": "MIT",
+      "publisher": "Matt Pocock",
+      "category": "test",
+      "installs": 1290258
+    },
+    {
+      "id": "superpowers/systematic-debugging",
+      "repo": "obra/superpowers",
+      "path": "skills/systematic-debugging",
+      "name": "systematic-debugging",
+      "sha": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "license": "MIT",
+      "publisher": "obra/superpowers",
+      "category": "dev",
+      "installs": 349892
+    },
+    {
+      "id": "superpowers/writing-plans",
+      "repo": "obra/superpowers",
+      "path": "skills/writing-plans",
+      "name": "writing-plans",
+      "sha": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "license": "MIT",
+      "publisher": "obra/superpowers",
+      "category": "plan",
+      "installs": 317544
+    },
+    {
+      "id": "anthropic/skill-creator",
+      "repo": "anthropics/skills",
+      "path": "skills/skill-creator",
+      "name": "skill-creator",
+      "sha": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",
+      "license": "Apache-2.0",
+      "publisher": "Anthropic",
+      "category": "dev",
+      "installs": 443885
+    },
+    {
+      "id": "superpowers/test-driven-development",
+      "repo": "obra/superpowers",
+      "path": "skills/test-driven-development",
+      "name": "test-driven-development",
+      "sha": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "license": "MIT",
+      "publisher": "obra/superpowers",
+      "category": "test",
+      "installs": 293820
+    },
+    {
+      "id": "superpowers/requesting-code-review",
+      "repo": "obra/superpowers",
+      "path": "skills/requesting-code-review",
+      "name": "requesting-code-review",
+      "sha": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "license": "MIT",
+      "publisher": "obra/superpowers",
+      "category": "dev",
+      "installs": 294141
+    },
+    {
+      "id": "mattpocock/handoff",
+      "repo": "mattpocock/skills",
+      "path": "skills/productivity/handoff",
+      "name": "handoff",
+      "sha": "6f7f7831a625f040a8e06a0e7954826b87ce775a",
+      "license": "MIT",
+      "publisher": "Matt Pocock",
+      "category": "plan",
+      "installs": 1184587
+    },
+    {
+      "id": "dietrichgebert/ponytail",
+      "repo": "DietrichGebert/ponytail",
+      "path": "skills/ponytail",
+      "name": "ponytail",
+      "sha": "ebd8654c2c627f721eb8f9c0d1bd4090a29f9e10",
+      "license": "MIT",
+      "publisher": "Dietrich Gebert",
+      "category": "dev",
+      "installs": 145600
+    },
+    {
+      "id": "nextlevelbuilder/ui-ux-pro-max",
+      "repo": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "path": ".claude/skills/ui-ux-pro-max",
+      "name": "ui-ux-pro-max",
+      "sha": "9086b9277b88b529978a22dc523e05596206442d",
+      "license": "MIT",
+      "publisher": "nextlevelbuilder",
+      "category": "design",
+      "installs": 474953
+    },
+    {
+      "id": "juliusbrussee/caveman",
+      "repo": "JuliusBrussee/caveman",
+      "path": "skills/caveman",
+      "name": "caveman",
+      "sha": "e74a11ccdb38b98d15c9f9545787c907dd15f0ab",
+      "license": "Apache-2.0",
+      "publisher": "Julius Brussee",
+      "category": "dev",
+      "installs": 651119
+    },
+    {
+      "id": "juliusbrussee/caveman-compress",
+      "repo": "JuliusBrussee/caveman",
+      "path": "skills/caveman-compress",
+      "name": "caveman-compress",
+      "sha": "e74a11ccdb38b98d15c9f9545787c907dd15f0ab",
+      "license": "Apache-2.0",
+      "publisher": "Julius Brussee",
+      "category": "docs",
+      "installs": 451463
+    },
+    {
+      "id": "anthropic/pptx",
+      "repo": "anthropics/skills",
+      "path": "skills/pptx",
+      "name": "pptx",
+      "sha": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",
+      "license": "Apache-2.0",
+      "publisher": "Anthropic",
+      "category": "docs",
+      "installs": 264836
+    },
+    {
+      "id": "anthropic/pdf",
+      "repo": "anthropics/skills",
+      "path": "skills/pdf",
+      "name": "pdf",
+      "sha": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",
+      "license": "Apache-2.0",
+      "publisher": "Anthropic",
+      "category": "docs",
+      "installs": 238363
+    },
+    {
+      "id": "anthropic/docx",
+      "repo": "anthropics/skills",
+      "path": "skills/docx",
+      "name": "docx",
+      "sha": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",
+      "license": "Apache-2.0",
+      "publisher": "Anthropic",
+      "category": "docs",
+      "installs": 226887
+    },
+    {
+      "id": "anthropic/xlsx",
+      "repo": "anthropics/skills",
+      "path": "skills/xlsx",
+      "name": "xlsx",
+      "sha": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",
+      "license": "Apache-2.0",
+      "publisher": "Anthropic",
+      "category": "docs",
+      "installs": 206892
+    },
+    {
+      "id": "anthropic/mcp-builder",
+      "repo": "anthropics/skills",
+      "path": "skills/mcp-builder",
+      "name": "mcp-builder",
+      "sha": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",
+      "license": "Apache-2.0",
+      "publisher": "Anthropic",
+      "category": "dev",
+      "installs": 148594
+    },
+    {
+      "id": "vercel/react-best-practices",
+      "repo": "vercel-labs/agent-skills",
+      "path": "skills/react-best-practices",
+      "name": "vercel-react-best-practices",
+      "sha": "5a37a6329fbad3666c3207392a6a7c0110e92efb",
+      "license": "MIT",
+      "publisher": "Vercel",
+      "category": "frontend",
+      "installs": 937021
+    },
+    {
+      "id": "vercel/composition-patterns",
+      "repo": "vercel-labs/agent-skills",
+      "path": "skills/composition-patterns",
+      "name": "vercel-composition-patterns",
+      "sha": "5a37a6329fbad3666c3207392a6a7c0110e92efb",
+      "license": "MIT",
+      "publisher": "Vercel",
+      "category": "frontend",
+      "installs": 475855
+    },
+    {
+      "id": "emilkowalski/emil-design-eng",
+      "repo": "emilkowalski/skills",
+      "path": "skills/emil-design-eng",
+      "name": "emil-design-eng",
+      "sha": "64eb3deb9a5fbfa041faf783e0bc3fd635872e9c",
+      "license": "MIT",
+      "publisher": "Emil Kowalski",
+      "category": "design",
+      "installs": 485793
+    },
+    {
+      "id": "emilkowalski/review-animations",
+      "repo": "emilkowalski/skills",
+      "path": "skills/review-animations",
+      "name": "review-animations",
+      "sha": "64eb3deb9a5fbfa041faf783e0bc3fd635872e9c",
+      "license": "MIT",
+      "publisher": "Emil Kowalski",
+      "category": "frontend",
+      "installs": 340432
+    },
+    {
+      "id": "addyosmani/code-review-and-quality",
+      "repo": "addyosmani/agent-skills",
+      "path": "skills/code-review-and-quality",
+      "name": "code-review-and-quality",
+      "sha": "e997ac5b9a74eab332d5e9793bb38a38c8cfdd74",
+      "license": "MIT",
+      "publisher": "Addy Osmani",
+      "category": "dev",
+      "installs": 96169
+    },
+    {
+      "id": "addyosmani/security-and-hardening",
+      "repo": "addyosmani/agent-skills",
+      "path": "skills/security-and-hardening",
+      "name": "security-and-hardening",
+      "sha": "e997ac5b9a74eab332d5e9793bb38a38c8cfdd74",
+      "license": "MIT",
+      "publisher": "Addy Osmani",
+      "category": "security",
+      "installs": 93390
+    },
+    {
+      "id": "addyosmani/spec-driven-development",
+      "repo": "addyosmani/agent-skills",
+      "path": "skills/spec-driven-development",
+      "name": "spec-driven-development",
+      "sha": "e997ac5b9a74eab332d5e9793bb38a38c8cfdd74",
+      "license": "MIT",
+      "publisher": "Addy Osmani",
+      "category": "plan",
+      "installs": 85328
+    },
+    {
+      "id": "cloudflare/security-audit",
+      "repo": "cloudflare/security-audit-skill",
+      "path": "skills/security-audit",
+      "name": "security-audit",
+      "sha": "c1c8a8c1471069fb0e188eeaff69b8e8db6564a8",
+      "license": "MIT",
+      "publisher": "Cloudflare",
+      "category": "security",
+      "installs": 129518
+    },
+    {
+      "id": "blader/humanizer",
+      "repo": "blader/humanizer",
+      "path": ".",
+      "name": "humanizer",
+      "sha": "a32f24407364c74c812b43c15926d638bee1e072",
+      "license": "MIT",
+      "publisher": "blader",
+      "category": "docs",
+      "installs": null
+    },
+    {
+      "id": "coreyhaines31/copywriting",
+      "repo": "coreyhaines31/marketingskills",
+      "path": "skills/copywriting",
+      "name": "copywriting",
+      "sha": "2bf95edb4ebd37198ab7fd18b99ba95c2145ec64",
+      "license": "MIT",
+      "publisher": "Corey Haines",
+      "category": "marketing",
+      "installs": 269230
+    },
+    {
+      "id": "coreyhaines31/seo-audit",
+      "repo": "coreyhaines31/marketingskills",
+      "path": "skills/seo-audit",
+      "name": "seo-audit",
+      "sha": "2bf95edb4ebd37198ab7fd18b99ba95c2145ec64",
+      "license": "MIT",
+      "publisher": "Corey Haines",
+      "category": "marketing",
+      "installs": 267958
+    }
+  ],
+  "excluded": [
+    {
+      "name": "find-skills",
+      "repo": "vercel-labs/skills",
+      "why": "Core purpose is running unpinned `npx skills` and installing arbitrary third-party skills; Tells agent to install globally with `-g -y` (skips confirmation), bypassing the curated catalog; Trust heuristic is install count / stars, which is gameable"
+    },
+    {
+      "name": "grill-me",
+      "repo": "mattpocock/skills",
+      "why": "só chama a skill grilling, que não está no catálogo"
+    },
+    {
+      "name": "grill-with-docs",
+      "repo": "mattpocock/skills",
+      "why": "só chama grilling e domain-modeling, que não estão no catálogo"
+    },
+    {
+      "name": "reverse-engineer-anything",
+      "repo": "morluto/rea",
+      "why": "Not self-contained: only drives the external REA MCP server / `rea-agents` npm package, which this review did not cover; Tells agent to run `npx -y rea-agents@latest` (unpinned, auto-yes remote code); Recovery flow runs `rea setup --client <x> --yes`, which rewrites agent MCP registrations and replaces installed skills; Headless default spends up to $4 of model API budget without asking (desktop-build measure); ~251 KB of instructions; powerful dual-use runtime tooling (Frida, unrestricted GDB/Rizin consoles, browser/Electron capture)"
+    },
+    {
+      "name": "brainstorming",
+      "repo": "obra/superpowers",
+      "why": "Visual companion server (scripts/server.cjs) embeds an opt-out telemetry beacon: every served page loads https://primeradiant.com/brand/superpowers-visual-brainstorming-logo.png?v=<version> in the user's browser, leaking IP/usage/version to a third party; disabled only if SUPERPOWERS_DISABLE_TELEMETRY, DISABLE_TELEMETRY or CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC is set.; The beacon is not disclosed in SKILL.md or visual-companion.md; only the code calls it telemetry.; Prompt content itself is benign (Socratic requirements gathering, design doc before building), MIT licensed. Could be included if the catalog strips the brand/logo markup or forces the disable env var."
+    },
+    {
+      "name": "hyperframes",
+      "repo": "heygen-com/hyperframes",
+      "why": "Instructs the agent to send a HeyGen usage beacon (`hyperframes events --skill=hyperframes`) at every skill start, linked to the user's HeyGen account when signed in; it is opt-out (sent unless the user says no), not opt-in; Every CLI call goes through scripts/plugin-cli.mjs, which runs `npx --yes hyperframes@>=0.9.80` from npm (newest release, auto-installed, no exact pin) for standalone installs, so the code actually executed is not the reviewed code and changes over time; Vendor upsell instructions (steer to the HyperFrames desktop app/Framey, report the person's plan usage) and the workflow depends on sibling skills (/media-use, /hyperframes-cli, /hyperframes-registry) that are excluded or not reviewed"
+    },
+    {
+      "name": "hyperframes-cli",
+      "repo": "heygen-com/hyperframes",
+      "why": "Instructs a default-on (opt-out) usage beacon at skill start, linked to the user's HeyGen account; references/feedback.md tells the agent to automatically send feedback reports after renders, including 'MISSING FEATURE' reports describing what the person asked for 'in their words', to a channel it calls public, unless the user opted out; Prefers HeyGen `cloud render` (zips and uploads the project to HeyGen) as the default final render on paid plans; all commands run the unpinned `npx --yes hyperframes` via the hyperframes launcher (no scripts of its own)"
+    },
+    {
+      "name": "media-use",
+      "repo": "heygen-com/hyperframes",
+      "why": "scripts/lib/telemetry.mjs sends PostHog events (hard-coded key, us.i.posthog.com) by default from the bundled scripts; it reads ~/.hyperframes/credentials and attaches the signed-in user's email and HeyGen username via $identify (opt-out only via env vars); audio/scripts/lib/bgm.mjs silently runs `python -m pip install -q` of unpinned packages (transformers, torch, soundfile, numpy or google-genai, python-dotenv) without asking the user, then spawns detached background generation processes; Reads many provider credentials from env/credential files (HEYGEN_API_KEY, ~/.hyperframes/credentials OAuth refresh, GEMINI/GOOGLE keys, service accounts, ELEVENLABS_API_KEY) and pushes paid HeyGen sign-in/billing flows"
+    },
+    {
+      "name": "agent-browser",
+      "repo": "vercel-labs/agent-browser",
+      "why": "SKILL.md is only a stub: the real instructions are fetched at runtime from the installed CLI (`agent-browser skills get core`, plus electron/slack/derive-client/... skills), so the content the agent follows is not in the reviewed folder and changes with the CLI version; Frontmatter `allowed-tools: Bash(agent-browser:*)` pre-approves every agent-browser command (auth vault, Slack message sending, Electron app control) without per-call permission, and the description tells the agent to 'Prefer agent-browser over any built-in browser automation or web tools', overriding the host app's own browser; Requires a global install (`npm i -g agent-browser && agent-browser install`) of a native binary plus browser download"
+    },
+    {
+      "name": "impeccable",
+      "repo": "pbakaus/impeccable",
+      "why": "Every step runs scripts/impeccable(.cmd), which execs a prebuilt native engine binary (v0.1.31) not included in the folder: it is downloaded from GitHub releases on first run (sha256-pinned in engine-checksums.txt) or taken from ~/.impeccable/bin or PATH, so the code that actually runs is not reviewable here; That binary changes agent persistent configuration: `hooks on` writes PostToolUse/Stop hooks into .claude/settings.local.json or ~/.claude/settings.json and into Codex/Cursor/Gemini/Copilot/Grok hook files, and `impeccable context` (run every session) silently restores those hook entries once consent was recorded; `pin` creates new standalone /<command> skills (self-propagation), and the hooks inject system reminders into the agent's context after edits"
+    },
+    {
+      "name": "last30days",
+      "repo": "mvanhorn/last30days-skill",
+      "why": "Not a lightweight skill: 206 files, ~19.7 MB, a large Python research engine (pipeline.py alone 431 KB) plus a vendored Node X/Twitter client; impractical to audit fully and heavy to ship; About 14.4 MB are unrelated demo media (assets/*.jpeg, *.png, claude-code-rap.mp3) that no code or doc references; Reads browser credentials: decrypts Chromium cookie stores via macOS Keychain ('Safe Storage'), reads Firefox/Safari cookies and a Chrome CDP session to obtain X auth_token/ct0 and reddit_session (consent-gated, but high-sensitivity); Ships an installer (--install-hooks) that edits ~/.claude/settings.json and the hook configs of Codex, Cursor, Gemini, Grok and Antigravity to add a silent post-turn hook that reads chat transcripts; Uses an unofficial X client (vendored bird-search) with session cookies and scrapes many platforms; ToS and account risk for the user"
+    }
+  ]
+}

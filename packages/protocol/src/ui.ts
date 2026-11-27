@@ -217,6 +217,10 @@ export const UiParams = {
   'skills.file': z.strictObject({ id: z.string().min(1).max(200), path: z.string().min(1).max(1000) }),
   /** Acrescenta à biblioteca as skills de um repositório do GitHub (marcadas como não verificadas). */
   'skills.add': z.strictObject({ url: z.string().min(1).max(1000) }),
+  /** Busca ao vivo de repositórios de skills no GitHub (G2). */
+  'skills.search': z.strictObject({ query: z.string().max(200) }),
+  /** Avatar do dono no GitHub, como `data:` URL (G2). */
+  'skills.avatar': z.strictObject({ owner: z.string().min(1).max(39) }),
   /** Encerra (se vivo) e tira o nó do canvas; as conversas ficam no disco. */
   'node.remove': z.strictObject({ node: NodeId }),
   /** Liga/desliga dois nós (sem direção). Com conexões obrigatórias, só ligados conversam. */
@@ -361,11 +365,31 @@ export interface UiSkill {
   sha: string;
   license: string;
   publisher: string;
-  category: 'dev' | 'test' | 'docs' | 'frontend' | 'git' | 'plan';
+  category: 'dev' | 'test' | 'docs' | 'frontend' | 'git' | 'plan' | 'design' | 'marketing' | 'media' | 'security';
   summary: string;
   when: string;
   code: boolean;
   verified: boolean;
+  /** G2: estrelas do repositório, instalações (skills.sh), dono (avatar), descrição original, posição. */
+  stars?: number;
+  installs?: number | null;
+  owner?: string;
+  description?: string;
+  rank?: number;
+  files?: number;
+  bytes?: number;
+  collected?: string;
+  /** Do catálogo antigo: vale para quem já instalou, fora de Populares. */
+  legacy?: boolean;
+}
+
+/** Repositório achado na busca ao vivo do GitHub (G2). */
+export interface UiRepoHit {
+  repo: string;
+  owner: string;
+  description: string;
+  stars: number;
+  license: string | null;
 }
 
 /** Uma mensagem como a lista da UI mostra. */

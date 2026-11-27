@@ -8,7 +8,10 @@
  * Claude Code, Codex, Gemini CLI e outros.
  */
 
-export type SkillCategory = 'dev' | 'test' | 'docs' | 'frontend' | 'git' | 'plan';
+import { GENERATED } from './catalog.generated.ts';
+import { PT } from './catalog-pt.ts';
+
+export type SkillCategory = 'dev' | 'test' | 'docs' | 'frontend' | 'git' | 'plan' | 'design' | 'marketing' | 'media' | 'security';
 
 export const CATEGORY_LABELS: Record<SkillCategory, string> = {
   dev: 'Desenvolvimento',
@@ -17,6 +20,10 @@ export const CATEGORY_LABELS: Record<SkillCategory, string> = {
   frontend: 'Frontend',
   git: 'Git',
   plan: 'Planejamento',
+  design: 'Design',
+  marketing: 'Marketing',
+  media: 'Vídeo e mídia',
+  security: 'Segurança',
 };
 
 export interface CatalogSkill {
@@ -41,6 +48,21 @@ export interface CatalogSkill {
   code: boolean;
   /** Fora da lista curada (adicionada por URL): o app avisa mais forte. */
   verified: boolean;
+  /** G2: estrelas do repositório e instalações (skills.sh) na data da coleta. */
+  stars?: number;
+  installs?: number | null;
+  /** Dono no GitHub (para o avatar). */
+  owner?: string;
+  /** Descrição original do SKILL.md (inglês). */
+  description?: string;
+  /** Posição no ranking da coleta (1 = mais popular). */
+  rank?: number;
+  files?: number;
+  bytes?: number;
+  /** Data da coleta (ISO). */
+  collected?: string;
+  /** Do catálogo antigo (F2): continua valendo para quem já instalou, mas não aparece em Populares. */
+  legacy?: boolean;
 }
 
 const ANTHROPIC = { repo: 'anthropics/skills', sha: 'e4bb5d960d87126ff3b3a8af1a104b7db67560ba', license: 'Apache-2.0', publisher: 'Anthropic', verified: true } as const;
@@ -48,7 +70,8 @@ const SUPERPOWERS = { repo: 'obra/superpowers', sha: '22f0b463e7a5e579904dd6211a
 const POCOCK = { repo: 'mattpocock/skills', sha: '6f7f7831a625f040a8e06a0e7954826b87ce775a', license: 'MIT', publisher: 'Matt Pocock', verified: true } as const;
 const VERCEL = { repo: 'vercel-labs/agent-skills', sha: '5a37a6329fbad3666c3207392a6a7c0110e92efb', license: 'MIT', publisher: 'Vercel', verified: true } as const;
 
-export const CATALOG: readonly CatalogSkill[] = [
+/** O catálogo do F2 (20 skills). Fica para quem já instalou alguma delas. */
+const F2_CATALOG: readonly CatalogSkill[] = [
   {
     ...ANTHROPIC,
     id: 'anthropic/frontend-design',
@@ -270,6 +293,22 @@ export const CATALOG: readonly CatalogSkill[] = [
     code: true,
   },
 ];
+
+/**
+ * G2: as skills mais populares do GitHub, pelo nome que têm lá, cada uma revisada (SKILL.md e
+ * scripts) no commit fixado. Os dados vêm de `catalog.generated.ts` (gerado por
+ * `scripts/update-skill-catalog.ts`); o resumo em português, de `catalog-pt.ts`.
+ */
+const POPULAR: readonly CatalogSkill[] = GENERATED.map((g) => ({
+  ...g,
+  title: g.name,
+  summary: PT[g.id]?.summary ?? g.description,
+  when: PT[g.id]?.when ?? '',
+  verified: true,
+}));
+
+/** Populares primeiro; as do F2 que saíram ficam no fim, como legado. */
+export const CATALOG: readonly CatalogSkill[] = [...POPULAR, ...F2_CATALOG.filter((s) => !POPULAR.some((p) => p.id === s.id)).map((s) => ({ ...s, legacy: true }))];
 
 /** Nomes que o Regente usa no próprio plugin; uma skill de fora não pode tomar o lugar delas. */
 export const RESERVED_SKILL_NAMES = new Set(['regente', 'android', 'browser']);

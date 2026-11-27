@@ -14,7 +14,7 @@
  * sem token e sem mandar nada do usuário.
  */
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { CATALOG, validSkillName, type CatalogSkill } from '@regente/skills';
 
@@ -46,9 +46,25 @@ export interface SkillDetail {
 export interface GitHubEndpoints {
   api: string;
   raw: string;
+  /** Avatares (`<web>/<dono>.png`). */
+  web?: string;
 }
 
-const GITHUB: GitHubEndpoints = { api: 'https://api.github.com', raw: 'https://raw.githubusercontent.com' };
+const GITHUB: GitHubEndpoints = { api: 'https://api.github.com', raw: 'https://raw.githubusercontent.com', web: 'https://github.com' };
+
+/** Um repositório achado na busca ao vivo (G2). */
+export interface RepoHit {
+  repo: string;
+  owner: string;
+  description: string;
+  stars: number;
+  license: string | null;
+}
+
+/** Busca guardada por este tempo (a busca do GitHub sem conta aceita 10 pedidos por minuto). */
+const SEARCH_TTL_MS = 10 * 60_000;
+const AVATAR_TTL_MS = 7 * 24 * 60 * 60_000;
+const AVATAR_MAX = 256 * 1024;
 /** Limites de uma skill (as do catálogo têm até ~1,2 MB). */
 const MAX_FILES = 400;
 const MAX_BYTES = 25 * 1024 * 1024;
@@ -279,6 +295,65 @@ export class SkillLibrary {
     mkdirSync(dirname(this.#customFile()), { recursive: true });
     writeFileSync(this.#customFile(), JSON.stringify({ v: 1, skills: this.#custom }, null, 2));
     return found;
+  }
+
+  // ------------------------------------------------------------------------- busca e avatares (G2)
+
+  #searches = new Map<string, { at: number; hits: RepoHit[] }>();
+
+  /**
+   * Repositórios de skills no GitHub (G2): os com o tópico `agent-skills` ou `claude-skills` que
+   * casam com o texto, por estrelas. `dono/repo` vai direto ao repositório. Abrir um resultado é o
+   * `addFromGitHub` (as skills entram como não verificadas).
+   */
+  async search(query: string): Promise<RepoHit[]> {
+    const q = query.trim().replace(/\s+/g, ' ').slice(0, 100);
+    if (q.length < 2) return [];
+    const key = q.toLowerCase();
+    const cached = this.#searches.get(key);
+    if (cached && Date.now() - cached.at < SEARCH_TTL_MS) return cached.hits;
+    type Repo = { full_name: string; owner: { login: string }; description: string | null; stargazers_count: number; license: { spdx_id?: string } | null; archived?: boolean };
+    const toHit = (r: Repo): RepoHit => ({ repo: r.full_name, owner: r.owner.login, description: (r.description ?? '').slice(0, 300), stars: r.stargazers_count, license: r.license?.spdx_id && r.license.spdx_id !== 'NOASSERTION' ? r.license.spdx_id : null });
+    const direct = q.match(/^(?:https?:\/\/github\.com\/)?([\w.-]+)\/([\w.-]+?)\/?$/i);
+    let hits: RepoHit[];
+    if (direct) {
+      hits = [toHit(await this.#json<Repo>(`${this.#gh.api}/repos/${direct[1]}/${direct[2]}`))];
+    } else {
+      const found = new Map<string, RepoHit>();
+      for (const topic of ['agent-skills', 'claude-skills']) {
+        const r = await this.#json<{ items?: Repo[] }>(`${this.#gh.api}/search/repositories?q=${encodeURIComponent(`${q} topic:${topic}`)}&sort=stars&order=desc&per_page=15`);
+        for (const item of r.items ?? []) if (!item.archived && !found.has(item.full_name)) found.set(item.full_name, toHit(item));
+      }
+      hits = [...found.values()].sort((a, b) => b.stars - a.stars).slice(0, 20);
+    }
+    this.#searches.set(key, { at: Date.now(), hits });
+    return hits;
+  }
+
+  /**
+   * Avatar do dono no GitHub (G2), como `data:` URL (a janela não carrega imagens de fora). Guardado
+   * em `<raiz>/skills/avatars/` por uma semana. Sem avatar: `null`.
+   */
+  async avatar(owner: string): Promise<string | null> {
+    if (!/^[\w.-]{1,39}$/.test(owner)) return null;
+    const file = join(this.root, 'skills', 'avatars', `${owner.toLowerCase()}.png`);
+    try {
+      const st = statSync(file);
+      if (Date.now() - st.mtimeMs < AVATAR_TTL_MS) return `data:image/png;base64,${readFileSync(file).toString('base64')}`;
+    } catch {
+      // ainda não baixado
+    }
+    try {
+      const r = await this.#fetch(`${this.#gh.web ?? GITHUB.web}/${owner}.png?size=64`, { headers: { 'user-agent': 'regente-skills' } });
+      if (!r.ok || !/^image\//.test(r.headers.get('content-type') ?? '')) return null;
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (buf.length === 0 || buf.length > AVATAR_MAX) return null;
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, buf);
+      return `data:${r.headers.get('content-type')!.split(';')[0]};base64,${buf.toString('base64')}`;
+    } catch {
+      return null;
+    }
   }
 
   // ------------------------------------------------------------------------------------ por agente

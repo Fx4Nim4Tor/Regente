@@ -47,7 +47,7 @@ import { NewWorkspace, WorkspaceMenu, WorkspaceRail, WorkspaceSwitch } from './W
 import { session, useSession } from './session.ts';
 import { useTheme } from './theme.ts';
 import { ConfirmDialog, ask } from './Confirm.tsx';
-import { SkillsPanel } from './SkillsPanel.tsx';
+import { SkillsSidebar } from './SkillsSidebar.tsx';
 import { toggleSkills, useSkills } from './skills-store.ts';
 
 const nodeTypes = { terminal: TerminalNode, note: NoteNode, portal: PortalNode, attachment: AttachmentNode };
@@ -588,7 +588,7 @@ function Shell() {
 
       <ConfirmDialog />
       <ChatPanel open={chat} filter={filter} onFilter={setFilter} />
-      <SkillsPanel />
+      <SkillsSidebar />
       <ZoomControls onOrganize={organize} canOrganize={visibleNodes.length + s.notes.filter((n) => n.ws === active).length + s.portals.filter((p) => p.ws === active).length + s.attachments.filter((a) => a.ws === active).length > 1} />
     </div>
   );
