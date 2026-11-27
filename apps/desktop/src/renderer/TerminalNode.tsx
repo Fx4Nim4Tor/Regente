@@ -21,6 +21,8 @@ import { Icon } from './Icon.tsx';
 import { session, useSession } from './session.ts';
 import { useTheme, xtermTheme } from './theme.ts';
 import { ask } from './Confirm.tsx';
+import { SkillIcon } from './SkillsPanel.tsx';
+import { SKILL_MIME, acceptsSkills, installSkill, loadCatalog, removeSkill, showSkill, skillById, useSkills } from './skills-store.ts';
 
 export type TermData = {
   node: UiNode;
@@ -35,11 +37,29 @@ export type TermFlowNode = Node<TermData, 'terminal'>;
 
 const FONT = 13;
 
+/** Arrastando um cartão da biblioteca de skills (F2) por cima de um agente. */
+const draggingSkill = (e: DragEvent) => !!e.dataTransfer?.types.includes(SKILL_MIME);
+
+/** Soltou uma skill num agente: instala só nele (com confirmação). */
+function dropSkill(e: DragEvent, node: UiNode): void {
+  const id = e.dataTransfer?.getData(SKILL_MIME);
+  e.preventDefault();
+  e.stopPropagation();
+  const skill = id ? skillById(id) : undefined;
+  if (skill) void installSkill(node, skill);
+}
+
 export function TerminalNode({ data, selected }: NodeProps<TermFlowNode>) {
   const { presets } = useSession();
+  const { catalog } = useSkills();
+  const [skillOver, setSkillOver] = useState(false);
   const n = data.node;
   const look = STATE_LOOK[n.state];
   const preset = presets.find((p) => p.id === n.preset)?.label ?? n.preset;
+  const skills = (n.skills ?? []).map((id) => catalog?.find((s) => s.id === id) ?? { id, name: id.split('/').pop() ?? id, title: id, category: 'dev' as const, verified: true });
+  useEffect(() => {
+    if (n.skills?.length) void loadCatalog();
+  }, [n.skills?.length]);
 
   const grant = () =>
     session.request('share.grant', { node: n.id, enabled: !data.granted }).catch((e: Error) => session.say(`não consegui mudar a liberação: ${e.message}`));
@@ -54,11 +74,49 @@ export function TerminalNode({ data, selected }: NodeProps<TermFlowNode>) {
     <>
       {/* Fora do .panel, que corta o que passa da borda (cantos arredondados). */}
       <NodeResizer isVisible={!!selected} minWidth={MIN_W} minHeight={MIN_H} handleClassName="resize-handle" lineClassName="resize-line" />
-      <div className="panel" data-state={n.state} data-node={n.id} style={{ '--state': look.color } as CSSProperties}>
+      <div
+        className={`panel${skillOver ? ' skill-drop' : ''}`}
+        data-state={n.state}
+        data-node={n.id}
+        style={{ '--state': look.color } as CSSProperties}
+        onDragOver={(e) => {
+          if (!draggingSkill(e.nativeEvent) || !acceptsSkills(n)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = 'copy';
+          setSkillOver(true);
+        }}
+        onDragLeave={() => setSkillOver(false)}
+        onDrop={(e) => {
+          setSkillOver(false);
+          if (draggingSkill(e.nativeEvent)) dropSkill(e.nativeEvent, n);
+        }}
+      >
         <div className="panel-head">
           <span className="dot" />
           <span className="panel-name">{n.name}</span>
           <span className="panel-preset">{n.owner ? `de ${n.owner}` : preset}</span>
+          {skills.length > 0 && (
+            <span className="panel-skills nodrag" aria-label={`Skills de ${n.name}`}>
+              {skills.slice(0, 6).map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className="panel-skill"
+                  data-skill={s.id}
+                  title={`Skill: ${s.title} (clique para ver; botão direito para tirar)`}
+                  onClick={() => showSkill(s.id)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    void removeSkill(n, s);
+                  }}
+                >
+                  <SkillIcon skill={s} size={12} />
+                </button>
+              ))}
+              {skills.length > 6 && <span className="panel-skill-more">+{skills.length - 6}</span>}
+            </span>
+          )}
           {data.granted !== undefined && (
             <button
               className={`icon-btn panel-grant nodrag${data.granted ? ' on' : ''}`}
@@ -323,9 +381,11 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
       data-state={node.state}
       style={boxStyle}
       onPointerDown={(e) => onFocus(id, e.ctrlKey || e.metaKey || e.shiftKey)}
-      // Imagem arrastada ou colada no terminal (D4): o caminho vai para o prompt.
+      // Imagem arrastada ou colada no terminal (D4): o caminho vai para o prompt. Skill da biblioteca
+      // (F2): instala neste agente.
       onDragOver={(e) => {
-        if (!canType || ![...e.dataTransfer.items].some((i) => i.kind === 'file')) return;
+        const skill = draggingSkill(e.nativeEvent) && acceptsSkills(node);
+        if (!skill && (!canType || ![...e.dataTransfer.items].some((i) => i.kind === 'file'))) return;
         e.preventDefault();
         e.stopPropagation();
         setOver(true);
@@ -333,6 +393,7 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
       onDragLeave={() => setOver(false)}
       onDrop={(e) => {
         setOver(false);
+        if (draggingSkill(e.nativeEvent)) return dropSkill(e.nativeEvent, node);
         const files = imageFiles(e.dataTransfer);
         if (!canType || !files.length) return;
         e.preventDefault();

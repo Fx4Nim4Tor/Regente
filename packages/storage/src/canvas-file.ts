@@ -29,6 +29,8 @@ export const SavedNode = z.strictObject({
   /** Claude Code: sessão para `--resume`. */
   sessionId: z.string().max(128).optional(),
   layout: SavedRect.optional(),
+  /** Skills instaladas neste agente (F2): ids da biblioteca. */
+  skills: z.array(z.string().min(1).max(200)).max(100).optional(),
 });
 export type SavedNode = z.infer<typeof SavedNode>;
 

@@ -66,6 +66,7 @@ export function toUiNode(daemon: Daemon, info: NodeInfo): UiNode {
     ...(info.owner && { owner: info.owner }),
     ...(daemon.usageOf(info.ref.node) && { usage: daemon.usageOf(info.ref.node)! }),
     ...(info.runtime && daemon.isForeign(info.ref.ws) && { local: true }),
+    ...(info.skills?.length && { skills: info.skills }),
   };
 }
 
@@ -521,6 +522,30 @@ class UiConnection {
         await d.stopNode(node);
         return { ok: true };
       }
+      case 'node.skills': {
+        const { node, skills } = params as UiParamsOf<'node.skills'>;
+        if (!d.node(node)) throw new UiFailure(RpcErrorCode.NOT_FOUND, `nó inexistente: ${node}`);
+        try {
+          return toUiNode(d, await d.setNodeSkills(node, skills));
+        } catch (e) {
+          throw new UiFailure(RpcErrorCode.INVALID_PARAMS, e instanceof Error ? e.message : String(e));
+        }
+      }
+      case 'skills.catalog':
+        return { skills: d.skills.catalog() };
+      case 'skills.detail':
+      case 'skills.file':
+      case 'skills.add':
+        try {
+          if (method === 'skills.detail') return await d.skills.detail((params as UiParamsOf<'skills.detail'>).id);
+          if (method === 'skills.file') {
+            const { id, path } = params as UiParamsOf<'skills.file'>;
+            return { text: await d.skills.file(id, path) };
+          }
+          return { skills: await d.skills.addFromGitHub((params as UiParamsOf<'skills.add'>).url) };
+        } catch (e) {
+          throw new UiFailure(RpcErrorCode.INVALID_PARAMS, e instanceof Error ? e.message : String(e));
+        }
       case 'node.remove': {
         const { node } = params as UiParamsOf<'node.remove'>;
         if (!d.node(node)) throw new UiFailure(RpcErrorCode.NOT_FOUND, `nó inexistente: ${node}`);

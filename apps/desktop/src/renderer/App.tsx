@@ -47,6 +47,8 @@ import { NewWorkspace, WorkspaceMenu, WorkspaceRail, WorkspaceSwitch } from './W
 import { session, useSession } from './session.ts';
 import { useTheme } from './theme.ts';
 import { ConfirmDialog, ask } from './Confirm.tsx';
+import { SkillsPanel } from './SkillsPanel.tsx';
+import { toggleSkills, useSkills } from './skills-store.ts';
 
 const nodeTypes = { terminal: TerminalNode, note: NoteNode, portal: PortalNode, attachment: AttachmentNode };
 const edgeTypes = { floating: FloatingEdge };
@@ -102,6 +104,7 @@ function Shell() {
   const s = useSession();
   const [theme, toggleTheme] = useTheme();
   const [chat, setChat] = useState(false);
+  const skillsOpen = useSkills().open;
   const [flowNodes, setFlowNodes] = useState<CanvasNode[]>([]);
   const rf = useReactFlow();
   const active = s.active;
@@ -547,7 +550,30 @@ function Shell() {
         </div>
         <Toolbar />
         <div className="top-right no-drag">
-          <button id="toggle-chat" className={`icon-btn${chat ? ' active' : ''}`} title="Conversas entre agentes" aria-label="Conversas" aria-pressed={chat} onClick={() => setChat((v) => !v)}>
+          <button
+            id="toggle-skills"
+            className={`icon-btn${skillsOpen ? ' active' : ''}`}
+            title="Biblioteca de skills (arraste até um agente para instalar)"
+            aria-label="Skills"
+            aria-pressed={skillsOpen}
+            onClick={() => {
+              if (!skillsOpen) setChat(false);
+              toggleSkills();
+            }}
+          >
+            <Icon name="skills" />
+          </button>
+          <button
+            id="toggle-chat"
+            className={`icon-btn${chat ? ' active' : ''}`}
+            title="Conversas entre agentes"
+            aria-label="Conversas"
+            aria-pressed={chat}
+            onClick={() => {
+              if (!chat) toggleSkills(false);
+              setChat((v) => !v);
+            }}
+          >
             <Icon name="chat" />
           </button>
           <button className="icon-btn" title={theme === 'dark' ? 'Tema claro' : 'Tema escuro'} aria-label="Alternar tema" onClick={toggleTheme}>
@@ -565,6 +591,7 @@ function Shell() {
 
       <ConfirmDialog />
       <ChatPanel open={chat} filter={filter} onFilter={setFilter} />
+      <SkillsPanel />
       <ZoomControls onOrganize={organize} canOrganize={visibleNodes.length + s.notes.filter((n) => n.ws === active).length + s.portals.filter((p) => p.ws === active).length + s.attachments.filter((a) => a.ws === active).length > 1} />
     </div>
   );

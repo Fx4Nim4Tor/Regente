@@ -73,6 +73,8 @@ export interface ClaudeArgsOptions {
   model?: string;
   /** Instruções da role (PLANO 5.3). */
   appendSystemPromptFile?: string;
+  /** Pastas extras (`--add-dir`); o Claude Code carrega e observa as skills em `.claude/skills` delas (F2). */
+  addDirs?: readonly string[];
   extraArgs?: readonly string[];
 }
 
@@ -85,6 +87,7 @@ export function claudeArgs(o: ClaudeArgsOptions): string[] {
     o.pluginDir,
     ...(o.model ? ['--model', o.model] : []),
     ...(o.appendSystemPromptFile ? ['--append-system-prompt-file', o.appendSystemPromptFile] : []),
+    ...(o.addDirs ?? []).flatMap((d) => ['--add-dir', d]),
     ...(o.extraArgs ?? []),
   ];
 }

@@ -12,6 +12,7 @@ import {
   trustClaudeFolder,
   type AgentProfile,
 } from '@regente/adapters';
+import { SkillLibrary, type GitHubEndpoints } from './skills/library.ts';
 import { REGENTE_SYSTEM_PROMPT, androidConnectedNotice, androidGuide, browserConnectedNotice, browserGuide, writeClaudePlugin } from '@regente/skills';
 import {
   DEFAULT_CAPABILITIES,
@@ -79,6 +80,8 @@ export interface DaemonOptions {
   root: string;
   /** Caminho da CLI que os nós recebem em `REGENTE_CLI`. */
   cliPath: string;
+  /** De onde a biblioteca de skills baixa (testes: um servidor falso no lugar do GitHub). */
+  skillSource?: { github?: GitHubEndpoints; fetch?: typeof fetch };
   socketPath?: string;
   humanName?: string;
   spawner?: PtySpawner;
@@ -167,6 +170,8 @@ export interface AddClaudeCodeInput {
   /** Retoma esta sessão em vez de criar uma. */
   resumeSessionId?: string;
   extraArgs?: readonly string[];
+  /** Skills da biblioteca (F2): vão na pasta do agente, passada com `--add-dir`. */
+  skills?: readonly string[];
 }
 
 export class Daemon {
@@ -217,10 +222,13 @@ export class Daemon {
   #usage = new Map<string, SessionUsage>();
   #lastUsageTick = 0;
   #nodeChangedListeners = new Set<(info: NodeInfo) => void>();
+  /** Biblioteca de skills (F2): catálogo, downloads e instalação por agente. */
+  readonly skills: SkillLibrary;
 
   constructor(opts: DaemonOptions) {
     this.#opts = opts;
     this.root = opts.root;
+    this.skills = new SkillLibrary(opts.root, opts.skillSource ?? {});
     this.socketPath = opts.socketPath ?? defaultSocketPath(runDir(opts.root));
     this.directory = new StaticDirectory({ requireConnections: opts.requireConnections ?? false });
     this.manager = new PtyManager(opts.spawner ? { spawner: opts.spawner } : {});
@@ -730,7 +738,7 @@ export class Daemon {
         const ref = `a${i + 1}`;
         refs.set(n.ref.node, ref);
         const layout = this.#layout.get(n.ref.node);
-        return { ref, name: n.ref.name, preset: n.preset, ...(n.model && { model: n.model }), ...(layout && { layout }) };
+        return { ref, name: n.ref.name, preset: n.preset, ...(n.model && { model: n.model }), ...(layout && { layout }), ...(n.skills?.length && { skills: n.skills }) };
       });
     const notes = this.notes.of(w.id).map((n, i) => {
       const ref = `n${i + 1}`;
@@ -790,6 +798,10 @@ export class Daemon {
         const info = this.addFromPreset({ ws: ws.id, preset: a.preset, name: a.name, ...(a.model && { model: a.model }) });
         ids.set(a.ref, info.ref.node);
         if (a.layout) this.#layout.set(info.ref.node, a.layout);
+        // Skills (F2): as que esta biblioteca conhece; baixam em segundo plano.
+        const known = (a.skills ?? []).filter((id) => this.skills.get(id));
+        if (known.length < (a.skills ?? []).length) warnings.push(`${a.name}: ${(a.skills ?? []).length - known.length} skill(s) do modelo não estão na sua biblioteca`);
+        if (known.length && info.preset === 'claude-code') void this.setNodeSkills(info.ref.node, known).catch((e: unknown) => console.error(`regented: skills de ${a.name}:`, e));
       } catch (e) {
         warnings.push(`não criei ${a.name}: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -889,7 +901,7 @@ export class Daemon {
       try {
         this.addFromPreset(
           { ws, preset: n.preset, name: n.name, ...(n.cwd && { cwd: n.cwd }), ...(n.model && { model: n.model }) },
-          { id: n.id, ...(n.sessionId && { sessionId: n.sessionId }) },
+          { id: n.id, ...(n.sessionId && { sessionId: n.sessionId }), ...(n.skills && { skills: n.skills }) },
         );
         if (n.layout) this.#layout.set(n.id, n.layout);
       } catch (e) {
@@ -949,6 +961,7 @@ export class Daemon {
         ...(info.model && { model: info.model }),
         ...(info.sessionId && { sessionId: info.sessionId }),
         ...(layout && { layout }),
+        ...(info.skills?.length && { skills: info.skills }),
       });
     }
     const notes = this.notes.of(ws).map((n) => {
@@ -1033,7 +1046,7 @@ export class Daemon {
    * Cria um nó a partir de um preset (pedido da UI), no workspace do daemon. `restore`
    * recria um nó salvo: mesmo id e, no Claude Code, a mesma conversa se ela ainda existir.
    */
-  addFromPreset(input: UiParamsOf<'node.add'>, restore: { id: string; sessionId?: string } | null = null): NodeInfo {
+  addFromPreset(input: UiParamsOf<'node.add'>, restore: { id: string; sessionId?: string; skills?: string[] } | null = null): NodeInfo {
     const w = this.#workspace(input.ws);
     const ws = w.id;
     // Sem pasta: a do projeto do workspace (num andar, o worktree dele) ou a do usuário.
@@ -1043,7 +1056,7 @@ export class Daemon {
       const claudePath = this.#claude();
       if (!claudePath) throw new Error('Claude Code não encontrado neste computador');
       const resume = restore?.sessionId && claudeSessionExists(restore.sessionId) ? { resumeSessionId: restore.sessionId } : {};
-      return this.addClaudeCodeNode({ ...id, ...resume, name: input.name, ws, cwd, claudePath, ...(input.model && { model: input.model }) });
+      return this.addClaudeCodeNode({ ...id, ...resume, name: input.name, ws, cwd, claudePath, ...(input.model && { model: input.model }), ...(restore?.skills && { skills: restore.skills }) });
     }
     if (input.preset === 'shell') {
       const shell =
@@ -1091,6 +1104,7 @@ export class Daemon {
     this.#layout.delete(nodeId);
     this.#usage.delete(nodeId);
     this.#nodes.delete(nodeId);
+    this.skills.removeAgent(nodeId);
     for (const l of this.#nodeRemovedListeners) l(nodeId);
     this.#scheduleSave();
   }
@@ -1140,7 +1154,9 @@ export class Daemon {
         console.error('regented: não consegui marcar a pasta como confiável no Claude Code:', e);
       }
     }
-    return this.addNode({
+    const skills = [...(input.skills ?? [])];
+    let missing: string[] = [];
+    const info = this.addNode({
       ...(input.id && { id: input.id }),
       ...(input.model && { model: input.model }),
       name: input.name,
@@ -1158,6 +1174,9 @@ export class Daemon {
         // Diz ao agente que ele está no Regente (F0): sem isso, skills globais de outros hubs ganhavam.
         const systemFile = join(dir, 'system.md');
         writeFileSync(systemFile, REGENTE_SYSTEM_PROMPT);
+        // Skills deste agente (F2): a pasta vai sempre no `--add-dir` (uma skill instalada depois
+        // entra com `/reload-skills`, sem reiniciar).
+        missing = this.skills.installFor(ref.node, skills).missing;
         return {
           file: claude,
           args: claudeArgs({
@@ -1165,6 +1184,7 @@ export class Daemon {
             settingsFile,
             pluginDir,
             appendSystemPromptFile: systemFile,
+            addDirs: [this.skills.agentDir(ref.node)],
             ...(input.resumeSessionId && { resume: true }),
             ...(input.model && { model: input.model }),
             ...(input.extraArgs && { extraArgs: input.extraArgs }),
@@ -1174,6 +1194,41 @@ export class Daemon {
         };
       },
     });
+    if (skills.length) info.skills = skills;
+    // Skill que ainda não está guardada (outro computador, cache apagado): baixa e põe no lugar.
+    if (missing.length) void this.setNodeSkills(info.ref.node, skills).catch((e: unknown) => console.error(`regented: skills de ${info.ref.name}:`, e));
+    return info;
+  }
+
+  /**
+   * Skills de um agente (F2): baixa as que faltam, deixa a pasta do agente só com elas, grava e pede
+   * ao agente aberto para recarregar as skills (sem reiniciar).
+   */
+  async setNodeSkills(nodeId: string, ids: readonly string[]): Promise<NodeInfo> {
+    const info = this.#nodes.get(nodeId);
+    if (!info) throw new Error(`nó inexistente: ${nodeId}`);
+    if (info.preset !== 'claude-code') throw new Error(`${info.ref.name} não aceita skills (só agentes Claude Code, por enquanto)`);
+    const list = [...new Set(ids)];
+    const unknown = list.filter((id) => !this.skills.get(id));
+    if (unknown.length) throw new Error(`skill desconhecida: ${unknown.join(', ')}`);
+    const names = new Map<string, string>();
+    for (const id of list) {
+      const name = this.skills.get(id)!.name;
+      if (names.has(name)) throw new Error(`duas skills com o mesmo nome (${name}): ${names.get(name)} e ${id}`);
+      names.set(name, id);
+    }
+    for (const id of list) await this.skills.ensure(id);
+    // Outro pedido pode ter chegado durante o download: vale o mais recente.
+    this.skills.installFor(nodeId, list);
+    const before = (info.skills ?? []).join('\n');
+    if (list.length) info.skills = list;
+    else delete info.skills;
+    // O Claude Code não vê sozinho uma skill nova na pasta: `/reload-skills` recarrega na sessão
+    // aberta (testado), sem reiniciar o agente nem perder a conversa. Entra quando ele estiver ocioso.
+    if (before !== list.join('\n')) info.runtime?.command('/reload-skills');
+    this.#scheduleSave();
+    for (const l of this.#nodeChangedListeners) l(info);
+    return info;
   }
 
   /**

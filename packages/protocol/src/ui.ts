@@ -205,6 +205,16 @@ export const UiParams = {
     model: z.string().max(128).optional(),
   }),
   'node.stop': z.strictObject({ node: NodeId }),
+  /** Skills de um agente (F2): a lista inteira (instala as novas, tira as que saíram). */
+  'node.skills': z.strictObject({ node: NodeId, skills: z.array(z.string().min(1).max(200)).max(100) }),
+  /** Biblioteca de skills (F2). */
+  'skills.catalog': z.strictObject({}),
+  /** Como a skill funciona: SKILL.md e arquivos (baixa do GitHub, no commit fixo, se preciso). */
+  'skills.detail': z.strictObject({ id: z.string().min(1).max(200) }),
+  /** Um arquivo da skill como texto (ler um script antes de instalar). */
+  'skills.file': z.strictObject({ id: z.string().min(1).max(200), path: z.string().min(1).max(1000) }),
+  /** Acrescenta à biblioteca as skills de um repositório do GitHub (marcadas como não verificadas). */
+  'skills.add': z.strictObject({ url: z.string().min(1).max(1000) }),
   /** Encerra (se vivo) e tira o nó do canvas; as conversas ficam no disco. */
   'node.remove': z.strictObject({ node: NodeId }),
   /** Liga/desliga dois nós (sem direção). Com conexões obrigatórias, só ligados conversam. */
@@ -334,8 +344,27 @@ export const UiNode = z.strictObject({
   local: z.boolean().optional(),
   /** Contexto e tokens (só Claude Code, quando já houve resposta). */
   usage: z.custom<NodeUsage>().optional(),
+  /** Skills da biblioteca instaladas neste agente (F2): ids. */
+  skills: z.array(z.string()).optional(),
 });
 export type UiNode = z.infer<typeof UiNode>;
+
+/** Uma skill da biblioteca como a UI a mostra (F2; o catálogo vem do daemon). */
+export interface UiSkill {
+  id: string;
+  name: string;
+  title: string;
+  repo: string;
+  path: string;
+  sha: string;
+  license: string;
+  publisher: string;
+  category: 'dev' | 'test' | 'docs' | 'frontend' | 'git' | 'plan';
+  summary: string;
+  when: string;
+  code: boolean;
+  verified: boolean;
+}
 
 /** Uma mensagem como a lista da UI mostra. */
 export const UiMessage = z.strictObject({

@@ -33,6 +33,15 @@ const PATHS = {
   share: 'M5 12a2.5 2.5 0 105 0 2.5 2.5 0 10-5 0M15 6a2.5 2.5 0 105 0 2.5 2.5 0 10-5 0M15 18a2.5 2.5 0 105 0 2.5 2.5 0 10-5 0M9.7 10.8l5.6-3.2M9.7 13.2l5.6 3.2',
   keyboard: 'M3 7h18v10H3zM7 10.5h1M11 10.5h1M15 10.5h1M7.5 14h9',
   exit: 'M10 4H5v16h5M14 8l4 4-4 4M18 12H9',
+  // Biblioteca de skills (F2) e as categorias.
+  skills: 'M4 5a2 2 0 012-2h13v15H6a2 2 0 00-2 2zM4 20V5M8.5 7.5h6M8.5 11h4',
+  flask: 'M9.5 3h5M10.5 3v6.2L5.3 18a2 2 0 001.7 3h10a2 2 0 001.7-3l-5.2-8.8V3M7.6 15h8.8',
+  doc: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6',
+  code: 'M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14',
+  palette: 'M12 3a9 9 0 100 18c1.1 0 1.6-.8 1.6-1.6 0-1-1-1.4-1-2.4 0-.9.8-1.5 2-1.5H17a4 4 0 004-4C21 6.9 17 3 12 3zM7.5 12h.01M9.5 7.5h.01M14.5 7.5h.01',
+  list: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',
+  search: 'M10.5 17a6.5 6.5 0 110-13 6.5 6.5 0 010 13zM20 20l-4.6-4.6',
+  warn: 'M12 4l9 16H3zM12 10v4M12 17h.01',
 } as const;
 
 export type IconName = keyof typeof PATHS;

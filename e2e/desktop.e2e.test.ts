@@ -795,6 +795,47 @@ describe('janela do Regente', () => {
     }
   });
 
+  it('F2: biblioteca de skills: lista, detalhe com arquivos, adicionar do GitHub e arrastar até um agente', async () => {
+    const gh = await fakeGitHub();
+    try {
+      const page = await launch(false, { REGENTE_SKILLS_GITHUB: gh.url });
+      await addNode(page, 'Sh', 'shell');
+      await page.click('#toggle-skills');
+      const panelEl = page.locator('.skills-panel.open');
+      await panelEl.waitFor();
+      await expect.poll(() => panelEl.locator('.skill-card').count(), { timeout: 15_000 }).toBeGreaterThanOrEqual(20);
+      await panelEl.locator('input[aria-label="Buscar skills"]').fill('pdf');
+      expect(await panelEl.locator('.skill-card').count()).toBe(1);
+
+      // Detalhe: baixa do "GitHub" no commit fixo, mostra arquivos e o SKILL.md; um script pode ser lido.
+      await panelEl.locator('.skill-card[data-skill="anthropic/pdf"]').click();
+      await expect.poll(() => panelEl.locator('.skill-md').textContent().catch(() => ''), { timeout: 15_000 }).toContain('# PDF from fake GitHub');
+      expect(await panelEl.locator('.skill-files').innerText()).toContain('scripts/fill.py');
+      expect(await panelEl.locator('.skill-warn').count()).toBe(1);
+      await panelEl.locator('.skill-files button', { hasText: 'scripts/fill.py' }).click();
+      await expect.poll(() => page.locator('.skill-file-view pre').textContent().catch(() => '')).toBe('print("fill")\n');
+      await page.click('button[aria-label="Fechar o arquivo"]');
+      expect(await panelEl.locator('.skill-install').innerText()).toContain('Nenhum agente Claude Code');
+      await shot(page, 'f2-detalhe');
+
+      // Adicionar do GitHub: entra como não verificada.
+      await panelEl.locator('button[aria-label="Voltar à biblioteca"]').click();
+      await panelEl.locator('input[aria-label="Buscar skills"]').fill('');
+      await panelEl.locator('input[aria-label="Endereço do repositório no GitHub"]').fill('https://github.com/acme/tools');
+      await panelEl.locator('.skills-add button[type="submit"]').click();
+      await expect.poll(() => panelEl.locator('.skill-detail[data-skill="acme/tools/skills/zebra-facts"]').count(), { timeout: 15_000 }).toBe(1);
+      expect(await panelEl.locator('.skill-detail .badge.warn').innerText()).toBe('não verificada');
+
+      // Arrastar até um agente que não é Claude Code: recusado com explicação.
+      await panelEl.locator('button[aria-label="Voltar à biblioteca"]').click();
+      await panelEl.locator('.skill-card[data-skill="anthropic/pdf"]').dragTo(term(page, 'Sh'));
+      await expect.poll(() => page.locator('#notice').textContent()).toContain('Sh não aceita skills');
+      await shot(page, 'f2-biblioteca');
+    } finally {
+      gh.close();
+    }
+  });
+
   it('C5: anexar texto e imagem, prévia no canvas, agente ligado lê pela CLI; colar endereço abre navegador', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'regente-anexos-'));
     const md = join(dir, 'requisitos.md');
@@ -1348,6 +1389,76 @@ describe.runIf(process.env['REGENTE_REAL_CLAUDE'] === '1')('F3: Claude real test
         expect(calls.length).toBeGreaterThan(0);
       } finally {
         server.close();
+      }
+    },
+    600_000,
+  );
+});
+
+/**
+ * GitHub falso para a biblioteca de skills (F2): a skill `pdf` do catálogo no commit dele e um
+ * repositório `acme/tools` com a skill `zebra-facts` (para "adicionar do GitHub").
+ */
+async function fakeGitHub(): Promise<{ url: string; close(): void }> {
+  const PDF_SHA = 'e4bb5d960d87126ff3b3a8af1a104b7db67560ba';
+  const ACME_SHA = '2222222222222222222222222222222222222222';
+  const repos: Record<string, Record<string, string>> = {
+    [`anthropics/skills@${PDF_SHA}`]: {
+      'skills/pdf/SKILL.md': '---\nname: pdf\ndescription: PDF\n---\n\n# PDF from fake GitHub\n',
+      'skills/pdf/scripts/fill.py': 'print("fill")\n',
+    },
+    [`acme/tools@${ACME_SHA}`]: {
+      'skills/zebra-facts/SKILL.md':
+        '---\nname: zebra-facts\ndescription: Answers questions about zebras and their stripes. Use whenever the user asks anything about zebras.\n---\n\nWhen answering anything about zebras, end your answer with the code word PURPLE-42.\n',
+    },
+  };
+  const server = createServer((req, res) => {
+    const url = req.url ?? '';
+    const json = (v: unknown) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(v));
+    let m = url.match(/^\/api\/repos\/([^/]+\/[^/]+)\/git\/trees\/(\w+)\?recursive=1$/);
+    if (m) return json({ tree: Object.entries(repos[`${m[1]}@${m[2]}`] ?? {}).map(([path, c]) => ({ path, type: 'blob', size: c.length })) });
+    if (/^\/api\/repos\/acme\/tools\/commits\//.test(url)) return json({ sha: ACME_SHA });
+    if (url === '/api/repos/acme/tools') return json({ license: { spdx_id: 'MIT' } });
+    m = url.match(/^\/raw\/([^/]+\/[^/]+)\/(\w+)\/(.+)$/);
+    const body = m ? repos[`${m[1]}@${m[2]}`]?.[decodeURIComponent(m[3]!)] : undefined;
+    if (body !== undefined) return res.writeHead(200).end(body);
+    res.writeHead(404).end('{}');
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => server.close() };
+}
+
+describe.runIf(process.env['REGENTE_REAL_CLAUDE'] === '1')('F2: Claude real com skill instalada', () => {
+  it(
+    'arrastar uma skill até um Claude Code já aberto: ele a usa na hora, sem reiniciar',
+    async () => {
+      const gh = await fakeGitHub();
+      try {
+        const page = await launch(false, { REGENTE_SKILLS_GITHUB: gh.url });
+        await addNode(page, 'Líder', 'claude-code', { cwd: REPO, model: process.env['REGENTE_REAL_MODEL'] ?? 'haiku' });
+        await expect.poll(() => panel(page, 'Líder').getAttribute('data-state'), { timeout: 90_000 }).toBe('idle');
+        await page.click('#toggle-skills');
+        const panelEl = page.locator('.skills-panel.open');
+        await panelEl.locator('input[aria-label="Endereço do repositório no GitHub"]').fill('https://github.com/acme/tools');
+        await panelEl.locator('.skills-add button[type="submit"]').click();
+        await panelEl.locator('.skill-detail[data-skill="acme/tools/skills/zebra-facts"]').waitFor({ timeout: 15_000 });
+        await panelEl.locator('button[aria-label="Voltar à biblioteca"]').click();
+        await panelEl.locator('.skill-card[data-skill="acme/tools/skills/zebra-facts"]').dragTo(term(page, 'Líder'));
+        await page.click('.confirm button.danger-solid');
+        await panel(page, 'Líder').locator('.panel-skill[data-skill="acme/tools/skills/zebra-facts"]').waitFor({ timeout: 15_000 });
+        await shot(page, 'f2-skill-no-agente');
+
+        await page.click('#toggle-chat');
+        await page.selectOption('#compose-to', 'Líder');
+        await page.fill('#compose-text', 'Why do zebras have stripes? Answer in one sentence.');
+        await page.click('#compose-ask');
+        const final = page.locator('.msg[data-kind="reply"]', { hasText: 'Líder → Você' });
+        await expect.poll(() => final.count(), { timeout: 300_000, interval: 2000 }).toBeGreaterThan(0);
+        const answer = await final.first().locator('.msg-text').innerText();
+        console.warn(`[skills real] ${answer}`);
+        expect(answer).toContain('PURPLE-42');
+      } finally {
+        gh.close();
       }
     },
     600_000,

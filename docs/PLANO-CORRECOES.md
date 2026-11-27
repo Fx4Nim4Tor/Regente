@@ -489,3 +489,34 @@ Medido: `read` 18 a 26 ms; clique com a página nova 290 ms; login inteiro pela 
 1,7 s. Claude real (Haiku), sem dizer como usar o navegador, "teste o login e relate os erros": **4
 chamadas, 16 s, 770 tokens de saída**; relatou o login funcionando, o erro do console e o 500 de
 `/api/profile`.
+
+### F2 (2026-11-26) [F]
+
+Biblioteca de skills, instaladas por agente.
+
+- **Catálogo curado** (`packages/skills/src/catalog.ts`): 20 skills dos repositórios mais usados, cada
+  uma presa a um commit conferido (nome, pasta, licença e se traz scripts): Anthropic (frontend-design,
+  webapp-testing, pdf, docx, xlsx, pptx, skill-creator, mcp-builder; Apache-2.0), superpowers (TDD,
+  depuração sistemática, verificar antes de concluir, planos, worktrees, terminar branch, pedir revisão;
+  MIT), Vercel (React/Next.js, revisão de interface; MIT) e Matt Pocock (grill-me, diagnóstico de bugs;
+  MIT). Resumo e "quando o agente usa" em português.
+- **Painel "Skills"** (botão ao lado das conversas): busca, categorias, cartões; o detalhe baixa do GitHub
+  no commit fixo e mostra o SKILL.md, os arquivos (cada um pode ser lido) e o aviso de scripts.
+  "Adicionar do GitHub" fixa o commit atual de um repositório e acrescenta as skills dele como **não
+  verificadas** (aviso mais forte ao instalar, ícone com contorno vermelho).
+- **Arrastar até um agente** (moldura ou terminal) instala só nele, com confirmação; também dá para
+  escolher o agente no detalhe. Os ícones das skills aparecem no cabeçalho do agente (clique abre o
+  detalhe; botão direito tira). Só agentes Claude Code aceitam (os outros explicam por quê).
+- **Como chega ao agente:** cada agente tem `<raiz>/agents/<nó>/.claude/skills/`, passada com `--add-dir`
+  (os outros agentes não veem). Testado: o Claude Code não vê sozinho uma skill nova nessa pasta numa
+  sessão aberta, mas `/reload-skills` a carrega; o daemon manda esse comando quando o agente fica ocioso
+  (sem rascunho do humano, sem abrir turno). Sem reiniciar e sem perder a conversa.
+- **Segurança:** só arquivos copiados, nada roda ao instalar; download de `api.github.com` (lista de
+  arquivos) e `raw.githubusercontent.com` (arquivos), sem token; cada arquivo com SHA-256 num manifesto,
+  conferido antes de instalar (cópia adulterada é baixada de novo); limites de 400 arquivos e 25 MB;
+  caminhos com `..` recusados; nomes `regente`, `android` e `browser` reservados.
+- Gravado no workspace (`skills` no nó) e nos modelos de workspace exportados.
+
+Verificado: as 20 skills baixadas do GitHub de verdade (14 s, nomes e scripts conferidos); e2e com um
+GitHub falso (lista, detalhe, ler um script, adicionar por URL, recusa num terminal comum); com
+`REGENTE_REAL_CLAUDE=1`, uma skill arrastada até um Claude Code já aberto foi usada na pergunta seguinte.

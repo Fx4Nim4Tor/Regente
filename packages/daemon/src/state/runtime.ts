@@ -99,6 +99,10 @@ export class NodeRuntime {
   #dialog: { prev: NodeState } | null = null;
   #streakStart: number | null = null;
   #lastHumanInputAt = Number.NEGATIVE_INFINITY;
+  /** Comandos do próprio Regente para o agente (ex.: `/reload-skills`), na fila. */
+  #commands: string[] = [];
+  /** Comando digitado, esperando o Enter. */
+  #commandEnterAt: number | null = null;
 
   constructor(opts: RuntimeOptions) {
     this.node = opts.node;
@@ -158,12 +162,40 @@ export class NodeRuntime {
    */
   humanInput(data: string): void {
     if (this.#status.state === 'exited') return;
-    if (this.#pending && this.#pending.enterAt !== null) {
+    if ((this.#pending && this.#pending.enterAt !== null) || this.#commandEnterAt !== null) {
       this.#held.push(data);
       return;
     }
     this.#session.write(data);
     this.#afterHumanInput(data);
+  }
+
+  /**
+   * Comando do Regente para o agente (F2: `/reload-skills` depois de instalar uma skill). Entra
+   * como uma mensagem entraria (ocioso, sem rascunho do humano, sem diálogo, sem entrega em curso),
+   * mas não abre um turno nem espera confirmação. O mesmo comando já na fila não se repete.
+   */
+  command(text: string): void {
+    if (this.#status.state === 'exited' || this.#commands.includes(text)) return;
+    this.#commands.push(text);
+  }
+
+  #progressCommand(now: number, silence: number): boolean {
+    if (this.#commandEnterAt !== null) {
+      if (now < this.#commandEnterAt) return true;
+      this.#session.write('\r');
+      this.#commandEnterAt = null;
+      for (const data of this.#held.splice(0)) {
+        this.#session.write(data);
+        this.#afterHumanInput(data);
+      }
+      return true;
+    }
+    const s = this.#status;
+    if (!this.#commands.length || s.state !== 'idle' || s.humanDraft || this.#pending || this.#dialog || silence < this.#t.deliverSilenceMs) return false;
+    this.#session.write(this.#commands.shift()!);
+    this.#commandEnterAt = now + this.profile.enterDelayMs;
+    return true;
   }
 
   // ───────────────────────────── relógio
@@ -201,6 +233,7 @@ export class NodeRuntime {
 
     this.#checkConflicts(now, silence, atCursor !== null);
     this.#checkInference(now);
+    if (this.#progressCommand(now, silence)) return;
     this.#maybeDeliver(now, silence);
   }
 

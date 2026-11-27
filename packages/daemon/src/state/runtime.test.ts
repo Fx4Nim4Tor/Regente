@@ -159,6 +159,32 @@ describe('NodeRuntime com hooks', () => {
     expect(t.rt.status).toMatchObject({ humanDraft: true, delivering: null });
   });
 
+  it('F2: comando do Regente (/reload-skills) entra ocioso, uma vez, sem abrir turno e antes das mensagens', async () => {
+    const t = await readyHooked();
+    t.rt.humanInput('rascunho');
+    await t.screen('rascunho');
+    t.rt.command('/reload-skills');
+    t.rt.command('/reload-skills');
+    await t.step(1000);
+    // Com rascunho do humano, espera.
+    expect(t.written()).not.toContain('/reload-skills');
+    t.rt.humanInput('\x7f'.repeat(8));
+    await t.step(300);
+    await t.screen('\r\x1b[2K> ');
+    await t.step(10);
+    expect(t.rt.status.humanDraft).toBe(false);
+    const m = t.ask();
+    await t.step(300);
+    expect(t.pty.written.at(-1)).toBe('/reload-skills');
+    await t.step(HOOKED.enterDelayMs);
+    expect(t.pty.written.at(-1)).toBe('\r');
+    expect(t.rt.status.state).toBe('idle');
+    expect(t.pty.written.filter((w) => w === '/reload-skills')).toHaveLength(1);
+    // A mensagem vem depois do comando.
+    await t.step(300);
+    expect(t.rt.status.delivering).toBe(m.id);
+  });
+
   it('tecla do humano entre colar e Enter fica retida e vai depois do Enter', async () => {
     const t = await readyHooked();
     t.ask();

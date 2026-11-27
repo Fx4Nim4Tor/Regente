@@ -27,6 +27,8 @@ export const TemplateAgent = z.strictObject({
   preset: z.string().min(1).max(64),
   model: z.string().max(128).optional(),
   layout: SavedRect.optional(),
+  /** Skills do agente (F2): ids da biblioteca (as da lista curada valem em qualquer Regente). */
+  skills: z.array(z.string().min(1).max(200)).max(100).optional(),
 });
 
 export const TemplateNote = z.strictObject({
