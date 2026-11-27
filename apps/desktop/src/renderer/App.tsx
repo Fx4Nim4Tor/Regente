@@ -40,7 +40,7 @@ import { setTool, useTool } from './tool-store.ts';
 import { Cursors, ShareBanner, usePresenceSender } from './Share.tsx';
 import { pickDrawing } from '../shared/drawing.ts';
 import { Icon } from './Icon.tsx';
-import { NODE_H, NODE_W } from './canvas-layout.ts';
+import { NODE_H, NODE_W, OFFSTAGE, onStage } from './canvas-layout.ts';
 import { TerminalLayer, TerminalNode, type TermFlowNode } from './TerminalNode.tsx';
 import { Toolbar } from './Toolbar.tsx';
 import { NewWorkspace, WorkspaceMenu, WorkspaceRail, WorkspaceSwitch } from './Workspaces.tsx';
@@ -155,11 +155,15 @@ function Shell() {
         return { id: note.id, type: 'note', hidden, position: { x: Math.round(c.x - NOTE_W / 2), y: Math.round(c.y - NOTE_H / 2) }, width: NOTE_W, height: NOTE_H, data: { note } };
       });
       const portals = s.portals.map((portal): PortalFlowNode => {
-        const hidden = portal.ws !== active;
+        const out = portal.ws !== active;
+        // Navegadores de outro workspace continuam montados, invisíveis e sem receber o mouse (F3):
+        // esconder desmontaria o <webview> e a página (e o que um agente fazia nela) se perderia.
+        const offstage = out && portal.device !== 'android';
+        const stage = { hidden: out && !offstage, className: offstage ? OFFSTAGE : '', selectable: !offstage, draggable: !offstage, zIndex: offstage ? -1 : 0 };
         const was = old.get(portal.id);
-        if (was?.type === 'portal') return { ...was, hidden, selected: !hidden && !!was.selected, data: { portal } };
+        if (was?.type === 'portal') return { ...was, ...stage, selected: !out && !!was.selected, data: { portal, offstage } };
         const r = s.layout?.nodes[portal.id] ?? takePortal(portal.ws) ?? { x: 120, y: 120, w: PORTAL_W, h: PORTAL_H };
-        return { id: portal.id, type: 'portal', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data: { portal } };
+        return { id: portal.id, type: 'portal', ...stage, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data: { portal, offstage } };
       });
       const files = s.attachments.map((attachment): AttachmentFlowNode => {
         const hidden = attachment.ws !== active;
@@ -289,7 +293,7 @@ function Shell() {
   useEffect(() => {
     const onKey = async (e: KeyboardEvent) => {
       if ((e.key !== 'Delete' && e.key !== 'Backspace') || typing(e) || readOnlyRef.current) return;
-      const chosen = rf.getNodes().filter((n) => n.selected && !n.hidden) as CanvasNode[];
+      const chosen = rf.getNodes().filter((n) => n.selected && onStage(n)) as CanvasNode[];
       if (chosen.length) {
         const terms = chosen.filter((n): n is TermFlowNode => n.type === 'terminal');
         const notes = chosen.filter((n): n is NoteFlowNode => n.type === 'note');
@@ -356,7 +360,7 @@ function Shell() {
     if (s.layout) viewports.current = { ...s.layout.viewports, ...viewports.current };
   }, [s.layout]);
   const seen = useRef<{ ws: string | null; count: number }>({ ws: null, count: 0 });
-  const fitSoon = useCallback(() => setTimeout(() => void rf.fitView({ ...FIT, duration: 250 }), 60), [rf]);
+  const fitSoon = useCallback(() => setTimeout(() => void rf.fitView({ ...FIT, duration: 250, nodes: rf.getNodes().filter(onStage) }), 60), [rf]);
   useEffect(() => {
     if (!active) return undefined;
     const prev = seen.current;
@@ -406,7 +410,7 @@ function Shell() {
 
   // Organizar: grade dos nós do workspace aberto, depois enquadra.
   const organize = useCallback(() => {
-    const vis = rf.getNodes().filter((n) => !n.hidden);
+    const vis = rf.getNodes().filter(onStage);
     const pos = arrange(
       vis.map((n) => ({ id: n.id, kind: n.type === 'note' ? 'note' : 'terminal', x: n.position.x, y: n.position.y, w: n.width ?? NODE_W, h: n.height ?? NODE_H })),
       s.connections.map((c) => [c.a, c.b] as const),
@@ -420,7 +424,7 @@ function Shell() {
     const onKey = (e: KeyboardEvent) => {
       if (e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && e.code === 'Digit1' && !typing(e)) {
         e.preventDefault();
-        void rf.fitView({ ...FIT, duration: 200 });
+        void rf.fitView({ ...FIT, duration: 200, nodes: rf.getNodes().filter(onStage) });
       }
     };
     window.addEventListener('keydown', onKey);
@@ -440,7 +444,7 @@ function Shell() {
     return () => window.removeEventListener('pointerdown', onDown, true);
   }, [chat]);
   const activeLinks = useMemo(() => activePairs(s.messages, s.nodes), [s.messages, s.nodes]);
-  const hiddenIds = useMemo(() => new Set(flowNodes.filter((n) => n.hidden).map((n) => n.id)), [flowNodes]);
+  const hiddenIds = useMemo(() => new Set(flowNodes.filter((n) => !onStage(n)).map((n) => n.id)), [flowNodes]);
   const edges = useMemo((): Edge[] => {
     return s.connections.map(({ a, b }) => {
       const key = pairKey(a, b);
@@ -574,7 +578,7 @@ function ZoomControls({ onOrganize, canOrganize }: { onOrganize: () => void; can
       <button id="organize" className="icon-btn" title="Organizar: arrumar os nós em grade" aria-label="Organizar" disabled={!canOrganize} onClick={onOrganize}>
         <Icon name="arrange" />
       </button>
-      <button id="fit" className="icon-btn" title="Enquadrar tudo (Shift+1)" aria-label="Enquadrar tudo" onClick={() => void rf.fitView({ ...FIT, duration: 200 })}>
+      <button id="fit" className="icon-btn" title="Enquadrar tudo (Shift+1)" aria-label="Enquadrar tudo" onClick={() => void rf.fitView({ ...FIT, duration: 200, nodes: rf.getNodes().filter(onStage) })}>
         <Icon name="fit" />
       </button>
       <span className="zoom-group">

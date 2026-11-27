@@ -462,3 +462,30 @@ até fechar: a tela desenhada pela CPU, com o emulador usando mais de 5 núcleos
 
 Verificado com `REGENTE_ANDROID_RESTART=1`: depois do Reiniciar o vídeo continua `host`; trocar para 6 GB
 pelo menu reinicia e o Android vê a memória nova (`/proc/meminfo`).
+
+### F3 (2026-11-26) [F]
+
+O portal era um `<webview>` com `read` = `innerText` cru (até 200 mil caracteres), `click`/`type` por
+seletor CSS com clique sintético, sem espera de carregamento, teclas, console nem rede, e só funcionava
+com o nó na tela (outro workspace desmontava o webview e a página se perdia).
+
+- **`regente browser [portal] <comando>`**, no molde do Android: a página compacta e numerada
+  (`[4] "Entrar" button`, `[2] "Email" field {email, required}`), só o que está na tela e meia tela abaixo
+  (`read --all` para tudo); ações por número, texto, x,y ou `css:`; toda ação espera a página assentar
+  (navegação, rede, DOM) e devolve a página nova; `do '<a>; <b>'` em uma chamada.
+- **Entrada de verdade** pelo protocolo do DevTools (`wc.debugger`): clique, duplo clique, hover, teclas
+  com modificadores, texto; select, check, upload, scroll, open/back/forward/reload, wait (texto, URL,
+  sumiço), eval, viewport, captura reduzida (800 px, JPEG).
+- **Para testar:** erros do console, exceções e respostas HTTP com erro (ou falha de rede) aparecem como
+  `!` na resposta da ação que os causou, uma vez só; `console`/`network` mostram o histórico; `alert` e
+  `confirm` são aceitos e relatados. Registro em `run/browser.log`.
+- **Vivo fora da tela:** navegadores de outro workspace ficam montados, invisíveis e sem mouse
+  ("fora do palco"); a página e o que o agente fazia nela continuam.
+- **Contexto embutido:** skill `regente:browser` (guia de ~700 tokens), aviso pelo hook ao ligar um
+  navegador a um agente, guia na primeira resposta para outras CLIs; a skill geral só aponta para ela.
+  Os comandos antigos de `regente portal` continuam funcionando (viram roteiro; seletor CSS vira `css:`).
+
+Medido: `read` 18 a 26 ms; clique com a página nova 290 ms; login inteiro pela CLI (`do` com 4 passos)
+1,7 s. Claude real (Haiku), sem dizer como usar o navegador, "teste o login e relate os erros": **4
+chamadas, 16 s, 770 tokens de saída**; relatou o login funcionando, o erro do console e o 500 de
+`/api/profile`.

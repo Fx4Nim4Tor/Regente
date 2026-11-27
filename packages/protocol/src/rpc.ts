@@ -134,6 +134,11 @@ export const PortalCommand = z.discriminatedUnion('cmd', [
    * no fim. `quiet` não lê a tela depois das ações.
    */
   z.strictObject({ cmd: z.literal('android'), script: z.string().trim().min(1).max(20_000), quiet: z.boolean().optional() }),
+  /**
+   * Só no navegador (F3): roteiro como o do Android (`read; click 3; type 2 "oi" --enter`), pelo
+   * CDP, com a página nova no fim.
+   */
+  z.strictObject({ cmd: z.literal('browser'), script: z.string().trim().min(1).max(20_000), quiet: z.boolean().optional() }),
 ]);
 export type PortalCommand = z.infer<typeof PortalCommand>;
 

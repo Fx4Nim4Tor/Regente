@@ -15,7 +15,7 @@ import { Terminal } from '@xterm/xterm';
 import type { NodeUsage, UiNode } from '@regente/protocol';
 import { imageFiles, isImageName, pathOfImage, quotePath } from './images.ts';
 import { STATE_LOOK, describeNode } from '../shared/model.ts';
-import { FOOT_H, HEAD_H, MIN_H, MIN_W, NODE_H, NODE_W, occlusion, type Stacking } from './canvas-layout.ts';
+import { FOOT_H, HEAD_H, MIN_H, MIN_W, NODE_H, NODE_W, occlusion, onStage, type Stacking } from './canvas-layout.ts';
 import { openComposer } from './composer-store.ts';
 import { Icon } from './Icon.tsx';
 import { session, useSession } from './session.ts';
@@ -128,7 +128,7 @@ export function TerminalLayer({ onFocus }: { onFocus: (id: string, additive: boo
   const linking = useConnection((c) => c.inProgress);
   // Notas também tampam terminais que ficam atrás delas. Nós de outros workspaces não contam.
   const stack = occlusion(
-    nodes.filter((n) => !n.hidden),
+    nodes.filter(onStage),
     zoom,
   );
   const terms = nodes.filter((n): n is TermFlowNode => n.type === 'terminal');

@@ -16,6 +16,17 @@ export interface CanvasNode {
   selected?: boolean | undefined;
 }
 
+/**
+ * Classe dos navegadores de outro workspace (F3): continuam montados (a página segue viva para os
+ * agentes), mas invisíveis e fora de seleção, enquadramento, ligações e recortes.
+ */
+export const OFFSTAGE = 'offstage';
+
+/** O nó está no workspace aberto (nem escondido, nem fora do palco). */
+export function onStage(n: { hidden?: boolean | undefined; className?: string | undefined }): boolean {
+  return !n.hidden && n.className !== OFFSTAGE;
+}
+
 interface Rect {
   x: number;
   y: number;

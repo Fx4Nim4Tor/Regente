@@ -12,7 +12,7 @@ import {
   trustClaudeFolder,
   type AgentProfile,
 } from '@regente/adapters';
-import { REGENTE_SYSTEM_PROMPT, androidConnectedNotice, androidGuide, writeClaudePlugin } from '@regente/skills';
+import { REGENTE_SYSTEM_PROMPT, androidConnectedNotice, androidGuide, browserConnectedNotice, browserGuide, writeClaudePlugin } from '@regente/skills';
 import {
   DEFAULT_CAPABILITIES,
   REGENTE_VERSION,
@@ -427,13 +427,19 @@ export class Daemon {
       attachments: this.attachments,
       portalCommand: (portal, command) => this.portalCommand(portal, command),
       noteImagePath: (note, img) => this.noteImagePath(note, img),
-      hookContext: (node, event) => this.#androidNotice(node, event),
+      hookContext: (node, event) => this.#portalNotice(node, event),
       androidGuide: (node) => androidGuide(node ? this.#modelOf(node) : null),
       androidIntro: (node) => {
         // Claude Code tem a skill `regente:android`; as outras CLIs recebem o guia uma vez.
         if (this.#nodes.get(node)?.preset === 'claude-code' || this.#guided.has(node)) return null;
         this.#guided.add(node);
         return androidGuide(this.#modelOf(node));
+      },
+      browserGuide: (node) => browserGuide(node ? this.#modelOf(node) : null),
+      browserIntro: (node) => {
+        if (this.#nodes.get(node)?.preset === 'claude-code' || this.#guided.has(`browser|${node}`)) return null;
+        this.#guided.add(`browser|${node}`);
+        return browserGuide(this.#modelOf(node));
       },
     };
     this.#ctx = ctx;
@@ -505,19 +511,20 @@ export class Daemon {
    * Aviso curto dos Androids ligados ao agente desde o último prompt (E5). Vai pelo hook
    * `UserPromptSubmit`/`SessionStart` como contexto extra: o agente fica sabendo sem um turno novo.
    */
-  #androidNotice(node: string, event: string): string | null {
+  #portalNotice(node: string, event: string): string | null {
     if (event !== 'UserPromptSubmit' && event !== 'SessionStart') return null;
-    const fresh = this.portals
-      .all()
-      .filter((p) => p.device === 'android' && this.directory.connected(node, p.id) && !this.#announced.has(`${node}|${p.id}`));
+    const fresh = this.portals.all().filter((p) => this.directory.connected(node, p.id) && !this.#announced.has(`${node}|${p.id}`));
     if (fresh.length === 0) return null;
     for (const p of fresh) this.#announced.add(`${node}|${p.id}`);
-    return androidConnectedNotice(fresh.map((p) => p.title));
+    const androids = fresh.filter((p) => p.device === 'android').map((p) => p.title);
+    const browsers = fresh.filter((p) => p.device !== 'android').map((p) => p.title);
+    return [androids.length ? androidConnectedNotice(androids) : '', browsers.length ? browserConnectedNotice(browsers) : ''].filter(Boolean).join('\n');
   }
 
   async portalCommand(portal: string, command: PortalCommand): Promise<PortalReply> {
     // Roteiros do Android podem ligar o aparelho, esperar textos (`wait`) ou instalar um app.
-    const reply = await this.portalBroker.request(portal, command, command.cmd === 'android' ? 180_000 : 30_000);
+    // Roteiros (Android e navegador) podem esperar textos (`wait`), ligar o aparelho ou carregar páginas.
+    const reply = await this.portalBroker.request(portal, command, command.cmd === 'android' ? 180_000 : command.cmd === 'browser' ? 120_000 : 30_000);
     const save = (b64: string) => {
       const dir = join(runDir(this.root), 'portal-shots');
       mkdirSync(dir, { recursive: true });
@@ -527,7 +534,7 @@ export class Daemon {
       return file;
     };
     // Capturas dentro da saída de um roteiro do Android viram arquivos; o agente recebe o caminho.
-    if (command.cmd === 'android') return { ...reply, output: reply.output.replace(/\[\[regente-image:([A-Za-z0-9+/=]+)\]\]/g, (_, b64: string) => save(b64)) };
+    if (command.cmd === 'android' || command.cmd === 'browser') return { ...reply, output: reply.output.replace(/\[\[regente-image:([A-Za-z0-9+/=]+)\]\]/g, (_, b64: string) => save(b64)) };
     if (command.cmd !== 'screenshot' || !reply.ok) return reply;
     return { ok: true, output: save(reply.output) };
   }

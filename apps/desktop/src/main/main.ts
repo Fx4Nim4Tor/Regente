@@ -15,6 +15,7 @@ import { AttachmentId, PORTAL_DEVICES, WorkspaceId, type PortalDevice } from '@r
 import { TEMPLATE_MAX_BYTES, regenteHome } from '@regente/storage';
 import { DaemonSupervisor } from './daemon-process.ts';
 import { AndroidManager, type AndroidInput } from './android.ts';
+import { BrowserManager } from './browser/manager.ts';
 
 const OUT = __dirname;
 
@@ -27,6 +28,15 @@ const android = new AndroidManager(join(OUT, 'regente-agent.dex'), (line) => {
     // sem registro
   }
 }, join(regenteHome(), 'android'));
+/** Navegadores dos portais para os agentes (F3); registro em `<raiz>/run/browser.log`. */
+const browsers = new BrowserManager((line) => {
+  try {
+    mkdirSync(join(regenteHome(), 'run'), { recursive: true });
+    appendFileSync(join(regenteHome(), 'run', 'browser.log'), `${new Date().toISOString()} ${line}\n`);
+  } catch {
+    // sem registro
+  }
+});
 /** Raiz do repositório em desenvolvimento (`apps/desktop/out` → três acima). */
 const REPO = join(OUT, '..', '..', '..');
 const EXE = process.platform === 'win32' ? '.exe' : '';
@@ -155,6 +165,8 @@ if (!app.requestSingleInstanceLock()) {
       };
       contents.on('will-navigate', onlyWeb);
       contents.on('will-redirect', onlyWeb);
+      // Console e rede guardados desde já, para os agentes testarem (F3: `regente browser console`).
+      contents.once('dom-ready', () => browsers.watch(contents));
       return;
     }
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -286,6 +298,12 @@ if (!app.requestSingleInstanceLock()) {
         default:
           throw new Error(`operação desconhecida: ${op}`);
       }
+    });
+    // Comandos dos agentes no navegador (F3): roteiro rodado pelo CDP no portal.
+    ipcMain.handle('regente:browser-exec', (e, id: unknown, script: unknown, quiet: unknown) => {
+      const wc = portalContents(e, id);
+      if (!wc || typeof script !== 'string' || script.length > 100_000) throw new Error('pedido inválido');
+      return browsers.exec(wc, script, quiet === true);
     });
     ipcMain.handle('regente:portal-capture', async (e, id: unknown) => {
       const wc = portalContents(e, id);

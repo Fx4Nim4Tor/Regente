@@ -466,6 +466,8 @@ export async function runAndroid(avd: string, c: PortalCommand): Promise<{ ok: b
       script = c.script;
       quiet = !!c.quiet;
       break;
+    case 'browser':
+      return { ok: false, output: 'this portal is an Android, not a browser (use regente android ...)' };
     case 'open':
       script = `open ${q(c.url)}`;
       break;

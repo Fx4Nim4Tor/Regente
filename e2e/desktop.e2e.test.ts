@@ -688,6 +688,113 @@ describe('janela do Regente', () => {
     }
   });
 
+  it('F3: o agente testa um app web pelo navegador (leitura numerada, ações reais, console e rede) e ele segue vivo em outro workspace', async () => {
+    // App de teste: login → home, com um erro no console, um 404, um confirm e uma lista longa.
+    const login = `<!doctype html><title>Login</title><h1>Entrar</h1>
+      <form id="f"><label>Email <input name="email" type="email" required></label>
+      <label>Senha <input name="senha" type="password"></label><button>Entrar</button></form>
+      <script>document.getElementById('f').onsubmit = (e) => { e.preventDefault(); fetch('/api/login', { method: 'POST' }).then(() => setTimeout(() => (location.href = '/home'), 200)); };</script>`;
+    const home = `<!doctype html><title>Home</title><h1>Bem-vindo</h1><p id="r"></p>
+      <button onclick="document.getElementById('r').textContent = 'Apagado: ' + confirm('Apagar tudo?')">Apagar</button>
+      <select aria-label="Plano"><option>Grátis</option><option>Pro</option></select>
+      <ul>${Array.from({ length: 80 }, (_, i) => `<li>Item ${i + 1}</li>`).join('')}</ul>
+      <script>console.error('falhou o perfil'); fetch('/api/me');</script>`;
+    const server = createServer((req, res) => {
+      if (req.url === '/login') return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(login);
+      if (req.url === '/home') return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(home);
+      if (req.url === '/api/login') return res.writeHead(200).end('{}');
+      return res.writeHead(404).end('não existe');
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const page = await launch();
+      await addNode(page, 'Sh', 'shell');
+      await term(page, 'Sh').locator('.xterm-rows', { hasText: 'PS ' }).waitFor({ timeout: 30_000 });
+      const box = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+      await page.click('button[aria-label="Novo navegador (portal)"]');
+      await page.mouse.move(box.w - 760, 80);
+      await page.mouse.down();
+      await page.mouse.move(box.w - 40, 620, { steps: 6 });
+      await page.mouse.up();
+      const portal = page.locator('.portal');
+      await portal.waitFor();
+      await portal.locator('.portal-address input').fill(`127.0.0.1:${port}/login`);
+      await portal.locator('.portal-address input').press('Enter');
+      await expect.poll(() => portal.locator('.portal-address input').inputValue(), { timeout: 15_000 }).toBe(`http://127.0.0.1:${port}/login`);
+      await page.click('#organize');
+      await settle(page);
+
+      // Direto pelo processo principal: tempos e o que o agente vê.
+      const exec = (script: string) =>
+        page.evaluate((s) => {
+          const wv = document.querySelector('webview') as unknown as { getWebContentsId(): number };
+          return (window as unknown as { regente: { browserExec(id: number, s: string, q: boolean): Promise<{ ok: boolean; output: string }> } }).regente.browserExec(wv.getWebContentsId(), s, false);
+        }, script);
+      let t = Date.now();
+      const read = await exec('read');
+      const readMs = Date.now() - t;
+      console.warn(`[browser] read em ${readMs} ms\n${read.output}`);
+      expect(read.output).toMatch(/^Login · http:\/\/127\.0\.0\.1:\d+\/login · \d+x\d+\n/);
+      expect(read.output).toContain('"Email" field {email, required}');
+      expect(read.output).toContain('"Senha" field {password}');
+      expect(read.output).toMatch(/\[\d+\] "Entrar" button/);
+
+      // O agente pela CLI de verdade (shell ligado ao portal): login num passo só.
+      const h = (await panel(page, 'Sh').locator('.react-flow__handle-right').boundingBox())!;
+      const pb = (await portal.boundingBox())!;
+      await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(pb.x + pb.width / 2, pb.y + pb.height / 2, { steps: 14 });
+      await page.waitForTimeout(120);
+      await page.mouse.up();
+      await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);
+      await term(page, 'Sh').click();
+      t = Date.now();
+      await page.keyboard.insertText("regente browser do 'type Email a@b.com; type Senha segredo; click Entrar; wait --url /home'; echo FIM-$LASTEXITCODE");
+      await page.keyboard.press('Enter');
+      const out = () => term(page, 'Sh').locator('.xterm-rows').innerText();
+      await expect.poll(out, { timeout: 30_000 }).toMatch(/FIM-\d/);
+      console.warn(`[browser] login pela CLI em ${Date.now() - t} ms`);
+      const text = (await out()).replace(/\s+/g, ' ');
+      expect(text).toContain('FIM-0');
+      expect(text).toContain('(more below');
+      expect(text).toContain('! console error: falhou o perfil');
+      expect(text).toMatch(/! GET http:\/\/127\.0\.0\.1:\d+\/api\/me → 404/);
+      // A falha de rede aparece uma vez (em `network`), não também como erro do console.
+      expect(text).not.toContain('Failed to load resource');
+      expect((await exec('read')).output).toMatch(/^Home · .*\n\[1\] # "Bem-vindo"/);
+
+      // Ação com diálogo: aceito e relatado; select de verdade.
+      t = Date.now();
+      const del = await exec('click Apagar');
+      console.warn(`[browser] click com a página nova em ${Date.now() - t} ms`);
+      expect(del.output).toContain('"Apagado: true"');
+      expect(del.output).toContain('! dialog: confirm "Apagar tudo?" (accepted)');
+      expect((await exec('select Plano Pro')).output).toContain('selected "Pro"');
+      expect((await exec('console --all')).output).toContain('error: falhou o perfil');
+      const shotOut = (await exec('screenshot')).output;
+      expect(shotOut).toMatch(/^\[\[regente-image:\/9j\//);
+
+      // Outro workspace: o portal some da tela, mas a página continua viva e o agente segue usando.
+      await page.click('#rail-new');
+      await page.fill('#ws-new-name', 'Outro');
+      await page.click('#ws-new-submit');
+      await expect.poll(() => page.innerText('#ws-switch .ws-name')).toBe('Outro');
+      expect(await page.locator('.react-flow__node.offstage .portal').count()).toBe(1);
+      expect(await page.locator('.react-flow__node.offstage').evaluate((e) => getComputedStyle(e).opacity)).toBe('0');
+      const still = await exec('read');
+      expect(still.output).toContain('"Apagado: true"');
+      expect(still.output).toContain('"Plano" select {= "Pro"}');
+      // Enquadrar não considera o portal escondido.
+      expect(await page.locator('#empty').count()).toBe(1);
+      await shot(page, 'f3-browser');
+      expect(readMs).toBeLessThan(1500);
+    } finally {
+      server.close();
+    }
+  });
+
   it('C5: anexar texto e imagem, prévia no canvas, agente ligado lê pela CLI; colar endereço abre navegador', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'regente-anexos-'));
     const md = join(dir, 'requisitos.md');
@@ -1173,6 +1280,75 @@ describe.runIf(process.env['REGENTE_REAL_CLAUDE'] === '1' && androidSdk())('E5: 
       adb('-s', `emulator-${serial.port}`, 'shell', 'cmd uimode night no');
       expect(night).toMatch(/Night mode: yes/);
       expect(await final.first().locator('.msg-text').innerText()).toMatch(/done/i);
+    },
+    600_000,
+  );
+});
+
+describe.runIf(process.env['REGENTE_REAL_CLAUDE'] === '1')('F3: Claude real testa um app web', () => {
+  it(
+    'Claude Code ligado a um navegador testa o login sozinho e relata os erros da página',
+    async () => {
+      const login = `<!doctype html><title>Login</title><h1>Sign in</h1>
+        <form id="f"><label>Email <input name="email" type="email" required></label>
+        <label>Password <input name="password" type="password"></label><button>Sign in</button></form>
+        <script>document.getElementById('f').onsubmit = (e) => { e.preventDefault(); location.href = '/home'; };</script>`;
+      const home = `<!doctype html><title>Home</title><h1>Welcome back</h1><p>Your orders</p>
+        <script>console.error('profile failed to load'); fetch('/api/profile');</script>`;
+      const server = createServer((req, res) => {
+        if (req.url === '/login') return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(login);
+        if (req.url === '/home') return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(home);
+        return res.writeHead(500).end('boom');
+      });
+      await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+      const port = (server.address() as AddressInfo).port;
+      try {
+        const page = await launch();
+        await addNode(page, 'Líder', 'claude-code', { cwd: REPO, model: process.env['REGENTE_REAL_MODEL'] ?? 'haiku' });
+        await expect.poll(() => panel(page, 'Líder').getAttribute('data-state'), { timeout: 90_000 }).toBe('idle');
+        const box = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+        await page.click('button[aria-label="Novo navegador (portal)"]');
+        await page.mouse.move(box.w - 760, 80);
+        await page.mouse.down();
+        await page.mouse.move(box.w - 40, 620, { steps: 6 });
+        await page.mouse.up();
+        const portal = page.locator('.portal');
+        await portal.waitFor();
+        await page.click('#organize');
+        await settle(page);
+        const h = (await panel(page, 'Líder').locator('xpath=..').locator('.react-flow__handle-right').boundingBox())!;
+        const pb = (await portal.boundingBox())!;
+        await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(pb.x + pb.width / 2, pb.y + pb.height / 2, { steps: 14 });
+        await page.waitForTimeout(120);
+        await page.mouse.up();
+        await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);
+
+        // O pedido não diz COMO usar o navegador: o contexto vem do aviso do hook e da skill.
+        await openChat(page);
+        await page.selectOption('#compose-to', 'Líder');
+        await page.fill(
+          '#compose-text',
+          `Test the login of the web app at http://127.0.0.1:${port}/login in the browser connected to you (email qa@example.com, password test123). Reply in one short paragraph: did login work, and which errors did the page have?`,
+        );
+        const t0 = Date.now();
+        await page.click('#compose-ask');
+        const final = page.locator('.msg[data-kind="reply"]', { hasText: 'Líder → Você' });
+        await expect.poll(() => final.count(), { timeout: 420_000, interval: 2000 }).toBeGreaterThan(0);
+        const secs = Math.round((Date.now() - t0) / 1000);
+        const log = readFileSync(join(root!, 'run', 'browser.log'), 'utf8');
+        const calls = log.split('\n').filter((l) => / exec /.test(l));
+        const usage = await panel(page, 'Líder').locator('xpath=..').locator('.panel-usage').getAttribute('title').catch(() => null);
+        const answer = await final.first().locator('.msg-text').innerText();
+        console.warn(`[browser real] ${secs} s, ${calls.length} chamadas ao regente browser\n${calls.map((l) => l.replace(/^\S+ /, '')).join('\n')}\n${usage ?? '(sem medidor de tokens)'}\n${answer}`);
+        await shot(page, 'f3-claude-browser');
+        expect(await portal.locator('.portal-address input').inputValue()).toBe(`http://127.0.0.1:${port}/home`);
+        expect(answer).toMatch(/500|profile/i);
+        expect(calls.length).toBeGreaterThan(0);
+      } finally {
+        server.close();
+      }
     },
     600_000,
   );

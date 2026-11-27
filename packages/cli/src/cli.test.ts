@@ -265,6 +265,43 @@ describe('regente android (E4)', () => {
   });
 });
 
+describe('regente browser (F3)', () => {
+  it('portal opcional quando só há um; roteiro com aspas; aviso pelo hook; Android recusa', async () => {
+    const site = daemon.portals.add({ ws: WS, url: 'http://localhost:3000/', title: 'Painel' });
+    const phone = daemon.portals.add({ ws: WS, url: 'about:blank', title: 'Moto', device: 'android', avd: 'Moto' });
+    daemon.connect(tokens['QA']!.node, site.id);
+    daemon.connect(tokens['QA']!.node, phone.id);
+    const seen: unknown[] = [];
+    const off = daemon.portalBroker.addSink((req, portal, command) => {
+      seen.push({ portal, command });
+      const script = command.cmd === 'browser' ? command.script : '';
+      const output = script === 'screenshot' ? `[[regente-image:${Buffer.from('JPG!').toString('base64')}]]` : `página depois de: ${script}`;
+      daemon.portalBroker.result(req, { ok: true, output });
+    });
+    try {
+      const hook = await cli(['hook', 'UserPromptSubmit'], agentEnv('QA'), '{"prompt":"oi"}');
+      const ctx = (JSON.parse(hook.out) as { hookSpecificOutput: { additionalContext: string } }).hookSpecificOutput.additionalContext;
+      expect(ctx).toContain('the browser "Painel" is now connected to you');
+      expect(ctx).toContain('the Android simulator "Moto"');
+
+      expect((await cli(['browser'], agentEnv('QA'))).out).toBe('Painel\thttp://localhost:3000/\n');
+      expect((await cli(['browser', 'guide'], agentEnv('QA'))).out).toMatch(/^# Using the browser in Regente/);
+      const first = await cli(['browser', 'type', '2', 'a@b.com', '--enter'], agentEnv('QA'));
+      expect(first.code).toBe(ExitCode.OK);
+      expect(first.out).toMatch(/^# Using the browser in Regente[\s\S]*\n---\npágina depois de: type 2 a@b.com --enter\n$/);
+      expect(seen.at(-1)).toEqual({ portal: site.id, command: { cmd: 'browser', script: 'type 2 a@b.com --enter' } });
+      await cli(['browser', 'Painel', 'do', 'click "Entrar"; wait --url /home', '--quiet'], agentEnv('QA'));
+      expect(seen.at(-1)).toEqual({ portal: site.id, command: { cmd: 'browser', script: 'click "Entrar"; wait --url /home', quiet: true } });
+      const shot = await cli(['browser', 'screenshot'], agentEnv('QA'));
+      expect(readFileSync(shot.out.trim(), 'utf8')).toBe('JPG!');
+      // Roteiro do navegador num Android: recusado antes de ir à janela.
+      expect((await cli(['browser', 'Moto', 'read'], agentEnv('QA'))).code).toBe(ExitCode.USAGE);
+    } finally {
+      off();
+    }
+  });
+});
+
 describe('regente attach (C5)', () => {
   it('só anexos ligados; texto sai direto, imagem dá o caminho; a cópia não depende do original', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'regente-anexo-'));

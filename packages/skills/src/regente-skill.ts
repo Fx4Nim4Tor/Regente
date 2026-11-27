@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ANDROID_SKILL_DESCRIPTION, ANDROID_SKILL_NAME, androidGuide } from './android-guide.ts';
+import { BROWSER_SKILL_DESCRIPTION, BROWSER_SKILL_NAME, browserGuide } from './browser-guide.ts';
 
 /**
  * Skill `regente` (PLANO 5.4) e o plugin do Claude Code que a carrega por
@@ -67,14 +68,11 @@ The human can attach files (images, PDFs, text, code) to the canvas and connect 
 - \`regente attach\` lists them with their paths; \`regente attach read <name>\` prints a text file.
 - For images and PDFs, \`read\` prints the path: open that file to look at it.
 
-## Browser portals
+## Browser
 
-The human can connect a browser portal (a web page, optionally as a phone) to you.
-- \`regente portal\` lists the portals connected to you.
-- \`regente portal <title> open <url>\`, then \`read\` (page text), \`url\`, \`back\`.
-- \`regente portal <title> click "<css selector>"\` and \`type "<css selector>" "<text>"\`.
-- \`regente portal <title> screenshot\` saves a PNG and prints its path; look at it to check the page.
-- The human sees the same page live. Do not type passwords or personal data into portals.
+A browser portal connected to you is operated with \`regente browser\` (read the page as numbered
+items, click, type, check console errors). Load the \`regente:browser\` skill before using it, or run
+\`regente browser guide\`. \`regente portal\` lists the portals connected to you.
 - Note images: \`regente note read\` lists the paths of images in the note; open them to see them.
 
 ## Android simulator
@@ -126,6 +124,8 @@ export function writeClaudePlugin(dir: string): string {
     [join(dir, 'skills', SKILL_NAME, 'SKILL.md'), skillMarkdown()],
     // Simulador Android (E5): skill própria, carregada só quando o assunto é o Android.
     [join(dir, 'skills', ANDROID_SKILL_NAME, 'SKILL.md'), `---\nname: ${ANDROID_SKILL_NAME}\ndescription: ${ANDROID_SKILL_DESCRIPTION}\n---\n\n${androidGuide('claude')}\n`],
+    // Navegador (F3): idem.
+    [join(dir, 'skills', BROWSER_SKILL_NAME, 'SKILL.md'), `---\nname: ${BROWSER_SKILL_NAME}\ndescription: ${BROWSER_SKILL_DESCRIPTION}\n---\n\n${browserGuide('claude')}\n`],
   ];
   for (const [file, content] of files) {
     let current: string | null = null;

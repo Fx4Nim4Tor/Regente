@@ -55,11 +55,10 @@ export const USAGE = `regente ${REGENTE_VERSION} — talk to other agents throug
   regente attach [list] [--json]                  files attached to the canvas and connected to you
   regente attach read <name|id>                   text files: prints the text; images/PDFs: prints the path
   regente attach path <name|id>
-  regente portal [list] [--json]                  browser portals connected to you on the canvas
-  regente portal <title|id> open <url>
-  regente portal <title|id> read|url|back|screenshot   (screenshot prints the PNG path)
-  regente portal <title|id> click <css selector>
-  regente portal <title|id> type <css selector> [text] [--stdin|--file F]
+  regente portal [list] [--json]                  portals (browsers and Androids) connected to you
+  regente browser [list]                          browsers connected to you
+  regente browser [name] <command> [--quiet]      read | click N | type N "text" [--enter] | key enter | wait "text"
+                                                  | console | network | do 'type 1 "a"; click 3' ... (regente browser help)
   regente android [list]                          Android simulators connected to you
   regente android [name] <command> [--quiet]      read | tap N | type N "text" | scroll down | key back | launch App
                                                   | do 'tap 1; type 1 "x"; key enter' | screenshot ... (regente android help)
@@ -91,6 +90,13 @@ const ANDROID_COMMANDS = new Set([
 ]);
 
 /** Junta palavras num roteiro do Android, com aspas onde precisa. */
+/** Comandos de `regente browser` (o resto, na primeira posição, é o nome do portal). */
+const BROWSER_COMMANDS = new Set([
+  'read', 'snapshot', 'click', 'tap', 'dblclick', 'hover', 'type', 'fill', 'clear', 'key', 'press', 'select', 'check', 'uncheck', 'upload',
+  'scroll', 'open', 'goto', 'back', 'forward', 'reload', 'url', 'wait', 'sleep', 'console', 'network', 'eval', 'js', 'viewport', 'screenshot',
+  'do', 'help', 'guide',
+]);
+
 function quoteArgs(args: string[]): string {
   return args.map((a) => (a !== '' && /^[^\s"';\\]+$/.test(a) ? a : `"${a.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n')}"`)).join(' ');
 }
@@ -329,6 +335,44 @@ const COMMANDS: Record<string, Command> = {
     if (json) printJson(io, res);
     else io.stdout(res.output.endsWith('\n') || res.output === '' ? res.output : `${res.output}\n`);
     if (!res.ok) throw new CliError(ExitCode.REMOTE_ERROR, `android ${res.portal.title}: the command failed (see above)`);
+    return ExitCode.OK;
+  },
+
+  /**
+   * Navegador ligado a você (F3), no molde do Android: o nome do portal é opcional quando só há um;
+   * cada ação devolve a página nova; `do '<a>; <b>'` roda vários passos numa chamada.
+   */
+  async browser(client, args, io) {
+    let quiet = false;
+    let json = false;
+    const words = args.filter((a) => {
+      if (a === '--quiet' || a === '-q') return !(quiet = true);
+      if (a === '--json') return !(json = true);
+      return true;
+    });
+    const r = await client.call('portal.list', {});
+    const browsers = r.portals.filter((p) => p.device !== 'android');
+    if (words.length === 0 || (words.length === 1 && words[0] === 'list')) {
+      if (json) printJson(io, { portals: browsers });
+      else if (browsers.length === 0) io.stdout('no browser connected to you (ask the human to connect one on the canvas)\n');
+      else for (const p of browsers) io.stdout(`${p.title}\t${p.url}\n`);
+      return ExitCode.OK;
+    }
+    let ref: string | undefined;
+    if (words.length > 1 && !BROWSER_COMMANDS.has(words[0]!.toLowerCase())) ref = words.shift();
+    if (!ref) {
+      if (browsers.length === 0) throw new CliError(ExitCode.TARGET_NOT_FOUND, 'no browser connected to you (ask the human to connect one on the canvas)');
+      if (browsers.length > 1) throw new CliError(ExitCode.USAGE, `several browsers are connected to you; say which: regente browser <name> ${words.join(' ')} (${browsers.map((p) => p.title).join(', ')})`);
+      ref = browsers[0]!.id;
+    }
+    // Arquivos para upload: relativos à pasta de quem chamou (o app roda em outra).
+    if (words[0]?.toLowerCase() === 'upload') for (let i = 2; i < words.length; i++) words[i] = resolvePath(words[i]!);
+    const script = words[0]?.toLowerCase() === 'do' ? words.slice(1).join('; ') : quoteArgs(words);
+    const command: PortalCommand = quiet ? { cmd: 'browser', script, quiet: true } : { cmd: 'browser', script };
+    const res = await client.call('portal.do', { portal: ref, command });
+    if (json) printJson(io, res);
+    else io.stdout(res.output.endsWith('\n') || res.output === '' ? res.output : `${res.output}\n`);
+    if (!res.ok) throw new CliError(ExitCode.REMOTE_ERROR, `browser ${res.portal.title}: the command failed (see above)`);
     return ExitCode.OK;
   },
 

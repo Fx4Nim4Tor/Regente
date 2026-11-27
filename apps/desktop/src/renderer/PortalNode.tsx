@@ -15,14 +15,14 @@ import { session } from './session.ts';
 import { ask } from './Confirm.tsx';
 import { AndroidNode } from './AndroidNode.tsx';
 
-export type PortalData = { portal: UiPortal };
+/** `offstage`: o portal é de outro workspace; fica montado (a página segue viva para os agentes), mas invisível. */
+export type PortalData = { portal: UiPortal; offstage?: boolean };
 export type PortalFlowNode = Node<PortalData, 'portal'>;
 
 export const PORTAL_W = 800;
 export const PORTAL_H = 560;
 const HEAD = 40;
 const PARTITION = 'persist:regente-portal';
-const READ_MAX = 200_000;
 
 /** O que este componente usa do `<webview>` do Electron. */
 interface WebviewEl extends HTMLElement {
@@ -123,25 +123,32 @@ function WebPortal({ data, selected, width, height }: NodeProps<PortalFlowNode>)
     void applyDevice(v, p.device, p.landscape);
   }, [p.device, p.landscape]);
 
-  // Comandos dos agentes (regente portal …).
+  // Comandos dos agentes (regente browser … e regente portal …). O nó continua montado mesmo com o
+  // workspace dele fechado (fica "fora do palco", invisível), então valem sempre.
   useEffect(
     () =>
       session.onPortalCommand(p.id, async (c: PortalCommand) => {
         const v = view.current;
-        if (!v) return { ok: false, output: 'o portal não está na tela' };
+        if (!v) return { ok: false, output: 'the browser is not open' };
+        let script = toScript(c);
         if (!ready.current) {
-          // Nenhuma página ainda: só "open" faz sentido, pelo atributo src (loadURL ainda lançaria).
-          if (c.cmd !== 'open') return { ok: false, output: 'o portal ainda não abriu nenhuma página; use: regente portal <título> open <url>' };
-          const url = normalizeUrl(c.url);
-          if (!url) return { ok: false, output: 'o portal só abre endereços http:// ou https://' };
+          // Ainda sem página (o webview nem ligou): só abrir faz sentido, pelo atributo src
+          // (loadURL ainda lançaria). O resto do roteiro roda depois.
+          const first = parseOpen(script);
+          if (!first) return { ok: false, output: 'the browser has no page yet; start with: open <url>' };
+          const url = normalizeUrl(first.url);
+          if (!url) return { ok: false, output: 'only http:// and https:// addresses' };
           v.src = url;
           const loaded = await new Promise<boolean>((resolve) => {
             const t = setTimeout(() => resolve(false), 20_000);
             v.addEventListener('dom-ready', () => (clearTimeout(t), resolve(true)), { once: true });
           });
-          return loaded ? { ok: true, output: v.getURL() } : { ok: false, output: 'a página não carregou em 20 s' };
+          if (!loaded) return { ok: false, output: 'the page did not load in 20 s' };
+          script = first.rest || 'read';
         }
-        return runCommand(v, c);
+        // Captura do comando antigo `regente portal X screenshot`: o daemon espera só o base64.
+        if (c.cmd === 'screenshot') return { ok: true, output: await window.regente.capturePortal(v.getWebContentsId()) };
+        return window.regente.browserExec(v.getWebContentsId(), script, c.cmd === 'browser' && !!c.quiet);
       }),
     [p.id],
   );
@@ -252,43 +259,36 @@ async function applyDevice(v: WebviewEl, device: PortalDevice, landscape: boolea
   await window.regente.setPortalDevice(v.getWebContentsId(), device, landscape, true).catch(() => false);
 }
 
-async function runCommand(v: WebviewEl, c: PortalCommand): Promise<{ ok: boolean; output: string }> {
+/** Aspas para o roteiro (o mesmo formato de `quoteArgs` no processo principal). */
+const q = (s: string) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n')}"`;
+
+/**
+ * Tudo vira um roteiro rodado no processo principal pelo CDP (F3); os comandos antigos de
+ * `regente portal` também (seletor CSS vira o alvo `css:`).
+ */
+function toScript(c: PortalCommand): string {
   switch (c.cmd) {
-    case 'open': {
-      const url = normalizeUrl(c.url);
-      if (!url) return { ok: false, output: 'o portal só abre endereços http:// ou https://' };
-      // Navegação interrompida (redirecionamento) rejeita; o endereço final é o que vale.
-      await v.loadURL(url).catch(() => {});
-      return { ok: true, output: v.getURL() };
-    }
-    case 'url':
-      return { ok: true, output: `${v.getURL()}\n${v.getTitle()}` };
+    case 'browser':
     case 'android':
-      return { ok: false, output: 'este portal é um navegador, não um Android' };
+      return c.script;
+    case 'open':
+      return `open ${q(c.url)}`;
+    case 'read':
+      return 'read --all';
+    case 'url':
     case 'back':
-      if (!v.canGoBack()) return { ok: false, output: 'não há página anterior' };
-      v.goBack();
-      await new Promise((r) => setTimeout(r, 800));
-      return { ok: true, output: v.getURL() };
-    case 'read': {
-      const text = String((await v.executeJavaScript('document.body ? document.body.innerText : ""')) ?? '');
-      const body = text.length > READ_MAX ? `${text.slice(0, READ_MAX)}\n…(cortado)` : text;
-      return { ok: true, output: `${v.getTitle()}\n${v.getURL()}\n\n${body}` };
-    }
     case 'screenshot':
-      return { ok: true, output: await window.regente.capturePortal(v.getWebContentsId()) };
-    case 'click': {
-      const sel = JSON.stringify(c.selector);
-      const hit = await v.executeJavaScript(`(() => { const el = document.querySelector(${sel}); if (!el) return false; el.scrollIntoView({ block: 'center' }); el.click(); return true; })()`);
-      return hit ? { ok: true, output: 'clicked' } : { ok: false, output: `nada com o seletor ${c.selector}` };
-    }
-    case 'type': {
-      const sel = JSON.stringify(c.selector);
-      const hit = await v.executeJavaScript(`(() => { const el = document.querySelector(${sel}); if (!el) return false; el.scrollIntoView({ block: 'center' }); el.focus(); if (typeof el.select === 'function') el.select(); return true; })()`);
-      if (!hit) return { ok: false, output: `nada com o seletor ${c.selector}` };
-      // insertText digita como teclado (frameworks como React veem o evento).
-      await v.insertText(c.text);
-      return { ok: true, output: 'typed' };
-    }
+      return c.cmd;
+    case 'click':
+      return `click ${q(`css:${c.selector}`)}`;
+    case 'type':
+      return `type ${q(`css:${c.selector}`)} ${q(c.text)}`;
   }
+}
+
+/** `open <url>` no começo do roteiro (e o resto). */
+function parseOpen(script: string): { url: string; rest: string } | null {
+  const m = script.trim().match(/^(?:open|goto)\s+(?:"([^"]+)"|'([^']+)'|([^\s;]+))\s*(?:[;\n]\s*([\s\S]*))?$/i);
+  if (!m) return null;
+  return { url: (m[1] ?? m[2] ?? m[3] ?? '').trim(), rest: (m[4] ?? '').trim() };
 }

@@ -76,6 +76,10 @@ export interface ApiContext {
   androidGuide?(node: string | null): string;
   /** O guia, só na primeira vez de um agente que não tem a skill (outras CLIs); senão nulo. */
   androidIntro?(node: string): string | null;
+  /** Guia do navegador para o modelo deste agente (F3). */
+  browserGuide?(node: string | null): string;
+  /** O guia do navegador, só na primeira vez de um agente sem a skill; senão nulo. */
+  browserIntro?(node: string): string | null;
 }
 
 /** Capacidade exigida por método; os ausentes são livres para qualquer identidade autenticada. */
@@ -219,6 +223,14 @@ const HANDLERS: { [M in MethodName]: Handler<M> } = {
       const nodeId = c.sender.kind === 'node' ? c.sender.node : null;
       if (/^(guide|help)$/i.test(p.command.script.trim())) return { portal: portalInfo(portal), ok: true, output: ctx.androidGuide?.(nodeId) ?? '' };
       const intro = nodeId ? ctx.androidIntro?.(nodeId) : null;
+      const r = await ctx.portalCommand(portal.id, p.command);
+      return { portal: portalInfo(ctx.portals.get(portal.id) ?? portal), ok: r.ok, output: intro ? `${intro}\n\n---\n${r.output}` : r.output };
+    }
+    if (p.command.cmd === 'browser') {
+      if (portal.device === 'android') throw new RpcFailure(RpcErrorCode.INVALID_PARAMS, `${portal.title} é um Android, não um navegador (use regente android ...)`);
+      const nodeId = c.sender.kind === 'node' ? c.sender.node : null;
+      if (/^(guide|help)$/i.test(p.command.script.trim())) return { portal: portalInfo(portal), ok: true, output: ctx.browserGuide?.(nodeId) ?? '' };
+      const intro = nodeId ? ctx.browserIntro?.(nodeId) : null;
       const r = await ctx.portalCommand(portal.id, p.command);
       return { portal: portalInfo(ctx.portals.get(portal.id) ?? portal), ok: r.ok, output: intro ? `${intro}\n\n---\n${r.output}` : r.output };
     }

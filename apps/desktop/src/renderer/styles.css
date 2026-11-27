@@ -1867,6 +1867,20 @@ button.danger-solid:hover:not(:disabled) {
   color: var(--danger);
 }
 
+/*
+ * Navegador de outro workspace (F3): montado (a página segue viva para os agentes), mas invisível e
+ * sem receber o mouse. Opacidade zero, e não `visibility: hidden`, para a página não ser tratada
+ * como escondida (timers e animações continuam normais).
+ */
+.react-flow__node.offstage {
+  opacity: 0;
+  pointer-events: none !important;
+}
+
+.react-flow__node.offstage * {
+  pointer-events: none !important;
+}
+
 /* Menu "Desempenho" do Android (F1). */
 .pop-backdrop {
   position: fixed;

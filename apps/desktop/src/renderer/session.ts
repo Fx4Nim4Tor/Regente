@@ -43,6 +43,7 @@ declare global {
       pathForFile(file: File): string;
       openAttachment(ws: string, id: string, name: string): Promise<string>;
       setPortalDevice(id: number, device: string, landscape: boolean, reload?: boolean): Promise<boolean>;
+      browserExec(id: number, script: string, quiet: boolean): Promise<{ ok: boolean; output: string }>;
       /** Simulador Android (D5). */
       android: {
         list(): Promise<{ sdk: string | null; avds: string[] }>;
