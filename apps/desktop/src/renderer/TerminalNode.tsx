@@ -172,6 +172,16 @@ export function TerminalNode({ data, selected }: NodeProps<TermFlowNode>) {
           <span className="panel-state" title={describeNode(n)}>
             {describeNode(n)}
           </span>
+          {(n.state === 'unknown' || (n.state === 'starting' && n.terminal)) && !data.remote && (
+            <button
+              type="button"
+              className="panel-unstick nodrag"
+              title="O agente está parado esperando? Marca como ocioso para as mensagens da fila entrarem."
+              onClick={() => session.request('node.unstick', { node: n.id }).catch((e: Error) => session.say(`não consegui destravar ${n.name}: ${e.message}`))}
+            >
+              Destravar
+            </button>
+          )}
         </div>
         <ConnHandles hint="Arraste até outro agente ou nota para ligá-los" sideY={HEAD_H / 2} />
       </div>

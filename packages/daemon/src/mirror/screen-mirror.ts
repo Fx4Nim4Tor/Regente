@@ -145,6 +145,17 @@ export class ScreenMirror {
     return this.term.buffer.active.getLine(row)?.translateToString(true).trimEnd() ?? '';
   }
 
+  /**
+   * Texto da tela do topo até a linha do cursor (G0). Deixa de fora o que fica abaixo do prompt
+   * (linha de status, rodapé, aviso de modo), que o TUI redesenha mesmo parado.
+   */
+  bodyText(): string {
+    const b = this.term.buffer.active;
+    const lines: string[] = [];
+    for (let y = b.baseY; y <= b.baseY + b.cursorY; y++) lines.push(this.lineText(y));
+    return lines.join('\n');
+  }
+
   /** Células de uma linha absoluta (a segunda metade de caracteres largos é omitida). */
   cells(row: number): Cell[] {
     const line = this.term.buffer.active.getLine(row);

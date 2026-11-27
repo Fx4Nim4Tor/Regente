@@ -294,12 +294,13 @@ class UiConnection {
         return toUiNode(d, await link.addAgent(params as UiParamsOf<'node.add'>));
       }
       case 'node.stop':
+      case 'node.unstick':
       case 'node.remove': {
         const id = p['node'] as string;
         const link = idLink(id);
         if (!link) return LOCAL;
         if (!link.agents.has(id)) throw notYours(link);
-        if (method === 'node.stop') return LOCAL;
+        if (method !== 'node.remove') return LOCAL;
         await link.removeAgent(id);
         return { ok: true };
       }
@@ -520,6 +521,11 @@ class UiConnection {
       case 'node.stop': {
         const { node } = params as { node: string };
         await d.stopNode(node);
+        return { ok: true };
+      }
+      case 'node.unstick': {
+        const { node } = params as { node: string };
+        d.unstickNode(node);
         return { ok: true };
       }
       case 'node.skills': {

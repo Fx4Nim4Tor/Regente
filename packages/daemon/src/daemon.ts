@@ -1081,6 +1081,13 @@ export class Daemon {
     await s.kill();
   }
 
+  /** "Destravar" (G0): o humano diz que o agente está parado; o nó volta a ocioso. */
+  unstickNode(nodeId: string): void {
+    const runtime = this.#nodes.get(nodeId)?.runtime;
+    if (!runtime) throw new Error(`nó sem terminal: ${nodeId}`);
+    runtime.unstick();
+  }
+
   /**
    * Tira o nó do canvas (C1): encerra o processo se ainda vivo (forçando, se preciso), desfaz as
    * ligações e esquece a posição. As conversas com ele continuam no disco. Mesmo que o processo

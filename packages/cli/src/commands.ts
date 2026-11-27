@@ -174,6 +174,30 @@ async function waitFor(client: RpcClient, id: string, timeoutMs: number) {
   }
 }
 
+const STATE_NOTICE: Partial<Record<string, string>> = {
+  busy: 'is busy; the message is queued and goes in when its current turn ends',
+  starting: 'is still starting; the message is queued',
+  unknown: 'is in an uncertain state; the message is queued and goes in as soon as its prompt is free (the human can also press "Destravar" on it)',
+  waiting_input: 'is waiting for the human (permission or question); the message is queued until that is answered',
+  blocked: 'declared itself blocked; the message is queued',
+};
+
+/**
+ * G0: quem pergunta fica sabendo se o destino não está livre, em vez de esperar calado. Só um
+ * aviso: qualquer erro aqui é ignorado.
+ */
+async function targetNotice(client: RpcClient, target: string): Promise<string | null> {
+  try {
+    const { peers } = await client.call('list', {});
+    const want = target.toLowerCase();
+    const peer = peers.find((p) => p.address.toLowerCase() === want || p.name.toLowerCase() === want);
+    const notice = peer && STATE_NOTICE[peer.state];
+    return notice ? `${peer.name} ${notice}` : null;
+  } catch {
+    return null;
+  }
+}
+
 type Command = (client: RpcClient, args: string[], io: CliIO, id: Identity) => Promise<ExitCode>;
 
 const COMMANDS: Record<string, Command> = {
@@ -426,6 +450,8 @@ const COMMANDS: Record<string, Command> = {
       return ExitCode.OK;
     }
     io.stderr(`[regente] asked ${target} (${sent.id}); waiting up to ${Math.round(timeoutMs / 1000)}s\n`);
+    const busy = await targetNotice(client, target);
+    if (busy) io.stderr(`[regente] ${busy}\n`);
     const r = await waitFor(client, sent.id, timeoutMs);
     const { code, note } = outcome(r.status, r.reply);
     if (values['json']) printJson(io, r);

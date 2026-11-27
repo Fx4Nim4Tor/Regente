@@ -205,6 +205,8 @@ export const UiParams = {
     model: z.string().max(128).optional(),
   }),
   'node.stop': z.strictObject({ node: NodeId }),
+  /** "Destravar" (G0): o agente está parado; o nó volta a ocioso e a fila anda. */
+  'node.unstick': z.strictObject({ node: NodeId }),
   /** Skills de um agente (F2): a lista inteira (instala as novas, tira as que saíram). */
   'node.skills': z.strictObject({ node: NodeId, skills: z.array(z.string().min(1).max(200)).max(100) }),
   /** Biblioteca de skills (F2). */

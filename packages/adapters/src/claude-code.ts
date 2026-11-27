@@ -35,6 +35,11 @@ export const CLAUDE_HOOK_EVENTS: readonly HookEvent[] = ['SessionStart', 'UserPr
 
 /** Segundos que o Claude Code espera um hook antes de desistir. */
 const HOOK_TIMEOUT_S = 10;
+/**
+ * `SessionStart` ganha mais folga (G0): ao retomar várias sessões juntas o hook já levou 14,8 s,
+ * e o nó ficava em "iniciando" até virar "incerto".
+ */
+const SESSION_START_TIMEOUT_S = 30;
 
 /** Caminho com `/`, entre aspas: funciona no Git Bash (shell dos hooks no Windows) e no sh. */
 function quote(path: string): string {
@@ -59,7 +64,7 @@ export interface ClaudeSettingsOptions {
 export function claudeSettings(opts: ClaudeSettingsOptions): Record<string, unknown> {
   const cli = cliCommand(opts.cliPath, opts.nodePath);
   const hooks = Object.fromEntries(
-    CLAUDE_HOOK_EVENTS.map((event) => [event, [{ hooks: [{ type: 'command', command: `${cli} hook ${event}`, timeout: HOOK_TIMEOUT_S }] }]]),
+    CLAUDE_HOOK_EVENTS.map((event) => [event, [{ hooks: [{ type: 'command', command: `${cli} hook ${event}`, timeout: event === 'SessionStart' ? SESSION_START_TIMEOUT_S : HOOK_TIMEOUT_S }] }]]),
   );
   return { hooks, permissions: { allow: ['Bash(regente:*)'] } };
 }

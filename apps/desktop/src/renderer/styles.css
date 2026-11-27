@@ -786,6 +786,22 @@ button.danger:hover:not(:disabled) {
   max-width: 55%;
 }
 
+.panel-unstick {
+  flex: none;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border: 1px solid var(--state);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--state);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.panel-unstick:hover {
+  background: color-mix(in srgb, var(--state) 18%, transparent);
+}
+
 /* Bolinhas de ligar, nas laterais; aparecem mais forte com o mouse sobre o nó ou sobre elas. */
 .react-flow__handle.conn-handle {
   width: 12px;

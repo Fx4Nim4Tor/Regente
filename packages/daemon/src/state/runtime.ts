@@ -31,6 +31,8 @@ export interface RuntimeTimings {
   inferAfterMs: number;
   /** Sinais contraditórios por este tempo viram `unknown`. */
   unknownAfterMs: number;
+  /** Com hooks, "iniciando" só vira ocioso pela tela depois deste tempo (o hook costuma chegar antes). */
+  startSettleMs: number;
 }
 
 export const DEFAULT_TIMINGS: RuntimeTimings = {
@@ -39,6 +41,7 @@ export const DEFAULT_TIMINGS: RuntimeTimings = {
   ackTimeoutMs: 5000,
   inferAfterMs: 10_000,
   unknownAfterMs: 30_000,
+  startSettleMs: 10_000,
 };
 
 export interface NodeStatus {
@@ -98,6 +101,13 @@ export class NodeRuntime {
   #inference: Inference | null = null;
   #dialog: { prev: NodeState } | null = null;
   #streakStart: number | null = null;
+  /**
+   * Corpo da tela (até a linha do cursor) e quando mudou (G0). Com hooks, o que vale é ele, não a
+   * saída bruta: o Claude Code redesenha a linha de status parado, e isso não é trabalho.
+   */
+  #body: string | null = null;
+  #bodyChangedAt: number;
+  #bodyStreakStart: number | null = null;
   #lastHumanInputAt = Number.NEGATIVE_INFINITY;
   /** Comandos do próprio Regente para o agente (ex.: `/reload-skills`), na fila. */
   #commands: string[] = [];
@@ -112,6 +122,7 @@ export class NodeRuntime {
     this.#clock = opts.clock ?? realClock;
     this.#t = { ...DEFAULT_TIMINGS, ...opts.timings };
     this.#secrets = opts.secrets ?? (() => []);
+    this.#bodyChangedAt = this.#clock.now();
     this.#status = {
       node: opts.node,
       state: 'starting',
@@ -171,6 +182,17 @@ export class NodeRuntime {
   }
 
   /**
+   * "Destravar" (G0): o humano diz que o agente está parado. Tira o nó de incerto, iniciando,
+   * ocupado ou aguardando e o deixa ocioso, para a fila andar. `blocked` é do agente e fica.
+   */
+  unstick(): void {
+    const s = this.#status.state;
+    if (s === 'exited' || s === 'blocked' || s === 'idle') return;
+    this.#dialog = null;
+    this.#setState('idle', null);
+  }
+
+  /**
    * Comando do Regente para o agente (F2: `/reload-skills` depois de instalar uma skill). Entra
    * como uma mensagem entraria (ocioso, sem rascunho do humano, sem diálogo, sem entrega em curso),
    * mas não abre um turno nem espera confirmação. O mesmo comando já na fila não se repete.
@@ -226,12 +248,28 @@ export class NodeRuntime {
       this.#setDraft(false);
     }
 
+    const body = mirror.bodyText();
+    if (body !== this.#body) {
+      this.#body = body;
+      // A mudança veio com a última saída (o tick pode chegar bem depois dela).
+      const at = this.#session.lastOutputAt;
+      this.#bodyChangedAt = Number.isFinite(at) && at <= now ? at : now;
+    }
+    const bodyQuiet = now - this.#bodyChangedAt;
+    if (bodyQuiet >= this.#t.idleSilenceMs) this.#bodyStreakStart = null;
+    else this.#bodyStreakStart ??= now;
+
     if (!this.profile.hooks && !this.#dialog) {
       if (atCursor && silence >= this.#t.idleSilenceMs) this.#apply({ kind: 'screen_idle' });
       else if (!atCursor && silence < this.#t.idleSilenceMs) this.#apply({ kind: 'screen_busy' });
     }
+    if (this.profile.hooks && !this.#dialog && !this.#pending && atCursor && atCursor.draft === '' && !this.#status.humanDraft && bodyQuiet >= this.#t.idleSilenceMs) {
+      const s = this.#status;
+      if (s.state === 'unknown') this.#apply({ kind: 'screen_settled' }, null);
+      else if (s.state === 'starting' && now - s.since >= this.#t.startSettleMs) this.#apply({ kind: 'screen_settled' }, null);
+    }
 
-    this.#checkConflicts(now, silence, atCursor !== null);
+    this.#checkConflicts(now, this.profile.hooks ? bodyQuiet : silence, atCursor !== null);
     this.#checkInference(now);
     if (this.#progressCommand(now, silence)) return;
     this.#maybeDeliver(now, silence);
@@ -336,13 +374,15 @@ export class NodeRuntime {
     }
   }
 
-  #checkConflicts(now: number, silence: number, promptVisible: boolean): void {
+  /** `quiet`: tempo sem mudança (com hooks, no corpo da tela; sem hooks, na saída bruta). */
+  #checkConflicts(now: number, quiet: number, promptVisible: boolean): void {
     const s = this.#status;
     const long = this.#t.unknownAfterMs;
+    const streak = this.profile.hooks ? this.#bodyStreakStart : this.#streakStart;
     if (this.#dialog || s.state === 'unknown') return;
-    if (s.state === 'busy' && silence >= long) {
+    if (s.state === 'busy' && quiet >= long) {
       this.#apply({ kind: 'conflict' }, promptVisible ? 'ocupado sem fim de turno, com o prompt visível' : 'ocupado sem saída');
-    } else if (s.state === 'idle' && !s.humanDraft && this.#streakStart !== null && now - this.#streakStart >= long) {
+    } else if (s.state === 'idle' && !s.humanDraft && streak !== null && now - streak >= long) {
       this.#apply({ kind: 'conflict' }, 'saída contínua com o nó ocioso');
     } else if (s.state === 'starting' && this.profile.hooks && now - s.since >= long) {
       this.#apply({ kind: 'conflict' }, 'o agente não confirmou o início (SessionStart)');

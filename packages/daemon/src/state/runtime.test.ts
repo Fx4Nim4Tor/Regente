@@ -230,6 +230,83 @@ describe('NodeRuntime com hooks', () => {
     expect(t.rt.status.state).toBe('idle');
   });
 
+  it('G0: incerto com o prompt vazio e a tela estável volta a ocioso e recebe a mensagem da fila', async () => {
+    const t = await readyHooked();
+    t.rt.hook('UserPromptSubmit', { prompt: 'x' });
+    await t.step(30_000);
+    expect(t.rt.status.state).toBe('unknown');
+    const m = t.ask();
+    await t.step(100);
+    expect(t.rt.status.state).toBe('idle');
+    await t.step(300);
+    expect(t.rt.status.delivering).toBe(m.id);
+  });
+
+  it('G0: linha de status redesenhada abaixo do prompt não vira conflito', async () => {
+    const t = await readyHooked();
+    // Prompt com um rodapé embaixo; o cursor fica na linha do prompt.
+    await t.screen('\r\n status 0\x1b[A\x1b[3G');
+    for (let i = 1; i <= 90; i++) {
+      await t.screen(`\x1b7\x1b[B\r\x1b[2K status ${i}\x1b8`);
+      await t.step(500);
+    }
+    expect(t.rt.status.state).toBe('idle');
+    const m = t.ask();
+    await t.screen(`\x1b7\x1b[B\r\x1b[2K status x\x1b8`);
+    await t.step(300);
+    expect(t.rt.status.delivering).toBe(m.id);
+  });
+
+  it('G0: conteúdo mudando acima do prompt com o nó ocioso por 30 s ainda é conflito', async () => {
+    const t = await readyHooked();
+    for (let i = 1; i <= 61; i++) {
+      await t.screen(`\x1b[1;1H\x1b[2Klinha ${i}\x1b[2;3H`);
+      await t.step(500);
+    }
+    expect(t.rt.status).toMatchObject({ state: 'unknown', reason: 'saída contínua com o nó ocioso' });
+  });
+
+  it('G0: ocupado com o corpo da tela mudando (spinner) não vira incerto', async () => {
+    const t = await readyHooked();
+    t.rt.hook('UserPromptSubmit', { prompt: 'x' });
+    for (let i = 1; i <= 80; i++) {
+      await t.screen(`\x1b[1;1H\x1b[2K* Thinking (${i}s)\x1b[2;3H`);
+      await t.step(500);
+    }
+    expect(t.rt.status.state).toBe('busy');
+  });
+
+  it('G0: SessionStart perdido: iniciando com o prompt estável vira ocioso depois de 10 s', async () => {
+    const t = setup(HOOKED);
+    await t.screen('\x1b[?2004hfakeagent\r\n> ');
+    const m = t.ask();
+    await t.step(9_000);
+    expect(t.rt.status.state).toBe('starting');
+    await t.step(1_000);
+    expect(t.rt.status.state).toBe('idle');
+    await t.step(300);
+    expect(t.rt.status.delivering).toBe(m.id);
+  });
+
+  it('G0: incerto com rascunho no prompt continua esperando', async () => {
+    const t = await readyHooked();
+    t.rt.hook('UserPromptSubmit', { prompt: 'x' });
+    await t.step(30_000);
+    await t.screen('texto pela metade');
+    await t.step(5_000);
+    expect(t.rt.status.state).toBe('unknown');
+  });
+
+  it('G0: destravar leva o nó incerto a ocioso na hora', async () => {
+    const t = await readyHooked();
+    t.rt.hook('UserPromptSubmit', { prompt: 'x' });
+    await t.screen('texto');
+    await t.step(30_000);
+    expect(t.rt.status.state).toBe('unknown');
+    t.rt.unstick();
+    expect(t.rt.status).toMatchObject({ state: 'idle', reason: null });
+  });
+
   it('blocked declarado não sai com o Stop, só com outro status', async () => {
     const t = await readyHooked();
     t.rt.selfStatus('blocked', 'falta a chave da API');

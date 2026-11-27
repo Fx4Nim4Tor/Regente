@@ -20,6 +20,7 @@ describe('adaptador Claude Code', () => {
     };
     expect(Object.keys(s.hooks).sort()).toEqual(['Notification', 'SessionEnd', 'SessionStart', 'Stop', 'UserPromptSubmit']);
     expect(s.hooks['Stop']![0]!.hooks[0]).toMatchObject({ command: '"C:/Program Files/Regente/regente.exe" hook Stop', timeout: 10 });
+    expect(s.hooks['SessionStart']![0]!.hooks[0]).toMatchObject({ timeout: 30 });
     expect(s.permissions.allow).toEqual(['Bash(regente:*)']);
     expect(JSON.stringify(s)).not.toMatch(/[0-9a-f]{64}/);
   });

@@ -15,6 +15,11 @@ export type StateSignal =
   | { kind: 'screen_idle' }
   /** Saída com o prompt fora da tela (sem hooks). */
   | { kind: 'screen_busy' }
+  /**
+   * Prompt vazio e tela estável (sem contar o rodapé). Vale também com hooks, mas só tira o nó de
+   * `unknown`/`starting` (G0): sem isso um hook perdido deixava o nó "incerto" para sempre.
+   */
+  | { kind: 'screen_settled' }
   /** Diálogo que exige o humano apareceu na tela. */
   | { kind: 'dialog' }
   /** O humano apertou uma tecla no terminal. */
@@ -78,6 +83,8 @@ function target(state: NodeState, s: StateSignal, hooks: boolean): NodeState | n
     case 'screen_idle':
       if (hooks) return null;
       return state === 'starting' || state === 'busy' || state === 'unknown' ? 'idle' : null;
+    case 'screen_settled':
+      return state === 'unknown' || state === 'starting' ? 'idle' : null;
     case 'screen_busy':
       if (hooks) return null;
       return state === 'idle' || state === 'unknown' ? 'busy' : null;
