@@ -903,6 +903,13 @@ describe('janela do Regente', () => {
       expect(readFileSync(join(dl, 'relatorio.pdf'), 'utf8')).toBe('%PDF-1.4\n%fim');
       const folder = page.locator('.folder');
       await folder.waitFor({ timeout: 10_000 });
+      // Aparece à direita do navegador (não num canto fixo do canvas), e fica lá.
+      const nb = (await page.locator('.react-flow__node-portal').boundingBox())!;
+      await page.waitForTimeout(800);
+      const fb0 = (await page.locator('.react-flow__node-folder').boundingBox())!;
+      expect(fb0.x).toBeGreaterThan(nb.x + nb.width);
+      expect(fb0.x - (nb.x + nb.width)).toBeLessThan(80);
+      expect(Math.abs(fb0.y - nb.y)).toBeLessThan(2);
       await expect.poll(() => folder.locator('.folder-file-name').allInnerTexts()).toEqual(['relatorio.pdf']);
       expect(await folder.locator('.folder-sub').innerText()).toBe('Downloads de Relatórios');
       // Um clique comum (seu ou do agente) que baixa vai para a mesma pasta, sem perguntar de novo.

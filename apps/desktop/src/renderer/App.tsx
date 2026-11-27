@@ -195,7 +195,14 @@ function Shell() {
         const portalTitle = folder.portal ? (s.portals.find((p) => p.id === folder.portal)?.title ?? '') : null;
         const data = { folder, portalTitle };
         if (was?.type === 'folder') return { ...was, hidden, selected: !hidden && !!was.selected, data };
-        const r = s.layout?.nodes[folder.id] ?? { x: 120, y: 120, w: FOLDER_W, h: FOLDER_H };
+        // Pasta nova (o layout da assinatura ainda não a tem): no lugar da pasta anterior deste
+        // navegador, senão à direita dele. Sem isso ela nascia em (120, 120), longe do navegador.
+        const prev = folder.portal ? [...old.values()].find((n) => n.type === 'folder' && n.data.folder.portal === folder.portal) : undefined;
+        const host = folder.portal ? portals.find((p) => p.id === folder.portal) : undefined;
+        const r =
+          s.layout?.nodes[folder.id] ??
+          (prev && { x: prev.position.x, y: prev.position.y, w: prev.width ?? FOLDER_W, h: prev.height ?? FOLDER_H }) ??
+          (host && { x: Math.round(host.position.x + (host.width ?? PORTAL_W) + 40), y: Math.round(host.position.y), w: FOLDER_W, h: FOLDER_H }) ?? { x: 120, y: 120, w: FOLDER_W, h: FOLDER_H };
         return { id: folder.id, type: 'folder', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data };
       });
       const files = s.attachments.map((attachment): AttachmentFlowNode => {
