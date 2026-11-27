@@ -197,7 +197,7 @@ describe('janela do Regente', () => {
     await expect.poll(() => existsSync(daemonInfoFile(r)), { timeout: 15_000 }).toBe(false);
   });
 
-  it('canvas: redimensionar o nó muda linhas do terminal; zoom muda as linhas, não o tamanho do texto', async () => {
+  it('canvas: redimensionar o nó muda linhas do terminal; zoom não muda', async () => {
     const page = await launch();
     await addNode(page, 'Dev', 'fakeagent');
     const dev = panel(page, 'Dev');
@@ -217,21 +217,11 @@ describe('janela do Regente', () => {
     await expect.poll(rows).toBeGreaterThan(before);
     const grown = await rows();
 
-    // Zoom do workspace (H2): o texto do terminal fica do mesmo tamanho; afastar deixa a caixa menor
-    // e cabem menos linhas, aproximar devolve as linhas. Moldura e terminal continuam alinhados.
-    const font = () => term(page, 'Dev').locator('.xterm-rows').evaluate((el) => getComputedStyle(el).fontSize);
-    const font100 = await font();
-    await page.click('button[aria-label="Menos zoom"]');
-    await page.click('button[aria-label="Menos zoom"]');
-    await expect.poll(rows).toBeLessThan(grown);
-    expect(await font()).toBe(font100);
-    await page.click('button[aria-label="Mais zoom"]');
-    await page.click('button[aria-label="Mais zoom"]');
-    await expect.poll(rows).toBe(grown);
-    expect(await font()).toBe(font100);
+    // Moldura e terminal continuam alinhados, e o zoom não muda o tamanho do terminal.
     await page.click('button[aria-label="Menos zoom"]');
     await page.click('button[aria-label="Menos zoom"]');
     await page.waitForTimeout(500);
+    expect(await rows()).toBe(grown);
     const body = (await dev.locator('.panel-body').boundingBox())!;
     const box = (await term(page, 'Dev').boundingBox())!;
     expect(Math.abs(body.x - box.x)).toBeLessThan(2);
@@ -831,7 +821,7 @@ describe('janela do Regente', () => {
       <a id="dl" href="/arquivo.zip" style="position:absolute;left:20px;top:80px">Baixar</a>
       <p id="r" style="position:absolute;left:20px;top:120px"></p>
       <p style="position:absolute;left:20px;top:400px">agulha no palheiro, outra agulha</p>
-      <script>sessionStorage.__loads=(+sessionStorage.__loads||0)+1;</script>`;
+      <script>sessionStorage.__loads=(+sessionStorage.__loads||0)+1;window.__widths=new Set();(function s(){window.__widths.add(innerWidth);requestAnimationFrame(s)})();</script>`;
     const server = createServer((req, res) => {
       if (req.url === '/arquivo.zip') return res.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': 'attachment; filename="arquivo.zip"' }).end('PK');
       return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(html);
@@ -861,24 +851,29 @@ describe('janela do Regente', () => {
         }, [wvSel, script]);
 
       /**
-       * Em cada zoom (H2): sem `scale` em repouso e a página sempre em 100% — o zoom do workspace muda o
-       * tamanho do webview na tela (cabe mais ou menos página), não o zoom da página.
+       * Em cada zoom (H3): sem `scale` CSS em repouso, zoom nativo da página = zoom do workspace e o
+       * layout da página sempre no mesmo tamanho em CSS (imagem na tela = largura CSS × zoom).
        */
-      const cssWidths: Record<string, number> = {};
+      let cssW100 = 0;
       const check = async (label: string) => {
         await settle(page);
-        await page.waitForTimeout(400); // o tamanho real do webview é aplicado quando o gesto para
+        await page.waitForTimeout(400); // escala e tamanho do webview são aplicados quando o gesto para
+        const zoom = Number((await page.innerText('.zoom-value')).replace('%', '')) / 100;
         const st = await page.evaluate((sel) => {
           const wv = document.querySelector(sel) as unknown as HTMLElement & { getZoomFactor(): number };
           const host = wv.parentElement!;
           return { transform: getComputedStyle(host).transform, factor: wv.getZoomFactor(), w: wv.getBoundingClientRect().width };
         }, wvSel);
         expect(st.transform, label).toBe('none');
-        expect(st.factor, label).toBeCloseTo(1, 2);
+        expect(Math.abs(st.factor - zoom), `${label}: zoom nativo da página = zoom do workspace`).toBeLessThan(0.01);
         const cssW = Number(await inPortal('innerWidth'));
-        expect(Math.abs(cssW - st.w), label).toBeLessThan(3);
-        cssWidths[label] = cssW;
-        // Clique de verdade no botão, em coordenadas da tela: com a página em 100%, CSS px = px da tela.
+        if (!cssW100) cssW100 = cssW;
+        expect(cssW, `${label}: a largura da página em CSS não muda com o zoom`).toBe(cssW100);
+        // Escala real (o rótulo arredonda: "69%" é 0,694): px de tela por px CSS da página.
+        const scale = st.w / cssW;
+        expect(Math.abs(scale - zoom), label).toBeLessThan(0.01);
+        st.factor = scale; // para os cliques abaixo
+        // Clique de verdade no botão, em coordenadas da tela: a escala da página converte certo.
         await inPortal(`document.getElementById('r').textContent = ''`);
         const r = JSON.parse((await inPortal('JSON.stringify(document.getElementById("c").getBoundingClientRect())')) as string) as { x: number; y: number; width: number; height: number };
         const wv = (await page.locator(wvSel).boundingBox())!;
@@ -907,20 +902,22 @@ describe('janela do Regente', () => {
       };
 
       await check('100');
+      // Daqui em diante, um amostrador a cada quadro na página: o tamanho do layout não pode mudar nem
+      // por um quadro durante os zooms (antes, ao assentar, ela pulava para outra largura).
+      await inPortal('window.__widths.clear(); true');
       await page.click('button[aria-label="Menos zoom"]');
       await page.click('button[aria-label="Menos zoom"]');
       await check('69');
       await page.click('.zoom-value');
       await page.click('button[aria-label="Mais zoom"]');
       await page.click('button[aria-label="Mais zoom"]');
-      // Ao assentar o zoom, um instantâneo cobre o webview enquanto a página refaz o layout na largura
-      // nova por baixo, e some sozinho. (poll curto: a máscara dura ~200 ms.)
+      // Ao assentar o zoom, um instantâneo cobre o webview enquanto escala e tamanho assentam, e some
+      // sozinho. (poll curto: a máscara dura ~200 ms.)
       await expect.poll(() => page.locator('.portal-frozen').count(), { timeout: 3000, interval: 30 }).toBe(1);
       await expect.poll(() => page.locator('.portal-frozen').count(), { timeout: 3000 }).toBe(0);
       await check('144');
-      // Aproximar dá mais página (viewport mais larga), afastar dá menos; a página não muda de zoom.
-      expect(cssWidths['69']!).toBeLessThan(cssWidths['100']!);
-      expect(cssWidths['144']!).toBeGreaterThan(cssWidths['100']!);
+      const widths = JSON.parse((await inPortal('JSON.stringify([...window.__widths])')) as string) as number[];
+      expect(widths, 'a largura do layout da página não pode mudar em nenhum quadro do zoom').toEqual([cssW100]);
       // E nada disso recarrega a página: o contador em sessionStorage sobrevive a todos os zooms.
       expect(await inPortal('sessionStorage.__loads'), 'o zoom não pode recarregar a página').toBe('1');
 

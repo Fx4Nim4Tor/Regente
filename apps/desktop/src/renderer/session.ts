@@ -73,6 +73,7 @@ declare global {
       pathForFile(file: File): string;
       openAttachment(ws: string, id: string, name: string): Promise<string>;
       setPortalDevice(id: number, device: string, landscape: boolean, reload?: boolean): Promise<boolean>;
+      setPortalView(id: number, width: number, height: number, scale: number): Promise<boolean>;
       browserExec(id: number, script: string, quiet: boolean): Promise<{ ok: boolean; output: string }>;
       /** Portal (G1). */
       portal: {

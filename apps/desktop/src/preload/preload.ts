@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('regente', {
   pathForFile: (file: File): string => webUtils.getPathForFile(file),
   openAttachment: (ws: string, id: string, name: string): Promise<string> => ipcRenderer.invoke('regente:open-attachment', ws, id, name),
   setPortalDevice: (id: number, device: string, landscape: boolean, reload = false): Promise<boolean> => ipcRenderer.invoke('regente:portal-device', id, device, landscape, reload),
+  /** Portal (H3): layout preso no tamanho do nó, desenhado na escala do zoom do workspace. */
+  setPortalView: (id: number, width: number, height: number, scale: number): Promise<boolean> => ipcRenderer.invoke('regente:portal-view', id, width, height, scale),
   /** Navegador para os agentes (F3): roteiro `regente browser` rodado pelo CDP no portal. */
   browserExec: (id: number, script: string, quiet: boolean): Promise<{ ok: boolean; output: string }> => ipcRenderer.invoke('regente:browser-exec', id, script, quiet),
   /** Portal (G1): busca na página e avisos (download bloqueado, Ctrl+F). */

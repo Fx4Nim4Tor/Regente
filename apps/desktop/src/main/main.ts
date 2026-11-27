@@ -16,6 +16,7 @@ import { TEMPLATE_MAX_BYTES, regenteHome } from '@regente/storage';
 import { DaemonSupervisor } from './daemon-process.ts';
 import { AndroidManager, type AndroidInput } from './android.ts';
 import { BrowserManager } from './browser/manager.ts';
+import { forgetPortalView, setPortalView } from './browser/portal-view.ts';
 
 const OUT = __dirname;
 
@@ -393,6 +394,14 @@ if (!app.requestSingleInstanceLock()) {
       if (!wc) throw new Error('portal não encontrado');
       return (await wc.capturePage()).toPNG().toString('base64');
     });
+    // Layout da página preso no tamanho do nó; o zoom do workspace só muda a escala (H3).
+    ipcMain.handle('regente:portal-view', async (e, id: unknown, width: unknown, height: unknown, scale: unknown) => {
+      const wc = portalContents(e, id);
+      const ok = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0;
+      if (!wc || !ok(width) || !ok(height) || !ok(scale) || width > 10_000 || height > 10_000 || scale > 10) return false;
+      await setPortalView(wc, { width, height, scale });
+      return true;
+    });
     // Aparelho do portal: user agent e tela de celular; com `reload`, recarrega aqui mesmo, depois
     // de aplicar, para a página já nascer com a largura certa (sem corrida com a janela).
     // Pelo protocolo do DevTools (como o modo dispositivo do Chrome): vale para as próximas
@@ -403,6 +412,8 @@ if (!app.requestSingleInstanceLock()) {
       const d = PORTAL_DEVICES[device as PortalDevice];
       if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
       const cdp = (method: string, params: Record<string, unknown> = {}) => wc.debugger.sendCommand(method, params);
+      // A emulação é trocada inteira aqui; o renderer prende o tamanho do portal de novo depois (H3).
+      forgetPortalView(wc);
       if (!d.mobile) {
         await cdp('Emulation.clearDeviceMetricsOverride');
         await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
