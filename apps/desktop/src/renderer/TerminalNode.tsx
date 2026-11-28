@@ -27,6 +27,7 @@ import { PortalView } from './PortalLayer.tsx';
 
 /** Portal de navegador (o Android desenha a tela no próprio nó). */
 const isWebPortal = (n: Node): n is PortalFlowNode => n.type === 'portal' && (n as PortalFlowNode).data.portal.device !== 'android';
+import { toggleMdPanel } from './md-store.ts';
 import { SKILL_MIME, acceptsSkills, installSkill, loadCatalog, removeSkill, showSkill, skillById, useSkills } from './skills-store.ts';
 
 export type TermData = {
@@ -163,6 +164,11 @@ export function TerminalNode({ data, selected }: NodeProps<TermFlowNode>) {
           >
             <Icon name="compose" size={14} />
           </button>
+          {n.preset === 'claude-code' && n.terminal && !data.remote && (
+            <button className="icon-btn panel-md nodrag" title="MDs e contexto deste agente" aria-label={`MDs de ${n.name}`} onClick={() => toggleMdPanel(n.id)}>
+              <Icon name="doc" size={14} />
+            </button>
+          )}
           <button className="icon-btn panel-stop nodrag" title="Remover este agente do canvas" aria-label={`Remover ${n.name}`} onClick={remove} disabled={data.remote}>
             <Icon name="close" size={14} />
           </button>
@@ -173,7 +179,7 @@ export function TerminalNode({ data, selected }: NodeProps<TermFlowNode>) {
           <span className="panel-cwd" title={n.cwd ?? ''}>
             {n.cwd ?? ''}
           </span>
-          {n.usage && <UsageChip node={n.id} usage={n.usage} />}
+          {n.usage && <UsageChip node={n.id} usage={n.usage} compactedAt={n.compactedAt} />}
           <span className="panel-state" title={describeNode(n)}>
             {describeNode(n)}
           </span>
@@ -491,7 +497,7 @@ function readOpen(node: string): boolean {
 }
 
 /** Contexto e tokens do agente (D3): clique abre ou fecha os detalhes; a escolha fica guardada por terminal. */
-function UsageChip({ node, usage }: { node: string; usage: NodeUsage }) {
+function UsageChip({ node, usage, compactedAt }: { node: string; usage: NodeUsage; compactedAt?: number | undefined }) {
   const [open, setOpen] = useState(() => readOpen(node));
   const pct = Math.min(100, Math.round((usage.context / usage.limit) * 100));
   const level = pct >= 85 ? 'high' : pct >= 60 ? 'mid' : 'low';
@@ -509,12 +515,13 @@ function UsageChip({ node, usage }: { node: string; usage: NodeUsage }) {
     `Total desde o início: ${usage.total.toLocaleString('pt-BR')} tokens em ${usage.calls} chamadas`,
     `  entrada ${usage.input.toLocaleString('pt-BR')} · cache lido ${usage.cacheRead.toLocaleString('pt-BR')} · cache criado ${usage.cacheWrite.toLocaleString('pt-BR')} · saída ${usage.output.toLocaleString('pt-BR')}`,
     usage.model ? `Modelo: ${usage.model}` : '',
+    compactedAt ? `Compactado sozinho às ${new Date(compactedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} (limiar nos MDs do agente)` : '',
     open ? 'Clique para esconder' : 'Clique para mostrar',
   ]
     .filter(Boolean)
     .join('\n');
   return (
-    <button className="panel-usage nodrag" data-open={open} title={detail} aria-label={`Contexto ${pct}%, total ${fmtTokens(usage.total)} tokens`} aria-expanded={open} onClick={toggle}>
+    <button className="panel-usage nodrag" data-open={open} data-compacted={compactedAt ? 'true' : undefined} title={detail} aria-label={`Contexto ${pct}%, total ${fmtTokens(usage.total)} tokens`} aria-expanded={open} onClick={toggle}>
       <Icon name="gauge" size={13} />
       {open ? (
         <>

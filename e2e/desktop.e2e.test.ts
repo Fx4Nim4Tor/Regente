@@ -912,6 +912,76 @@ describe('janela do Regente', () => {
     }
   });
 
+  it('H18: painel de MDs do agente Claude: lista com tokens, cria e edita, tira o do projeto só dele, limiar de compactar, aplicar reinicia', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'regente-md-e2e-'));
+    const cfg = join(base, 'cfg');
+    const proj = join(base, 'proj');
+    mkdirSync(cfg);
+    mkdirSync(proj);
+    writeFileSync(join(cfg, 'CLAUDE.md'), '# global\nseja breve\n');
+    writeFileSync(join(proj, 'CLAUDE.md'), '# projeto\nuse pnpm\n'.repeat(20));
+    // Um `claude` falso: só mostra um prompt e espera (o painel não depende do Claude de verdade).
+    const fake = join(base, 'claude.cmd');
+    writeFileSync(fake, '@echo off\r\necho Claude falso\r\n"' + process.execPath + '" -e "setInterval(()=>{},1e6)"\r\n');
+    try {
+      const page = await launch(false, { REGENTE_TEST_CLAUDE_PATH: fake, CLAUDE_CONFIG_DIR: cfg });
+      await addNode(page, 'Rev', 'claude-code', { cwd: proj });
+      await panel(page, 'Rev').waitFor({ timeout: 20_000 });
+      const nodeId = (await panel(page, 'Rev').getAttribute('data-node'))!;
+      await panel(page, 'Rev').locator('.panel-md').click();
+      const md = page.locator('.md-panel.open');
+      await md.waitFor();
+      await expect.poll(() => md.locator('.md-item').count()).toBeGreaterThanOrEqual(2);
+      const projItem = md.locator(`.md-item[data-scope="project"][data-md="CLAUDE.md"]`).last();
+      expect(await md.locator('.md-item[data-scope="global"]').count()).toBe(1);
+      expect(Number((await projItem.locator('.md-tokens').innerText()).replace(/\D/g, ''))).toBeGreaterThan(50);
+      expect(await md.locator('.md-total').innerText()).toMatch(/tokens/);
+
+      // MD novo só deste agente: cria, escreve e salva no arquivo da pasta do agente.
+      await md.locator('.md-btn', { hasText: 'Novo MD' }).click();
+      await md.locator('.md-new input').fill('papel');
+      await md.locator('.md-new button').click();
+      await md.locator('.md-text').waitFor();
+      await md.locator('.md-text').fill('Você revisa o código.');
+      await md.locator('.md-editor .md-btn.primary').click();
+      const agentMd = join(root!, 'agents', nodeId, '.claude', 'rules', 'papel.md');
+      await expect.poll(() => (existsSync(agentMd) ? readFileSync(agentMd, 'utf8') : '')).toBe('Você revisa o código.');
+      await md.locator('.md-editor-head button[aria-label="Voltar"]').click();
+      await md.locator('.md-item[data-scope="agent"][data-md="papel.md"]').waitFor();
+
+      // Tira o CLAUDE.md do projeto só deste agente: fica riscado, o arquivo fica.
+      await projItem.locator('button[aria-label="Remover CLAUDE.md"]').click();
+      await page.click('#confirm-ok');
+      await expect.poll(() => projItem.getAttribute('class')).toContain('excluded');
+      expect(existsSync(join(proj, 'CLAUDE.md'))).toBe(true);
+
+      // Limiar de compactar.
+      await md.locator('.md-compact select').selectOption('50');
+      await expect.poll(() => md.locator('.md-compact select').inputValue()).toBe('50');
+
+      // Aplicar: reinicia o agente (mesmo id); o settings dele já leva a exclusão e o ambiente o limiar.
+      await md.locator('.md-apply .md-btn').click();
+      const settingsFile = join(root!, 'run', nodeId, 'settings.json');
+      await expect
+        .poll(() => (existsSync(settingsFile) ? (JSON.parse(readFileSync(settingsFile, 'utf8')) as { claudeMdExcludes?: string[] }).claudeMdExcludes ?? [] : []), { timeout: 15_000 })
+        .toEqual([join(proj, 'CLAUDE.md').replace(/\\/g, '/')]);
+      await expect.poll(() => md.locator('.md-apply').count(), { timeout: 15_000 }).toBe(0);
+      expect(await panel(page, 'Rev').getAttribute('data-node')).toBe(nodeId);
+      // O painel continua aberto depois de reiniciar o agente.
+      expect(await md.count()).toBe(1);
+      await shot(page, 'h18-mds');
+    } finally {
+      // O Claude falso roda dentro da pasta: fecha o app antes de apagar.
+      await app?.close().catch(() => {});
+      app = undefined;
+      try {
+        rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      } catch {
+        // o Windows ainda segurando a pasta; fica no temporário
+      }
+    }
+  });
+
   it('H17: tela de abertura com o ícone grande e o passo atual; some quando o canvas está pronto', async () => {
     await launch(false, { REGENTE_TEST_SPLASH_MS: '4000' });
     const splash = app!.windows().find((p) => p.url().includes('splash.html'));

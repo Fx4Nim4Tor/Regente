@@ -31,6 +31,10 @@ export const SavedNode = z.strictObject({
   layout: SavedRect.optional(),
   /** Skills instaladas neste agente (F2): ids da biblioteca. */
   skills: z.array(z.string().min(1).max(200)).max(100).optional(),
+  /** MDs tirados só deste agente (H18). */
+  mdExcludes: z.array(z.string().min(1).max(4096)).max(200).optional(),
+  /** Compactar sozinho a partir deste % do contexto (H18); nulo: desligado. */
+  autoCompactPct: z.number().int().min(30).max(95).nullable().optional(),
 });
 export type SavedNode = z.infer<typeof SavedNode>;
 

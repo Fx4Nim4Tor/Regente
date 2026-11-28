@@ -3232,3 +3232,269 @@ button.danger-solid:hover:not(:disabled) {
   line-height: 1.2;
   outline: none;
 }
+
+/* ───────── MDs e contexto de um agente (H18): painel à direita, como o das skills */
+
+.md-panel {
+  position: absolute;
+  top: 60px;
+  right: 12px;
+  bottom: 60px;
+  width: 420px;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  z-index: 22;
+  transform: translateX(calc(100% + 24px));
+  transition: transform 0.18s ease;
+  overflow: hidden;
+}
+
+.md-panel.open {
+  transform: none;
+}
+
+.md-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 10px 8px 14px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+}
+
+.md-head h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-total {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.md-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 10px 12px;
+}
+
+.md-group h3 {
+  margin: 12px 4px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.md-empty {
+  margin: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.md-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 2px 2px 0;
+  border-radius: 8px;
+}
+
+.md-item:hover {
+  background: var(--surface-2);
+}
+
+.md-item .icon-btn {
+  width: 24px;
+  height: 24px;
+}
+
+.md-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 5px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.md-name {
+  max-width: 100%;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-meta {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.md-item.excluded .md-name {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.md-tokens {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.md-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 4px 4px;
+}
+
+.md-new {
+  display: flex;
+  gap: 6px;
+  flex: 1;
+}
+
+.md-new input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.md-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.md-btn:hover:not(:disabled) {
+  background: var(--surface-3);
+}
+
+.md-btn.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.md-btn:disabled {
+  opacity: 0.5;
+}
+
+.md-context {
+  margin-top: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.md-compact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 4px;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.md-compact select {
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+}
+
+.md-hint {
+  margin: 6px 4px 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.md-editor {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.md-editor-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+}
+
+.md-editor-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-text {
+  flex: 1;
+  min-height: 0;
+  margin: 0 10px 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: 12px/1.5 'Cascadia Mono', Consolas, monospace;
+  resize: none;
+  outline: none;
+}
+
+.md-apply {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  font-size: 12px;
+}
+
+.md-apply span {
+  flex: 1;
+}

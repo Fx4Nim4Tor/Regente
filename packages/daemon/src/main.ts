@@ -97,7 +97,9 @@ async function main(): Promise<number> {
   // Testes de ponta a ponta: um GitHub falso local no lugar do de verdade (biblioteca de skills, F2).
   const gh = values.fakeagent ? process.env['REGENTE_SKILLS_GITHUB'] : undefined;
   const skillSource = gh ? { github: { api: `${gh}/api`, raw: `${gh}/raw`, web: `${gh}/web` } } : undefined;
-  const daemon = new Daemon({ root, cliPath, ui: true, workspace: defaultWorkspace(root), extraPresets, requireConnections: true, persistCanvas: true, trustClaudeFolders: true, ...(skillSource && { skillSource }) });
+  // Testes de ponta a ponta: um `claude` falso (não gasta tokens) para os agentes Claude (H18).
+  const testClaude = values.fakeagent ? process.env['REGENTE_TEST_CLAUDE_PATH'] : undefined;
+  const daemon = new Daemon({ root, cliPath, ui: true, workspace: defaultWorkspace(root), extraPresets, requireConnections: true, persistCanvas: true, trustClaudeFolders: true, ...(skillSource && { skillSource }), ...(testClaude && { claudePath: testClaude }) });
   const warnings = await daemon.start();
   for (const w of warnings) console.error(`regented: aviso: ${w}`);
 

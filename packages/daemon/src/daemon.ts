@@ -72,6 +72,7 @@ import { ShareHost } from './share/host.ts';
 import { RemoteShares } from './share/guest.ts';
 import { NodeRuntime, type RuntimeTimings } from './state/runtime.ts';
 import { SessionUsage } from './usage.ts';
+import { listAgentMd, MD_MAX_BYTES, mdAllowed, mdKey, newAgentMdPath, type MdEntry, type MdPlace } from './agent-md.ts';
 
 /**
  * O processo `regented` montado: armazenamento, barramento, PTYs, runtimes,
@@ -174,12 +175,34 @@ export interface AddClaudeCodeInput {
   claudePath?: string;
   /** Perfil de conta (`CLAUDE_CONFIG_DIR`, PLANO 5.3). */
   configDir?: string;
+  /** Sessão nova com este id (um agente recriado que ainda não conversou mantém o mesmo id). */
+  sessionId?: string;
   /** Retoma esta sessão em vez de criar uma. */
   resumeSessionId?: string;
   extraArgs?: readonly string[];
   /** Skills da biblioteca (F2): vão na pasta do agente, passada com `--add-dir`. */
   skills?: readonly string[];
+  /** MDs tirados só deste agente (H18). */
+  mdExcludes?: readonly string[];
+  /** Compactar sozinho a partir deste % (H18); nulo: desligado. */
+  autoCompactPct?: number | null;
 }
+
+/** O que recria um agente salvo ou reiniciado: mesmo id e, no Claude, a mesma conversa. */
+export interface NodeRestore {
+  id: string;
+  sessionId?: string;
+  skills?: string[];
+  mdExcludes?: string[];
+  autoCompactPct?: number | null;
+}
+
+/** Compactar sozinho a partir deste % do contexto, se o agente não disser outro (H18). */
+export const AUTO_COMPACT_DEFAULT = 75;
+/** Intervalo mínimo entre duas compactações automáticas do mesmo agente. */
+const AUTO_COMPACT_GAP_MS = 15 * 60_000;
+/** O foco do `/compact`: o que precisa sobreviver para continuar trabalhando com os outros agentes. */
+export const COMPACT_FOCUS = '/compact Mantenha decisões, tarefas abertas, combinados com outros agentes e arquivos mexidos; descarte saídas longas de ferramentas.';
 
 /**
  * Item apagado pela UI e guardado para desfazer (H17): tudo para recriar com o mesmo id, mais o
@@ -371,11 +394,44 @@ export class Daemon {
         this.#usage.set(info.ref.node, u);
       }
       try {
-        if (u.poll()) for (const l of this.#nodeChangedListeners) l(info);
+        if (u.poll()) {
+          this.#autoCompact(info, u.value);
+          for (const l of this.#nodeChangedListeners) l(info);
+        }
       } catch {
         // arquivo ocupado; tenta no próximo
       }
     }
+  }
+
+  /** Última compactação automática de cada agente (H18). */
+  #compactedAt = new Map<string, number>();
+
+  /**
+   * Compactar sozinho (H18): contexto no limiar do agente → `/compact` com foco no que importa para
+   * continuar com os outros agentes. Vai na fila de comandos, que espera o agente ficar ocioso (sem
+   * pergunta pendente nem rascunho seu); no máximo uma vez a cada 15 min por agente.
+   */
+  #autoCompact(info: NodeInfo, usage: NodeUsage | null, now = Date.now()): boolean {
+    const pct = info.autoCompactPct === undefined ? AUTO_COMPACT_DEFAULT : info.autoCompactPct;
+    if (pct === null || !usage || !info.runtime) return false;
+    if ((usage.context / usage.limit) * 100 < pct) return false;
+    const last = this.#compactedAt.get(info.ref.node);
+    if (last !== undefined && now - last < AUTO_COMPACT_GAP_MS) return false;
+    this.#compactedAt.set(info.ref.node, now);
+    info.runtime.command(COMPACT_FOCUS);
+    return true;
+  }
+
+  /** Para os testes: a regra de compactar sozinho com um uso dado. */
+  autoCompactCheck(node: string, usage: NodeUsage, now?: number): boolean {
+    const info = this.#nodes.get(node);
+    return !!info && this.#autoCompact(info, usage, now);
+  }
+
+  /** Quando o agente foi compactado sozinho pela última vez (para a UI mostrar). */
+  compactedAt(node: string): number | undefined {
+    return this.#compactedAt.get(node);
   }
 
   get humanName(): string {
@@ -980,7 +1036,7 @@ export class Daemon {
       try {
         this.addFromPreset(
           { ws, preset: n.preset, name: n.name, ...(n.cwd && { cwd: n.cwd }), ...(n.model && { model: n.model }) },
-          { id: n.id, ...(n.sessionId && { sessionId: n.sessionId }), ...(n.skills && { skills: n.skills }) },
+          { id: n.id, ...(n.sessionId && { sessionId: n.sessionId }), ...(n.skills && { skills: n.skills }), ...(n.mdExcludes && { mdExcludes: n.mdExcludes }), ...(n.autoCompactPct !== undefined && { autoCompactPct: n.autoCompactPct }) },
         );
         if (n.layout) this.#layout.set(n.id, n.layout);
       } catch (e) {
@@ -1046,6 +1102,8 @@ export class Daemon {
         ...(info.sessionId && { sessionId: info.sessionId }),
         ...(layout && { layout }),
         ...(info.skills?.length && { skills: info.skills }),
+        ...(info.mdExcludes?.length && { mdExcludes: info.mdExcludes }),
+        ...(info.autoCompactPct !== undefined && { autoCompactPct: info.autoCompactPct }),
       });
     }
     const notes = this.notes.of(ws).map((n) => {
@@ -1135,7 +1193,7 @@ export class Daemon {
    * Cria um nó a partir de um preset (pedido da UI), no workspace do daemon. `restore`
    * recria um nó salvo: mesmo id e, no Claude Code, a mesma conversa se ela ainda existir.
    */
-  addFromPreset(input: UiParamsOf<'node.add'>, restore: { id: string; sessionId?: string; skills?: string[] } | null = null): NodeInfo {
+  addFromPreset(input: UiParamsOf<'node.add'>, restore: NodeRestore | null = null): NodeInfo {
     const w = this.#workspace(input.ws);
     const ws = w.id;
     // Sem pasta: a do projeto do workspace (num andar, o worktree dele) ou a do usuário.
@@ -1144,8 +1202,20 @@ export class Daemon {
     if (input.preset === 'claude-code') {
       const claudePath = this.#claude();
       if (!claudePath) throw new Error('Claude Code não encontrado neste computador');
-      const resume = restore?.sessionId && claudeSessionExists(restore.sessionId) ? { resumeSessionId: restore.sessionId } : {};
-      return this.addClaudeCodeNode({ ...id, ...resume, name: input.name, ws, cwd, claudePath, ...(input.model && { model: input.model }), ...(restore?.skills && { skills: restore.skills }) });
+      // Conversa no disco: retoma. Sem ela (o agente ainda não conversou): sessão nova com o mesmo id.
+      const resume = restore?.sessionId ? (claudeSessionExists(restore.sessionId) ? { resumeSessionId: restore.sessionId } : { sessionId: restore.sessionId }) : {};
+      return this.addClaudeCodeNode({
+        ...id,
+        ...resume,
+        name: input.name,
+        ws,
+        cwd,
+        claudePath,
+        ...(input.model && { model: input.model }),
+        ...(restore?.skills && { skills: restore.skills }),
+        ...(restore?.mdExcludes && { mdExcludes: restore.mdExcludes }),
+        ...(restore?.autoCompactPct !== undefined && { autoCompactPct: restore.autoCompactPct }),
+      });
     }
     if (input.preset === 'shell') {
       const shell =
@@ -1182,7 +1252,7 @@ export class Daemon {
    * ligações e esquece a posição. As conversas com ele continuam no disco. Mesmo que o processo
    * não saia, o nó sai da lista.
    */
-  async removeNode(nodeId: string): Promise<void> {
+  async removeNode(nodeId: string, opts: { keepAgentDir?: boolean } = {}): Promise<void> {
     const info = this.#nodes.get(nodeId);
     if (!info) throw new Error(`nó inexistente: ${nodeId}`);
     info.dismissed = true;
@@ -1200,7 +1270,7 @@ export class Daemon {
     this.#layout.delete(nodeId);
     this.#usage.delete(nodeId);
     this.#nodes.delete(nodeId);
-    this.skills.removeAgent(nodeId);
+    if (!opts.keepAgentDir) this.skills.removeAgent(nodeId);
     for (const l of this.#nodeRemovedListeners) l(nodeId);
     this.#scheduleSave();
   }
@@ -1240,7 +1310,7 @@ export class Daemon {
     const claude = input.claudePath ?? findClaude();
     if (!claude) throw new Error('Claude Code não encontrado (instale ou passe claudePath)');
     const pluginDir = writeClaudePlugin(join(this.root, 'runtime', 'claude-plugin'));
-    const sessionId = input.resumeSessionId ?? randomUUID();
+    const sessionId = input.resumeSessionId ?? input.sessionId ?? randomUUID();
     const settings = claudeSettings({ cliPath: this.#opts.cliPath });
     if (this.#opts.trustClaudeFolders) {
       try {
@@ -1266,7 +1336,11 @@ export class Daemon {
         const dir = join(runDir(this.root), ref.node);
         mkdirSync(dir, { recursive: true });
         const settingsFile = join(dir, 'settings.json');
-        writeFileSync(settingsFile, JSON.stringify(settings, null, 2) + '\n');
+        // MDs tirados só deste agente (H18): lidos a cada início, então valem ao reiniciar.
+        const live = this.#nodes.get(ref.node);
+        const excludes = live?.mdExcludes ?? input.mdExcludes ?? [];
+        writeFileSync(settingsFile, JSON.stringify({ ...settings, ...(excludes.length && { claudeMdExcludes: excludes.map(mdKey) }) }, null, 2) + '\n');
+        const pct = live ? live.autoCompactPct : input.autoCompactPct;
         // Diz ao agente que ele está no Regente (F0): sem isso, skills globais de outros hubs ganhavam.
         const systemFile = join(dir, 'system.md');
         writeFileSync(systemFile, REGENTE_SYSTEM_PROMPT);
@@ -1286,11 +1360,19 @@ export class Daemon {
             ...(input.extraArgs && { extraArgs: input.extraArgs }),
           }),
           cwd: input.cwd,
-          env: claudeEnv(process.env, input.configDir),
+          env: {
+            ...claudeEnv(process.env, input.configDir),
+            // MDs da pasta do agente (`--add-dir`) entram como memória (H18).
+            CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '1',
+            // O próprio Claude também compacta nesse ponto, se estiver ocupado demais para o `/compact` (H18).
+            ...(pct !== null && { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(pct ?? AUTO_COMPACT_DEFAULT) }),
+          },
         };
       },
     });
     if (skills.length) info.skills = skills;
+    if (input.mdExcludes?.length) info.mdExcludes = [...input.mdExcludes];
+    if (input.autoCompactPct !== undefined) info.autoCompactPct = input.autoCompactPct;
     // Skill que ainda não está guardada (outro computador, cache apagado): baixa e põe no lugar.
     if (missing.length) void this.setNodeSkills(info.ref.node, skills).catch((e: unknown) => console.error(`regented: skills de ${info.ref.name}:`, e));
     return info;
@@ -1368,7 +1450,7 @@ export class Daemon {
           ...base,
           kind: 'node',
           input: { ws: info.ref.ws, preset: info.preset, name: info.ref.name, ...(info.cwd && { cwd: info.cwd }), ...(info.model && { model: info.model }) },
-          restore: { id, ...(info.sessionId && { sessionId: info.sessionId }), ...(info.skills?.length && { skills: [...info.skills] }) },
+          restore: this.#restoreOf(info),
         };
       }
       await this.removeNode(id);
@@ -1433,6 +1515,135 @@ export class Daemon {
     }
     this.#scheduleSave();
     return back.map((e) => e.id);
+  }
+
+  // ───────────────────────────── MDs e contexto de cada agente (H18)
+
+  #restoreOf(info: NodeInfo): NodeRestore {
+    return {
+      id: info.ref.node,
+      ...(info.sessionId && { sessionId: info.sessionId }),
+      ...(info.skills?.length && { skills: [...info.skills] }),
+      ...(info.mdExcludes?.length && { mdExcludes: [...info.mdExcludes] }),
+      ...(info.autoCompactPct !== undefined && { autoCompactPct: info.autoCompactPct }),
+    };
+  }
+
+  /** Agente Claude deste computador (os MDs e o contexto só valem para ele). */
+  #claudeNode(node: string): NodeInfo {
+    const info = this.#nodes.get(node);
+    if (!info) throw new Error(`agente inexistente: ${node}`);
+    if (info.preset !== 'claude-code' || !info.runtime || info.proxy) throw new Error('só agentes Claude deste computador têm MDs');
+    return info;
+  }
+
+  #mdPlace(info: NodeInfo): MdPlace {
+    return {
+      cwd: info.cwd ?? homedir(),
+      configDir: process.env['CLAUDE_CONFIG_DIR'] || join(homedir(), '.claude'),
+      agentDir: this.skills.agentDir(info.ref.node),
+      excludes: info.mdExcludes ?? [],
+    };
+  }
+
+  /** Os MDs que o Claude do agente carrega, o limiar de compactar e o uso atual. */
+  agentMd(node: string): { entries: MdEntry[]; autoCompactPct: number | null; usage: NodeUsage | null } {
+    const info = this.#claudeNode(node);
+    return {
+      entries: listAgentMd(this.#mdPlace(info)),
+      autoCompactPct: info.autoCompactPct === undefined ? AUTO_COMPACT_DEFAULT : info.autoCompactPct,
+      usage: this.usageOf(node) ?? null,
+    };
+  }
+
+  readAgentMd(node: string, path: string): string {
+    const place = this.#mdPlace(this.#claudeNode(node));
+    if (!mdAllowed(place, path)) throw new Error('esse arquivo não é um MD deste agente');
+    const buf = readFileSync(path);
+    if (buf.length > MD_MAX_BYTES) throw new Error('MD grande demais para o painel (máx. 200 KB)');
+    return buf.toString('utf8');
+  }
+
+  writeAgentMd(node: string, path: string, text: string): void {
+    const place = this.#mdPlace(this.#claudeNode(node));
+    if (!mdAllowed(place, path)) throw new Error('esse arquivo não é um MD deste agente');
+    if (Buffer.byteLength(text) > MD_MAX_BYTES) throw new Error('MD grande demais (máx. 200 KB)');
+    writeFileSync(path, text);
+  }
+
+  /** MD novo só deste agente (em branco, com texto, ou copiado de um arquivo do computador). */
+  addAgentMd(node: string, name: string, input: { text?: string; from?: string }): string {
+    const place = this.#mdPlace(this.#claudeNode(node));
+    let text = input.text ?? '';
+    if (input.from) {
+      if (!input.from.toLowerCase().endsWith('.md')) throw new Error('só arquivos .md');
+      const buf = readFileSync(input.from);
+      if (buf.length > MD_MAX_BYTES) throw new Error('MD grande demais (máx. 200 KB)');
+      text = buf.toString('utf8');
+    }
+    const path = newAgentMdPath(place.agentDir, name);
+    writeFileSync(path, text);
+    return path;
+  }
+
+  /** Tira um MD deste agente: o dele é apagado; os outros ficam no disco e saem só daqui. */
+  removeAgentMd(node: string, path: string): void {
+    const info = this.#claudeNode(node);
+    const place = this.#mdPlace(info);
+    const entry = listAgentMd(place).find((e) => mdKey(e.path).toLowerCase() === mdKey(path).toLowerCase());
+    if (!entry) throw new Error('esse arquivo não é um MD deste agente');
+    if (entry.remove === 'delete') {
+      // Só apaga dentro da pasta do agente (os MDs "dele").
+      if (!mdKey(entry.path).toLowerCase().startsWith(`${mdKey(place.agentDir).toLowerCase()}/`)) throw new Error('fora da pasta do agente');
+      rmSync(entry.path, { force: true });
+      return;
+    }
+    const key = mdKey(entry.path);
+    if (!(info.mdExcludes ?? []).some((x) => x.toLowerCase() === key.toLowerCase())) info.mdExcludes = [...(info.mdExcludes ?? []), key];
+    this.#scheduleSave();
+  }
+
+  /** Volta a carregar um MD tirado deste agente. */
+  includeAgentMd(node: string, path: string): void {
+    const info = this.#claudeNode(node);
+    const key = mdKey(path).toLowerCase();
+    info.mdExcludes = (info.mdExcludes ?? []).filter((x) => x.toLowerCase() !== key);
+    if (!info.mdExcludes.length) delete info.mdExcludes;
+    this.#scheduleSave();
+  }
+
+  /** Limiar de compactar sozinho (30–95%), ou nulo para desligar. */
+  setAutoCompact(node: string, pct: number | null): void {
+    const info = this.#claudeNode(node);
+    info.autoCompactPct = pct;
+    this.#scheduleSave();
+  }
+
+  /**
+   * Reinicia o agente mantendo a conversa (H18): o Claude relê os MDs e o ambiente ao voltar com
+   * `--resume` (conferido no `claude` 2.1). Mesmo id, lugar, ligações e skills.
+   */
+  async restartNode(node: string): Promise<NodeInfo> {
+    const info = this.#claudeNode(node);
+    const input = { ws: info.ref.ws, preset: info.preset, name: info.ref.name, ...(info.cwd && { cwd: info.cwd }), ...(info.model && { model: info.model }) };
+    const restore = this.#restoreOf(info);
+    const layout = this.#layout.get(node);
+    const links = this.directory.connections().filter(([a, b]) => a === node || b === node);
+    await this.removeNode(node, { keepAgentDir: true });
+    const back = this.addFromPreset(input, restore);
+    if (layout) {
+      this.#layout.set(node, layout);
+      for (const l of this.#layoutListeners) l({ [node]: layout }, null);
+    }
+    for (const [a, b] of links) {
+      try {
+        if (this.#wsOf(a) && this.#wsOf(b) && !this.directory.connected(a, b)) this.connect(a, b);
+      } catch {
+        // a outra ponta sumiu
+      }
+    }
+    this.#scheduleSave();
+    return back;
   }
 
   /** A lixeira esqueceu: apaga de vez os arquivos que tinham ficado para desfazer. */

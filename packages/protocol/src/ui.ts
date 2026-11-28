@@ -223,6 +223,19 @@ export const UiParams = {
   'node.unstick': z.strictObject({ node: NodeId }),
   /** Skills de um agente (F2): a lista inteira (instala as novas, tira as que saíram). */
   'node.skills': z.strictObject({ node: NodeId, skills: z.array(z.string().min(1).max(200)).max(100) }),
+  /** MDs do agente (H18): os que o Claude dele carrega, o limiar de compactar e o uso. */
+  'node.md.list': z.strictObject({ node: NodeId }),
+  'node.md.read': z.strictObject({ node: NodeId, path: z.string().min(1).max(4096) }),
+  'node.md.write': z.strictObject({ node: NodeId, path: z.string().min(1).max(4096), text: z.string().max(200 * 1024) }),
+  /** MD novo só deste agente: em branco, com texto, ou copiado de um `.md` do computador. */
+  'node.md.add': z.strictObject({ node: NodeId, name: z.string().trim().min(1).max(80), text: z.string().max(200 * 1024).optional(), from: z.string().max(4096).optional() }),
+  /** O dele é apagado; os outros (global, projeto) saem só deste agente. */
+  'node.md.remove': z.strictObject({ node: NodeId, path: z.string().min(1).max(4096) }),
+  'node.md.include': z.strictObject({ node: NodeId, path: z.string().min(1).max(4096) }),
+  /** Reinicia o agente mantendo a conversa (relê os MDs). */
+  'node.restart': z.strictObject({ node: NodeId }),
+  /** Compactar sozinho a partir deste % do contexto (30–95), ou nulo para desligar. */
+  'node.autocompact': z.strictObject({ node: NodeId, pct: z.number().int().min(30).max(95).nullable() }),
   /** Biblioteca de skills (F2). */
   'skills.catalog': z.strictObject({}),
   /** Como a skill funciona: SKILL.md e arquivos (baixa do GitHub, no commit fixo, se preciso). */
@@ -377,6 +390,8 @@ export const UiNode = z.strictObject({
   usage: z.custom<NodeUsage>().optional(),
   /** Skills da biblioteca instaladas neste agente (F2): ids. */
   skills: z.array(z.string()).optional(),
+  /** Quando foi compactado sozinho por último (H18), em ms desde 1970. */
+  compactedAt: z.number().optional(),
 });
 export type UiNode = z.infer<typeof UiNode>;
 

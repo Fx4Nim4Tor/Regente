@@ -52,6 +52,10 @@ export interface NodeInfo {
   model?: string;
   /** Skills da biblioteca instaladas neste agente (F2). */
   skills?: string[];
+  /** MDs tirados só deste agente (H18): `claudeMdExcludes`. */
+  mdExcludes?: string[];
+  /** Compactar sozinho a partir deste % do contexto (H18); nulo: desligado; ausente: o padrão. */
+  autoCompactPct?: number | null;
   /** Parado pelo humano: não é recriado ao reabrir o app. */
   dismissed?: boolean;
   /** Claude de um convidado no canvas do anfitrião (C6): nome de quem o trouxe. */

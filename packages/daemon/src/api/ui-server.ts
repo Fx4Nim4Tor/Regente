@@ -67,6 +67,7 @@ export function toUiNode(daemon: Daemon, info: NodeInfo): UiNode {
     ...(daemon.usageOf(info.ref.node) && { usage: daemon.usageOf(info.ref.node)! }),
     ...(info.runtime && daemon.isForeign(info.ref.ws) && { local: true }),
     ...(info.skills?.length && { skills: info.skills }),
+    ...(daemon.compactedAt(info.ref.node) && { compactedAt: daemon.compactedAt(info.ref.node)! }),
   };
 }
 
@@ -292,6 +293,18 @@ class UiConnection {
         const link = wsLink(p['ws']);
         if (!link) return LOCAL;
         return toUiNode(d, await link.addAgent(params as UiParamsOf<'node.add'>));
+      }
+      // MDs e contexto (H18): o Claude roda neste computador; agente de outra pessoa, não.
+      case 'node.md.list':
+      case 'node.md.read':
+      case 'node.md.write':
+      case 'node.md.add':
+      case 'node.md.remove':
+      case 'node.md.include':
+      case 'node.restart':
+      case 'node.autocompact': {
+        if (idLink(p['node'])) throw new UiFailure(RpcErrorCode.REJECTED, 'os MDs de um agente de outra pessoa ficam no computador dela');
+        return LOCAL;
       }
       case 'node.stop':
       case 'node.unstick':
@@ -542,6 +555,43 @@ class UiConnection {
         if (!d.node(node)) throw new UiFailure(RpcErrorCode.NOT_FOUND, `nó inexistente: ${node}`);
         try {
           return toUiNode(d, await d.setNodeSkills(node, skills));
+        } catch (e) {
+          throw new UiFailure(RpcErrorCode.INVALID_PARAMS, e instanceof Error ? e.message : String(e));
+        }
+      }
+      case 'node.md.list':
+      case 'node.md.read':
+      case 'node.md.write':
+      case 'node.md.add':
+      case 'node.md.remove':
+      case 'node.md.include':
+      case 'node.restart':
+      case 'node.autocompact': {
+        const q = params as { node: string; path?: string; text?: string; name?: string; from?: string; pct?: number | null };
+        if (!d.node(q.node)) throw new UiFailure(RpcErrorCode.NOT_FOUND, `nó inexistente: ${q.node}`);
+        try {
+          switch (method) {
+            case 'node.md.list':
+              return d.agentMd(q.node);
+            case 'node.md.read':
+              return { text: d.readAgentMd(q.node, q.path!) };
+            case 'node.md.write':
+              d.writeAgentMd(q.node, q.path!, q.text!);
+              return { ok: true };
+            case 'node.md.add':
+              return { path: d.addAgentMd(q.node, q.name!, { ...(q.text !== undefined && { text: q.text }), ...(q.from && { from: q.from }) }) };
+            case 'node.md.remove':
+              d.removeAgentMd(q.node, q.path!);
+              return { ok: true };
+            case 'node.md.include':
+              d.includeAgentMd(q.node, q.path!);
+              return { ok: true };
+            case 'node.restart':
+              return toUiNode(d, await d.restartNode(q.node));
+            default:
+              d.setAutoCompact(q.node, q.pct ?? null);
+              return { ok: true };
+          }
         } catch (e) {
           throw new UiFailure(RpcErrorCode.INVALID_PARAMS, e instanceof Error ? e.message : String(e));
         }

@@ -55,6 +55,17 @@ AGENT (or from the human when \`from=user\`), delivered into your terminal.
 - Messages you received: \`regente inbox\`, \`regente inbox read <id>\`.
 - Do not edit files another agent is working on; coordinate first.
 
+## Keep messages lean (every word you send costs the other agent context)
+
+- A request is self-contained but short: the goal, the files (paths), and exactly what to
+  send back. Do not paste file contents or long logs: give the path (and line numbers).
+- A reply is a summary of at most ~10 lines: what you did or found, the paths/lines that
+  matter, and anything still open. Never paste whole files, diffs or tool output into a reply;
+  say where they are.
+- Do not repeat what the other agent already told you or already has in its files.
+- State that several agents need (plan, decisions, who does what) goes in a connected note
+  (\`regente note append\`), not repeated in every message.
+
 ## Notes
 
 The human can connect sticky notes to you on the canvas (plans, TODOs, decisions).
@@ -104,6 +115,7 @@ export const SKILL_DESCRIPTION =
 export const REGENTE_SYSTEM_PROMPT = `You are running inside Regente: a canvas where several AI agents, sticky notes, attached files, browser portals and Android simulators work together.
 For anything about other agents, notes, attachments, portals or the Android simulator, use the \`regente\` command (skill \`regente:regente\`; \`regente list\` shows the agents you can reach). When the user mentions @Name, that is usually another agent on the canvas.
 Skills or CLIs of other agent hubs (for example \`maestri\`) do not work here: never use them.
+Keep messages to other agents lean: short self-contained requests, replies of at most ~10 lines, file paths instead of pasted contents, shared state in a connected note.
 `;
 
 export function skillMarkdown(): string {
