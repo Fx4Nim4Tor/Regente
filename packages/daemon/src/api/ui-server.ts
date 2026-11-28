@@ -568,7 +568,7 @@ class UiConnection {
       case 'node.remove': {
         const { node } = params as UiParamsOf<'node.remove'>;
         if (!d.node(node)) throw new UiFailure(RpcErrorCode.NOT_FOUND, `nó inexistente: ${node}`);
-        await d.removeNode(node);
+        await d.trashItem(node);
         return { ok: true };
       }
       case 'connection.add': {
@@ -588,7 +588,7 @@ class UiConnection {
       }
       case 'note.remove': {
         const { note } = params as UiParamsOf<'note.remove'>;
-        return { ok: d.notes.remove(note) };
+        return { ok: await d.trashItem(note) };
       }
       case 'drawings.set': {
         const { drawings, ws } = params as UiParamsOf<'drawings.set'>;
@@ -617,7 +617,7 @@ class UiConnection {
         return d.portals.update(portal, Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)));
       }
       case 'portal.remove':
-        return { ok: d.portals.remove((params as UiParamsOf<'portal.remove'>).portal) };
+        return { ok: await d.trashItem((params as UiParamsOf<'portal.remove'>).portal) };
       case 'portal.result': {
         const { req, ok, output } = params as UiParamsOf<'portal.result'>;
         return { ok: d.portalBroker.result(req, { ok, output }) };
@@ -625,7 +625,7 @@ class UiConnection {
       case 'attachment.add':
         return d.addAttachment(params as UiParamsOf<'attachment.add'>);
       case 'attachment.remove':
-        return { ok: d.attachments.remove((params as UiParamsOf<'attachment.remove'>).attachment) };
+        return { ok: await d.trashItem((params as UiParamsOf<'attachment.remove'>).attachment) };
       case 'folder.add':
         try {
           return d.addFolder(params as UiParamsOf<'folder.add'>);
@@ -633,7 +633,10 @@ class UiConnection {
           throw new UiFailure(RpcErrorCode.REJECTED, (e as Error).message);
         }
       case 'folder.remove':
-        return { ok: d.folders.remove((params as UiParamsOf<'folder.remove'>).folder) };
+        return { ok: await d.trashItem((params as UiParamsOf<'folder.remove'>).folder) };
+      // Desfazer (H17): volta itens apagados pela UI, com o mesmo id, lugar e ligações.
+      case 'trash.restore':
+        return { restored: d.restoreItems((params as UiParamsOf<'trash.restore'>).ids) };
       case 'workspace.export':
         return d.exportWorkspace((params as UiParamsOf<'workspace.export'>).ws);
       case 'workspace.import': {

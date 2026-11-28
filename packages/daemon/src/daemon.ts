@@ -44,6 +44,7 @@ import {
   TemplateFile,
   attachmentDir,
   daemonInfoFile,
+  removeNoteFile,
   readCanvas,
   readWorkspaceIndex,
   runDir,
@@ -179,6 +180,22 @@ export interface AddClaudeCodeInput {
   /** Skills da biblioteca (F2): vão na pasta do agente, passada com `--add-dir`. */
   skills?: readonly string[];
 }
+
+/**
+ * Item apagado pela UI e guardado para desfazer (H17): tudo para recriar com o mesmo id, mais o
+ * lugar e as ligações que tinha.
+ */
+type TrashEntry = { id: string; layout: SavedRect | undefined; links: Array<[string, string]> } & (
+  | { kind: 'node'; input: UiParamsOf<'node.add'>; restore: { id: string; sessionId?: string; skills?: string[] } }
+  | { kind: 'note'; note: UiNote }
+  | { kind: 'portal'; portal: UiPortal }
+  | { kind: 'attachment'; attachment: UiAttachment }
+  | { kind: 'folder'; folder: UiFolder }
+);
+/** Quantos itens apagados dá para desfazer (os mais antigos saem de vez). */
+const TRASH_MAX = 30;
+/** Ordem de volta: o navegador antes da pasta dele. */
+const TRASH_ORDER = { portal: 0, folder: 1, note: 2, attachment: 3, node: 4 } as const;
 
 export class Daemon {
   readonly root: string;
@@ -1333,6 +1350,103 @@ export class Daemon {
     return { info, token };
   }
 
+  // ───────────────────────────── desfazer (H17)
+
+  #trash = new Map<string, TrashEntry>();
+
+  /**
+   * Apaga um item pela UI guardando o que precisa para voltar (o agente encerra o processo; a nota,
+   * o anexo e as imagens ficam no disco até a lixeira esquecer deles). Falso se o id não existe.
+   */
+  async trashItem(id: string): Promise<boolean> {
+    const base = { id, layout: this.#layout.get(id), links: this.directory.connections().filter(([a, b]) => a === id || b === id) };
+    let entry: TrashEntry | null = null;
+    const info = this.#nodes.get(id);
+    if (info) {
+      if (info.runtime && !info.proxy) {
+        entry = {
+          ...base,
+          kind: 'node',
+          input: { ws: info.ref.ws, preset: info.preset, name: info.ref.name, ...(info.cwd && { cwd: info.cwd }), ...(info.model && { model: info.model }) },
+          restore: { id, ...(info.sessionId && { sessionId: info.sessionId }), ...(info.skills?.length && { skills: [...info.skills] }) },
+        };
+      }
+      await this.removeNode(id);
+    } else if (this.notes.get(id)) {
+      entry = { ...base, kind: 'note', note: this.notes.get(id)! };
+      this.notes.forget(id);
+    } else if (this.portals.get(id)) {
+      entry = { ...base, kind: 'portal', portal: this.portals.get(id)! };
+      this.portals.remove(id);
+    } else if (this.attachments.get(id)) {
+      entry = { ...base, kind: 'attachment', attachment: this.attachments.get(id)! };
+      this.attachments.forget(id);
+    } else if (this.folders.get(id)) {
+      entry = { ...base, kind: 'folder', folder: this.folders.get(id)! };
+      this.folders.remove(id);
+    } else return false;
+    if (entry) {
+      this.#trash.delete(id);
+      this.#trash.set(id, entry);
+      while (this.#trash.size > TRASH_MAX) {
+        const [oldest, e] = this.#trash.entries().next().value as [string, TrashEntry];
+        this.#trash.delete(oldest);
+        this.#purge(e);
+      }
+    }
+    return true;
+  }
+
+  /** Volta itens apagados (mesmo id, lugar e ligações); devolve os que voltaram. */
+  restoreItems(ids: readonly string[]): string[] {
+    const entries = ids.map((id) => this.#trash.get(id)).filter((e): e is TrashEntry => !!e).sort((a, b) => TRASH_ORDER[a.kind] - TRASH_ORDER[b.kind]);
+    const back: TrashEntry[] = [];
+    for (const e of entries) {
+      try {
+        if (e.kind === 'node') this.addFromPreset(e.input, e.restore);
+        else if (e.kind === 'note') this.notes.revive(e.note);
+        else if (e.kind === 'portal') this.portals.revive(e.portal);
+        else if (e.kind === 'attachment') this.attachments.revive(e.attachment);
+        else this.folders.revive(e.folder);
+      } catch (err) {
+        console.error(`regented: não consegui desfazer ${e.id}:`, err);
+        continue;
+      }
+      this.#trash.delete(e.id);
+      back.push(e);
+    }
+    const rects: Record<string, SavedRect> = {};
+    for (const e of back) {
+      if (!e.layout) continue;
+      this.#layout.set(e.id, e.layout);
+      rects[e.id] = e.layout;
+    }
+    if (Object.keys(rects).length) for (const l of this.#layoutListeners) l(rects, null);
+    for (const e of back) {
+      for (const [a, b] of e.links) {
+        try {
+          if (this.#wsOf(a) && this.#wsOf(b) && !this.directory.connected(a, b)) this.connect(a, b);
+        } catch {
+          // a outra ponta sumiu
+        }
+      }
+    }
+    this.#scheduleSave();
+    return back.map((e) => e.id);
+  }
+
+  /** A lixeira esqueceu: apaga de vez os arquivos que tinham ficado para desfazer. */
+  #purge(e: TrashEntry): void {
+    try {
+      if (e.kind === 'note') {
+        removeNoteFile(this.root, e.note.ws, e.note.id);
+        for (const img of e.note.images) rmSync(attachmentDir(this.root, e.note.ws, img.id), { recursive: true, force: true });
+      } else if (e.kind === 'attachment') this.attachments.purge(e.attachment);
+    } catch (err) {
+      console.error(`regented: não consegui apagar ${e.id}:`, err);
+    }
+  }
+
   async stop(): Promise<void> {
     if (this.#timer) clearInterval(this.#timer);
     this.#timer = null;
@@ -1343,6 +1457,9 @@ export class Daemon {
       this.#saveNow();
     }
     this.#stopping = true;
+    // O que estava na lixeira não volta depois de fechar: apaga de vez.
+    for (const e of this.#trash.values()) this.#purge(e);
+    this.#trash.clear();
     this.remotes.closeAll('o Regente foi fechado');
     await this.shareHost.close();
     await this.#ui?.close();

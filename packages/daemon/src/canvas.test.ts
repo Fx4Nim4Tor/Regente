@@ -273,6 +273,45 @@ describe('anexos e portais (C4, C5)', () => {
     expect(second.daemon.connections()).toHaveLength(2);
   });
 
+  it('H17: apagar pela UI e desfazer volta tudo com o mesmo id, lugar, texto, arquivo e ligações', async () => {
+    root = mkdtempSync(join(tmpdir(), 'regente-desfazer-'));
+    const src = join(root, 'specs.txt');
+    writeFileSync(src, 'especificação');
+    const dl = join(root, 'dl');
+    mkdirSync(dl);
+    const { daemon: d } = await open();
+    const dev = d.addFromPreset({ preset: 'fake', name: 'Dev' });
+    const lider = d.addFromPreset({ preset: 'fake', name: 'Líder' });
+    const note = d.addNote({ x: 10, y: 20, title: 'Plano' });
+    d.notes.update(note.id, { text: '- revisar' }, null);
+    const a = d.addAttachment({ path: src, x: 400, y: 0 });
+    const portal = d.addPortal({ x: 0, y: 600, w: 800, h: 560, url: 'https://exemplo.dev/' });
+    const folder = d.addFolder({ portal: portal.id, path: dl, x: 900, y: 600 });
+    d.setLayout([{ node: dev.ref.node, x: 5, y: 6, w: 500, h: 300 }], null);
+    for (const x of [lider.ref.node, note.id, a.id]) d.connect(dev.ref.node, x);
+    const ids = [dev.ref.node, note.id, a.id, portal.id, folder.id];
+    const before = { layout: d.layout().nodes, links: d.connections().length };
+
+    for (const id of ids) expect(await d.trashItem(id)).toBe(true);
+    expect(d.node(dev.ref.node)).toBeUndefined();
+    expect(d.notes.get(note.id)).toBeUndefined();
+    expect(d.connections()).toEqual([]);
+    // O arquivo do anexo continua até a lixeira esquecer.
+    expect(existsSync(d.attachments.pathOf(a))).toBe(true);
+
+    expect(d.restoreItems(ids).sort()).toEqual([...ids].sort());
+    expect(d.node(dev.ref.node)?.ref.name).toBe('Dev');
+    expect(d.notes.get(note.id)?.text).toBe('- revisar');
+    expect(d.attachments.readText(d.attachments.get(a.id)!)).toBe('especificação');
+    expect(d.portals.get(portal.id)?.url).toBe('https://exemplo.dev/');
+    expect(d.folders.get(folder.id)?.portal).toBe(portal.id);
+    expect(d.connections()).toHaveLength(before.links);
+    for (const id of ids) expect(d.layout().nodes[id]).toEqual(before.layout[id]);
+    // Já voltou: não volta de novo; id desconhecido não faz nada.
+    expect(d.restoreItems(ids)).toEqual([]);
+    expect(await d.trashItem('o_00000000000000000000000000')).toBe(false);
+  });
+
   it('modelo não escreve anexo fora da pasta dele', () => {
     const base = { kind: 'regente-workspace', v: 1, name: 'X', color: 0, agents: [], notes: [], connections: [], drawings: [], viewport: null };
     expect(() => parseTemplate(JSON.stringify({ ...base, attachments: [{ ref: 'f1', name: '..\\..\\evil.txt', kind: 'text', data: '' }] }))).toThrow(/nome de arquivo inválido/);

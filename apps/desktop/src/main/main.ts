@@ -159,6 +159,53 @@ const desktopUserAgent = (ua: string) => (/iPhone|iPad|Android/.test(ua) ? app.u
 let supervisor: DaemonSupervisor | null = null;
 let win: BrowserWindow | null = null;
 
+/**
+ * Tela de abertura (H17): o ícone grande enquanto o daemon e o canvas carregam. A janela principal
+ * nasce escondida e aparece quando o canvas avisa `regente:ready` (ou depois de um tempo, se não
+ * avisar). Vai servir também para atualizações.
+ */
+let splash: BrowserWindow | null = null;
+const SPLASH_MAX_MS = 20_000;
+
+function createSplash(): void {
+  splash = new BrowserWindow({
+    width: 420,
+    height: 340,
+    frame: false,
+    resizable: false,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    skipTaskbar: true,
+    show: false,
+    center: true,
+    title: 'Regente',
+    icon: join(OUT, process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
+    backgroundColor: OVERLAY.light.color,
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+  });
+  splash.once('ready-to-show', () => splash?.show());
+  splash.on('closed', () => (splash = null));
+  void splash.loadFile(join(OUT, 'renderer', 'splash.html'));
+  (globalThis as { regenteSplash?: { shown: number; closed: number | null } }).regenteSplash = { shown: Date.now(), closed: null };
+  setTimeout(showMain, SPLASH_MAX_MS);
+}
+
+/** Passo atual na tela de abertura. */
+function splashStatus(text: string): void {
+  if (splash && !splash.isDestroyed()) void splash.webContents.executeJavaScript(`window.setStatus && window.setStatus(${JSON.stringify(text)})`).catch(() => {});
+}
+
+/** O canvas está pronto: mostra a janela principal e fecha a tela de abertura. */
+function showMain(): void {
+  if (win && !win.isDestroyed() && !win.isVisible()) win.show();
+  if (splash && !splash.isDestroyed()) {
+    splash.destroy();
+    const s = (globalThis as { regenteSplash?: { closed: number | null } }).regenteSplash;
+    if (s) s.closed = Date.now();
+  }
+}
+
 /** Só a página do próprio app (file://) fala com o processo principal. */
 function fromApp(e: IpcMainInvokeEvent): boolean {
   return e.senderFrame?.url.startsWith('file://') ?? false;
@@ -201,7 +248,7 @@ function createWindow(): void {
       relaunchDisplayName: 'Regente',
     });
   }
-  win.once('ready-to-show', () => win?.show());
+  // Só aparece quando o canvas avisa que está pronto (H17); até lá fica a tela de abertura.
   win.on('closed', () => (win = null));
   void win.loadFile(join(OUT, 'renderer', 'index.html'));
 }
@@ -558,7 +605,16 @@ if (!app.requestSingleInstanceLock()) {
       if (process.platform !== 'darwin') win.setTitleBarOverlay({ ...OVERLAY[theme], height: TITLE_H });
     });
 
+    // Tela de abertura (H17): a principal primeiro (escondida, já carregando), depois a de abertura.
+    // Testes (só em desenvolvimento): a tela de abertura fica um pouco mais, para ser conferida.
+    const holdSplash = process.env['REGENTE_DEV'] === '1' ? Number(process.env['REGENTE_TEST_SPLASH_MS'] || 0) : 0;
+    ipcMain.on('regente:ready', (e) => {
+      if (fromApp(e)) setTimeout(showMain, holdSplash);
+    });
     createWindow();
+    createSplash();
+    splashStatus('Iniciando o Regente…');
+    win?.webContents.once('did-finish-load', () => splashStatus('Abrindo os workspaces…'));
   });
 
   app.on('window-all-closed', () => app.quit());

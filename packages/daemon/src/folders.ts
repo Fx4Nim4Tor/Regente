@@ -82,6 +82,12 @@ export class FolderStore {
     return f;
   }
 
+  /** Volta uma pasta tirada (desfazer, H17), avisando a UI. */
+  revive(f: UiFolder): void {
+    this.#items.set(f.id, f);
+    this.#emit({ type: 'folder', folder: f });
+  }
+
   restore(f: UiFolder): void {
     this.#items.set(f.id, f);
   }

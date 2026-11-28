@@ -120,6 +120,14 @@ export class NoteStore {
     return true;
   }
 
+  /** Volta uma nota tirada (desfazer, H17): grava o texto e avisa, como uma nota nova. */
+  revive(note: UiNote): UiNote {
+    this.#notes.set(note.id, note);
+    this.#write(note);
+    this.#emit({ type: 'note', note });
+    return note;
+  }
+
   /** Tira a nota da memória sem apagar o arquivo (workspace removido: os arquivos ficam no disco). */
   forget(id: string): boolean {
     if (!this.#notes.delete(id)) return false;

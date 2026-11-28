@@ -36,6 +36,17 @@ afterEach(async () => {
 });
 
 /** Abre o app; com `reuse`, na mesma raiz de dados de antes (para testar reabrir). */
+/** A janela principal (a tela de abertura, H17, também é uma janela e pode abrir antes). */
+async function mainWindow(e: ElectronApplication): Promise<Page> {
+  const t0 = Date.now();
+  for (;;) {
+    const w = e.windows().find((p) => p.url().includes('index.html'));
+    if (w) return w;
+    if (Date.now() - t0 > 30_000) throw new Error('a janela principal não abriu');
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
 async function launch(reuse = false, extraEnv: Record<string, string> = {}): Promise<Page> {
   if (!reuse || !root) root = mkdtempSync(join(tmpdir(), 'regente-e2e-'));
   const env = { ...process.env, REGENTE_HOME: root, REGENTE_DEV: '1', ...extraEnv } as Record<string, string>;
@@ -44,7 +55,7 @@ async function launch(reuse = false, extraEnv: Record<string, string> = {}): Pro
   for (let attempt = 1; ; attempt++) {
     try {
       app = await electron.launch({ executablePath: ELECTRON, args: [APP], env });
-      const page = await app.firstWindow();
+      const page = await mainWindow(app);
       await page.locator('#conn[data-status="open"]').waitFor({ timeout: 30_000 });
       return page;
     } catch (e) {
@@ -901,6 +912,112 @@ describe('janela do Regente', () => {
     }
   });
 
+  it('H17: tela de abertura com o ícone grande e o passo atual; some quando o canvas está pronto', async () => {
+    await launch(false, { REGENTE_TEST_SPLASH_MS: '4000' });
+    const splash = app!.windows().find((p) => p.url().includes('splash.html'));
+    expect(splash).toBeDefined();
+    await expect.poll(() => splash!.locator('img').evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBeGreaterThan(0);
+    expect(await splash!.locator('h1').innerText()).toBe('Regente');
+    await expect.poll(() => splash!.locator('#status').innerText()).toBe('Abrindo os workspaces…');
+    await splash!.screenshot({ path: join(SHOTS, 'h17-abertura.png') });
+    // A principal ainda escondida; depois ela aparece e a de abertura fecha.
+    expect(await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('index.html'))?.isVisible())).toBe(false);
+    await expect.poll(() => app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), { timeout: 10_000 }).toBe(1);
+    expect(await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isVisible())).toBe(true);
+  });
+
+  it('H17: tela de abertura; Ctrl+Z volta itens movidos e apagados (nota com texto e ligação, agente no lugar)', async () => {
+    const page = await launch();
+    // A tela de abertura apareceu e já saiu; fica só a janela principal, visível.
+    const splash = await app!.evaluate(({ BrowserWindow }) => ({
+      s: (globalThis as { regenteSplash?: { shown: number; closed: number | null } }).regenteSplash ?? null,
+      windows: BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed()).length,
+      visible: BrowserWindow.getAllWindows()[0]?.isVisible(),
+    }));
+    expect(splash.s?.shown).toBeGreaterThan(0);
+    await expect.poll(() => app!.evaluate(() => (globalThis as { regenteSplash?: { closed: number | null } }).regenteSplash?.closed ?? null)).not.toBeNull();
+    expect(splash.visible).toBe(true);
+
+    await addNode(page, 'Dev', 'fakeagent');
+    await expect.poll(() => panel(page, 'Dev').getAttribute('data-state'), { timeout: 20_000 }).toBe('idle');
+    await page.click('button[aria-label="Nova nota"]');
+    await page.locator('.place-capture').click({ position: { x: 1150, y: 560 } });
+    const note = page.locator('.note');
+    await note.waitFor();
+    await note.locator('.note-text').fill('- não perder isto');
+    await page.waitForTimeout(600); // texto vai ao daemon
+
+    // Mover e desfazer.
+    const n0 = (await note.boundingBox())!;
+    const head = (await note.locator('.note-head').boundingBox())!;
+    await page.mouse.move(head.x + 30, head.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(head.x + 230, head.y + 158, { steps: 10 });
+    await page.mouse.up();
+    const n1 = (await note.boundingBox())!;
+    expect(n1.x - n0.x).toBeGreaterThan(150);
+    await page.mouse.click(40, 600); // foco fora da nota
+    await page.keyboard.press('Control+Z');
+    await expect.poll(async () => Math.round((await note.boundingBox())!.x - n0.x)).toBe(0);
+
+    // Liga o agente à nota, apaga a nota (Delete) e desfaz: volta com o texto, no lugar, ligada.
+    await settle(page);
+    const a = (await panel(page, 'Dev').locator('xpath=..').locator('.react-flow__handle-right').boundingBox())!;
+    const b = (await note.locator('.note-text').boundingBox())!;
+    for (let attempt = 0; attempt < 2 && (await page.locator('.react-flow__edge.link').count()) === 0; attempt++) {
+      await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 14 });
+      await page.waitForTimeout(200);
+      await page.mouse.up();
+      await page.waitForTimeout(500);
+    }
+    await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);
+    await note.locator('.note-head').click({ position: { x: 30, y: 8 } });
+    await page.mouse.click(40, 600);
+    await note.locator('.note-head').click({ position: { x: 30, y: 8 } });
+    await page.keyboard.press('Delete');
+    await page.click('#confirm-ok');
+    await expect.poll(() => page.locator('.note').count()).toBe(0);
+    expect(await page.locator('.react-flow__edge.link').count()).toBe(0);
+    await page.keyboard.press('Control+Z');
+    await expect.poll(() => page.locator('.note').count()).toBe(1);
+    await expect.poll(() => page.locator('.note .note-text').inputValue()).toBe('- não perder isto');
+    await expect.poll(async () => Math.round((await page.locator('.note').boundingBox())!.x - n0.x)).toBe(0);
+    await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);
+
+    // Apaga o agente pelo × e desfaz: volta no mesmo lugar, com o mesmo nome, e roda de novo.
+    const d0 = (await panel(page, 'Dev').boundingBox())!;
+    const k0 = (await page.locator('.note').boundingBox())!;
+    await panel(page, 'Dev').locator('.panel-stop').click();
+    await page.click('#confirm-ok');
+    await expect.poll(() => panel(page, 'Dev').count(), { timeout: 15_000 }).toBe(0);
+    await page.mouse.click(40, 600);
+    await page.keyboard.press('Control+Z');
+    await expect.poll(() => panel(page, 'Dev').count(), { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => panel(page, 'Dev').getAttribute('data-state'), { timeout: 20_000 }).toBe('idle');
+    // Volta no mesmo lugar e o canvas não se mexe (desfazer não reenquadra).
+    await page.waitForTimeout(500);
+    const d1 = (await panel(page, 'Dev').boundingBox())!;
+    const k1 = (await page.locator('.note').boundingBox())!;
+    expect(Math.abs(d1.x - d0.x)).toBeLessThan(2);
+    expect(Math.abs(d1.y - d0.y)).toBeLessThan(2);
+    expect(Math.abs(k1.x - k0.x)).toBeLessThan(2);
+    await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);
+
+    // Ctrl+Z dentro do terminal é do terminal: não desfaz nada no canvas.
+    const n2 = (await page.locator('.note').boundingBox())!;
+    const h2 = (await page.locator('.note .note-head').boundingBox())!;
+    await page.mouse.move(h2.x + 30, h2.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(h2.x + 130, h2.y + 8, { steps: 8 });
+    await page.mouse.up();
+    await term(page, 'Dev').click();
+    await page.keyboard.press('Control+Z');
+    await page.waitForTimeout(400);
+    expect(Math.round((await page.locator('.note').boundingBox())!.x - n2.x)).toBeGreaterThan(80);
+  });
+
   it('H10: print de um item: película com os itens acesos, editor com desenho, desfazer e Ctrl+C copia', async () => {
     // Listras pretas e brancas de 2px: num print borrado elas viram cinza (H16).
     const html = `<!doctype html><title>Painel</title><body style="margin:0;background:#16a34a"><h1 style="color:#fff">Controle de ponto</h1><div style="position:absolute;left:20px;top:70px;width:200px;height:20px;background:repeating-linear-gradient(90deg,#000 0 2px,#fff 2px 4px)"></div></body>`;
@@ -1689,7 +1806,7 @@ describe('C6: compartilhar ao vivo (duas janelas, mesma máquina)', () => {
     delete env['ELECTRON_RUN_AS_NODE'];
     const guestApp = await electron.launch({ executablePath: ELECTRON, args: [APP], env });
     try {
-      const guest = await guestApp.firstWindow();
+      const guest = await mainWindow(guestApp);
       await guest.locator('#conn[data-status="open"]').waitFor({ timeout: 30_000 });
       await guest.click('#rail-new');
       await guest.click('#ws-join');

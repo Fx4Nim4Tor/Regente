@@ -316,6 +316,8 @@ export const UiParams = {
   }),
   /** Tira a pasta do canvas (os arquivos ficam no disco). */
   'folder.remove': z.strictObject({ folder: FolderId }),
+  /** Desfazer (H17): volta itens apagados pela UI (agente, nota, navegador, anexo, pasta). */
+  'trash.restore': z.strictObject({ ids: z.array(LayoutTarget).min(1).max(200) }),
   /** Compartilhar (C6): convite novo para o workspace (abre o servidor na primeira vez). */
   'share.invite': z.strictObject({ ws: WorkspaceId, role: ShareRole }),
   /** Para de compartilhar: fecha a porta e derruba todos os convidados. */

@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld('regente', {
   connection: (): Promise<{ url: string; token: string }> => ipcRenderer.invoke('regente:connection'),
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke('regente:pick-folder'),
   setTheme: (theme: 'light' | 'dark'): void => ipcRenderer.send('regente:theme', theme),
+  /** O canvas está pronto: some a tela de abertura e aparece a janela (H17). */
+  ready: (): void => ipcRenderer.send('regente:ready'),
   /** Modelo de workspace (C3): salvar devolve o caminho escolhido (nulo se cancelou). */
   saveTemplate: (name: string, text: string): Promise<string | null> => ipcRenderer.invoke('regente:save-template', name, text),
   openTemplate: (): Promise<{ name: string; text: string } | null> => ipcRenderer.invoke('regente:open-template'),

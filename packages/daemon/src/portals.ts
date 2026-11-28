@@ -59,6 +59,12 @@ export class PortalStore {
     return portal;
   }
 
+  /** Volta um portal tirado (desfazer, H17), avisando a UI. */
+  revive(portal: UiPortal): void {
+    this.#portals.set(portal.id, portal);
+    this.#emit({ type: 'portal', portal });
+  }
+
   /** Recria um portal salvo (sem avisar: o daemon está subindo). */
   restore(portal: UiPortal): void {
     this.#portals.set(portal.id, portal);

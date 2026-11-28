@@ -39,6 +39,7 @@ import { attachFiles, expectPortal, takeAttachment, takeNote, takePortal, takeTe
 import { AttachmentNode, type AttachmentFlowNode } from './AttachmentNode.tsx';
 import { FolderNode, type FolderFlowNode } from './FolderNode.tsx';
 import { onDownloadFolder } from './portal-store.ts';
+import { noteRemovedExtras, popStep, pushStep, setLocator, type Rect } from './undo-store.ts';
 import { PORTAL_H, PORTAL_W, PortalNode, type PortalFlowNode } from './PortalNode.tsx';
 import { runAndroid } from './AndroidNode.tsx';
 import { setTool, useTool } from './tool-store.ts';
@@ -113,6 +114,16 @@ function readRail(): boolean {
   }
 }
 
+/** Lugar de itens que o Ctrl+Z trouxe de volta (H17): usado quando o item reaparece. */
+const pendingRects = new Map<string, Rect>();
+/** Agentes voltando pelo Ctrl+Z: o canvas não se reenquadra por eles (fica onde você estava). */
+let undoAgents = 0;
+function takePending(id: string): Rect | undefined {
+  const r = pendingRects.get(id);
+  if (r) pendingRects.delete(id);
+  return r;
+}
+
 /** Atalho fora de campos de texto e terminais. */
 const typing = (e: KeyboardEvent) => !!(e.target as Element).closest?.('input, textarea, select, [contenteditable="true"], .xterm');
 
@@ -167,7 +178,7 @@ function Shell() {
         };
         if (was?.type === 'terminal') return { ...was, hidden, selected: !hidden && !!was.selected, data };
         // Lugar escolhido no modo "posicionar" (C2), senão o salvo, senão a próxima vaga.
-        const r = takeTerminal(node.ws, node.name) ?? s.layout?.nodes[node.id];
+        const r = takePending(node.id) ?? takeTerminal(node.ws, node.name) ?? s.layout?.nodes[node.id];
         return r
           ? { id: node.id, type: 'terminal', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data }
           : { id: node.id, type: 'terminal', hidden, position: slot(i), width: NODE_W, height: NODE_H, data };
@@ -176,7 +187,7 @@ function Shell() {
         const hidden = note.ws !== active;
         const was = old.get(note.id);
         if (was?.type === 'note') return { ...was, hidden, selected: !hidden && !!was.selected, data: { note } };
-        const r = s.layout?.nodes[note.id] ?? takeNote(note.ws);
+        const r = takePending(note.id) ?? s.layout?.nodes[note.id] ?? takeNote(note.ws);
         if (r) return { id: note.id, type: 'note', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data: { note } };
         const c = rf.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
         return { id: note.id, type: 'note', hidden, position: { x: Math.round(c.x - NOTE_W / 2), y: Math.round(c.y - NOTE_H / 2) }, width: NOTE_W, height: NOTE_H, data: { note } };
@@ -187,7 +198,7 @@ function Shell() {
         const was = old.get(portal.id);
         const data = { portal, downloads: s.folders.find((f) => f.portal === portal.id)?.path };
         if (was?.type === 'portal') return { ...was, hidden, selected: !hidden && !!was.selected, data };
-        const r = s.layout?.nodes[portal.id] ?? takePortal(portal.ws) ?? { x: 120, y: 120, w: PORTAL_W, h: PORTAL_H };
+        const r = takePending(portal.id) ?? s.layout?.nodes[portal.id] ?? takePortal(portal.ws) ?? { x: 120, y: 120, w: PORTAL_W, h: PORTAL_H };
         return { id: portal.id, type: 'portal', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data };
       });
       const folders = s.folders.map((folder): FolderFlowNode => {
@@ -201,6 +212,7 @@ function Shell() {
         const prev = folder.portal ? [...old.values()].find((n) => n.type === 'folder' && n.data.folder.portal === folder.portal) : undefined;
         const host = folder.portal ? portals.find((p) => p.id === folder.portal) : undefined;
         const r =
+          takePending(folder.id) ??
           s.layout?.nodes[folder.id] ??
           (prev && { x: prev.position.x, y: prev.position.y, w: prev.width ?? FOLDER_W, h: prev.height ?? FOLDER_H }) ??
           (host && { x: Math.round(host.position.x + (host.width ?? PORTAL_W) + 40), y: Math.round(host.position.y), w: FOLDER_W, h: FOLDER_H }) ?? { x: 120, y: 120, w: FOLDER_W, h: FOLDER_H };
@@ -211,7 +223,7 @@ function Shell() {
         const was = old.get(attachment.id);
         if (was?.type === 'attachment') return { ...was, hidden, selected: !hidden && !!was.selected, data: { attachment } };
         const size = ATTACHMENT_SIZE[attachment.kind];
-        const r = s.layout?.nodes[attachment.id] ?? { ...(takeAttachment(attachment.ws) ?? { x: 120, y: 120 }), ...size };
+        const r = takePending(attachment.id) ?? s.layout?.nodes[attachment.id] ?? { ...(takeAttachment(attachment.ws) ?? { x: 120, y: 120 }), ...size };
         return { id: attachment.id, type: 'attachment', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data: { attachment } };
       });
       return [...terms, ...notes, ...portals, ...files, ...folders];
@@ -308,6 +320,36 @@ function Shell() {
     dirty.current.add(ws);
     setByWs((m) => ({ ...m, [ws]: fn(m[ws] ?? []) }));
   }, []);
+  // ───────── desfazer (H17)
+  const drawingsNow = useRef(drawings);
+  drawingsNow.current = drawings;
+  const nodesNow = useRef<CanvasNode[]>([]);
+  nodesNow.current = flowNodes;
+  /** Onde cada item do workspace aberto está agora, e os desenhos. */
+  const snapshot = useCallback(() => {
+    const rects: Record<string, Rect> = {};
+    for (const n of nodesNow.current) if (onStage(n)) rects[n.id] = { x: n.position.x, y: n.position.y, w: n.width ?? NODE_W, h: n.height ?? NODE_H };
+    return { rects, drawings: drawingsNow.current };
+  }, []);
+  /** Guarda o passo se algo mudou desde a foto. */
+  const commitMove = useCallback(
+    (before: { rects: Record<string, Rect>; drawings: UiDrawing[] }) => {
+      const ws = activeRef.current;
+      if (!ws) return;
+      const now = snapshot();
+      const rects: Record<string, Rect> = {};
+      for (const [id, r] of Object.entries(before.rects)) {
+        const c = now.rects[id];
+        if (c && (c.x !== r.x || c.y !== r.y || c.w !== r.w || c.h !== r.h)) rects[id] = r;
+      }
+      const drew = now.drawings !== before.drawings;
+      if (!Object.keys(rects).length && !drew) return;
+      pushStep(ws, { kind: 'move', rects, ...(drew && { drawings: before.drawings }) });
+    },
+    [snapshot],
+  );
+  const gesture = useRef<{ rects: Record<string, Rect>; drawings: UiDrawing[] } | null>(null);
+
   useEffect(() => {
     if (dirty.current.size === 0) return undefined;
     const t = setTimeout(() => {
@@ -383,6 +425,7 @@ function Shell() {
     const ids = keep ? picked : new Set([hit]);
     const nodeIds = new Set(keep ? rf.getNodes().filter((n) => n.selected && onStage(n)).map((n) => n.id) : []);
     let last = f;
+    const before = snapshot();
     const move = (ev: PointerEvent) => {
       const g = at(ev);
       const dx = g.x - last.x;
@@ -393,6 +436,7 @@ function Shell() {
       if (nodeIds.size) setFlowNodes((ns) => ns.map((n) => (nodeIds.has(n.id) ? { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } } : n)));
     };
     const up = () => {
+      commitMove(before);
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
@@ -437,6 +481,9 @@ function Shell() {
         if (!chosen.some((n) => n.id === a || n.id === b)) session.request('connection.remove', { a, b }).catch((err: Error) => session.say(`não consegui desligar: ${err.message}`));
       }
       const gone = pickedRef.current;
+      // Entra no mesmo passo de desfazer que os itens apagados (H17).
+      const loose = links.map((id) => id.split('|') as [string, string]).filter(([a, b]) => !chosen.some((n) => n.id === a || n.id === b));
+      if (activeRef.current && (gone.size || loose.length)) noteRemovedExtras(activeRef.current, { ...(gone.size && { drawings: drawingsNow.current }), links: loose });
       if (gone.size) setDrawings((list) => list.filter((d) => !gone.has(d.id)));
       clearPicks();
     };
@@ -513,6 +560,10 @@ function Shell() {
     }
     seen.current = { ws: active, count };
     if (count <= prev.count) return undefined;
+    if (undoAgents > 0) {
+      undoAgents = Math.max(0, undoAgents - (count - prev.count));
+      return undefined;
+    }
     const t = fitSoon();
     return () => clearTimeout(t);
   }, [active, visibleNodes.length, s.notes, rf, sendLayout, fitSoon, clearPicks]);
@@ -526,6 +577,15 @@ function Shell() {
     (changes: NodeChange<CanvasNode>[]) => {
       const st = store.getState();
       if (!st.userSelectionActive && !st.multiSelectionActive && changes.some((c) => c.type === 'select' && c.selected)) clearPicks();
+      // Desfazer (H17): foto de onde tudo estava no começo de um arrasto/redimensionar; o passo entra no fim.
+      const going = changes.some((c) => (c.type === 'position' && c.dragging) || (c.type === 'dimensions' && c.resizing));
+      const ending = changes.some((c) => (c.type === 'position' && c.dragging === false) || (c.type === 'dimensions' && c.resizing === false));
+      if (going && !gesture.current) gesture.current = snapshot();
+      if (ending && gesture.current) {
+        const before = gesture.current;
+        gesture.current = null;
+        setTimeout(() => commitMove(before), 0);
+      }
       const pos = changes.find((c) => c.type === 'position' && c.position);
       if (pos?.type === 'position' && pos.position) {
         const node = flowRef.current.find((n) => n.id === pos.id);
@@ -541,7 +601,7 @@ function Shell() {
       }
       setFlowNodes((ns) => applyNodeChanges(changes, ns));
     },
-    [store, clearPicks, setDrawings],
+    [store, clearPicks, setDrawings, snapshot, commitMove],
   );
   // Clique num terminal: seleciona só ele; com Ctrl/Shift, soma (ou tira) da seleção.
   const focus = useCallback(
@@ -559,6 +619,8 @@ function Shell() {
 
   // Organizar: grade dos nós do workspace aberto, depois enquadra.
   const organize = useCallback(() => {
+    const before = snapshot();
+    setTimeout(() => commitMove(before), 0);
     const vis = rf.getNodes().filter(onStage);
     const pos = arrange(
       vis.map((n) => ({ id: n.id, kind: n.type === 'note' ? 'note' : 'terminal', x: n.position.x, y: n.position.y, w: n.width ?? NODE_W, h: n.height ?? NODE_H })),
@@ -566,7 +628,7 @@ function Shell() {
     );
     setFlowNodes((ns) => ns.map((n) => (pos.has(n.id) ? { ...n, position: pos.get(n.id)! } : n)));
     fitSoon();
-  }, [rf, s.connections, fitSoon]);
+  }, [rf, s.connections, fitSoon, snapshot, commitMove]);
 
   // Botão apertado fora de um navegador (redimensionar, arrastar nó, seleção): as páginas deixam de
   // receber o mouse até soltar (H7). O <webview> é outro processo; com o cursor sobre ele a janela
@@ -600,6 +662,57 @@ function Shell() {
       }),
     [rf],
   );
+
+  // Tela de abertura (H17): quando o canvas recebeu o estado e desenhou, a janela aparece.
+  const shown = useRef(false);
+  useEffect(() => {
+    if (shown.current || s.status !== 'open' || !active) return;
+    shown.current = true;
+    requestAnimationFrame(() => requestAnimationFrame(() => window.regente.ready?.()));
+  }, [s.status, active]);
+
+  // Desfazer (H17): onde cada item está, para a remoção voltar no mesmo lugar.
+  useEffect(() => {
+    setLocator((id) => {
+      const n = rf.getNode(id);
+      const ws = activeRef.current;
+      return n && ws ? { ws, rect: { x: n.position.x, y: n.position.y, w: n.width ?? NODE_W, h: n.height ?? NODE_H } } : null;
+    });
+    return () => setLocator(null);
+  }, [rf]);
+  // Ctrl+Z: volta o último movimento ou a última remoção deste workspace (fora de campos e terminais).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return;
+      if (e.defaultPrevented || typing(e) || readOnlyRef.current) return;
+      const ws = activeRef.current;
+      const step = ws ? popStep(ws) : undefined;
+      if (!step) return;
+      e.preventDefault();
+      clearPicks();
+      if (step.drawings) setDrawings(() => step.drawings!);
+      if (step.kind === 'move') {
+        setFlowNodes((ns) => ns.map((n) => {
+          const r = step.rects[n.id];
+          return r ? { ...n, position: { x: r.x, y: r.y }, width: r.w, height: r.h } : n;
+        }));
+        return;
+      }
+      for (const [id, r] of Object.entries(step.rects)) pendingRects.set(id, r);
+      undoAgents += step.ids.filter((id) => id.startsWith('n_')).length;
+      const relink = () => {
+        for (const [a, b] of step.links) session.request('connection.add', { a, b }).catch(() => {});
+      };
+      if (step.ids.length) {
+        session
+          .request('trash.restore', { ids: step.ids })
+          .then(relink)
+          .catch((err: Error) => session.say(`não consegui desfazer: ${err.message}`));
+      } else relink();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [clearPicks, setDrawings]);
 
   // Shift+1: enquadrar tudo (como nos editores de canvas).
   useEffect(() => {

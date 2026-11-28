@@ -123,6 +123,17 @@ export class AttachmentStore {
     return true;
   }
 
+  /** Volta um anexo tirado (desfazer, H17): o arquivo continuou na pasta dele. */
+  revive(a: UiAttachment): void {
+    this.#items.set(a.id, a);
+    this.#emit({ type: 'attachment', attachment: a });
+  }
+
+  /** Apaga de vez a cópia de um anexo já tirado da memória (a lixeira esqueceu dele). */
+  purge(a: UiAttachment): void {
+    rmSync(attachmentDir(this.#root, a.ws, a.id), { recursive: true, force: true });
+  }
+
   /** Tira da memória sem apagar o arquivo (workspace removido: os arquivos ficam no disco). */
   forget(id: string): boolean {
     if (!this.#items.delete(id)) return false;

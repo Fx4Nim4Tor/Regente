@@ -9,7 +9,11 @@
 import { useSyncExternalStore } from 'react';
 import type { PortalCommand, PresenceView, ShareStatus, UiAttachment, UiConnection, UiFolder, UiDrawing, UiHelloResult, UiLayout, UiRect, UiNode, UiNote, UiNotification, UiPortal, UiPreset, UiSubscribeResult, UiWorkspace } from '@regente/protocol';
 import { UiClient, type ClientStatus, type Connection, type SocketLike } from '../shared/client.ts';
+import { noteRemoval } from './undo-store.ts';
 import { MessageLog, type MessageView } from '../shared/model.ts';
+
+/** Método de remoção → campo do id (o que o Ctrl+Z pode trazer de volta, H17). */
+const REMOVALS: Record<string, string> = { 'node.remove': 'node', 'note.remove': 'note', 'portal.remove': 'portal', 'attachment.remove': 'attachment', 'folder.remove': 'folder' };
 
 /** RAM, núcleos e vídeo de um aparelho Android (F1). */
 export interface AndroidPerf {
@@ -69,6 +73,7 @@ declare global {
       connection(): Promise<Connection>;
       pickFolder(): Promise<string | null>;
       setTheme(theme: 'light' | 'dark'): void;
+      ready(): void;
       saveTemplate(name: string, text: string): Promise<string | null>;
       openTemplate(): Promise<{ name: string; text: string } | null>;
       capturePortal(id: number): Promise<string>;
@@ -214,6 +219,9 @@ class Session {
   }
 
   request(method: string, params: Record<string, unknown>): Promise<unknown> {
+    // Remoções pela UI entram no desfazer (H17): o daemon guarda o item para voltar.
+    const removed = REMOVALS[method];
+    if (removed && typeof params[removed] === 'string') noteRemoval(params[removed]);
     return this.#client.request(method, params);
   }
 
