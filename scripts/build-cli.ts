@@ -11,7 +11,8 @@
  * verdade fica para o empacotamento (tarefa 10 / M5).
  */
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -24,6 +25,17 @@ const BLOB = join(OUT, 'sea-prep.blob');
 const EXE = join(OUT, process.platform === 'win32' ? 'regente.exe' : 'regente');
 const FUSE = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2';
 
+// O executável de antes (H23): o cache de código do SEA muda a cada geração, então, com o mesmo
+// código, o executável anterior é reaproveitado e a atualização automática não baixa 90 MB à toa.
+const STAMP = join(OUT, 'bundle.sha256');
+const KEEP = join(dirname(OUT), 'regente-cli-anterior');
+const had = existsSync(EXE) && existsSync(STAMP);
+rmSync(KEEP, { recursive: true, force: true });
+if (had) {
+  mkdirSync(KEEP, { recursive: true });
+  renameSync(EXE, join(KEEP, 'exe'));
+  renameSync(STAMP, join(KEEP, 'sha'));
+}
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
 
@@ -38,6 +50,17 @@ await build({
   legalComments: 'none',
   logLevel: 'warning',
 });
+
+const bundleSha = createHash('sha256').update(readFileSync(BUNDLE)).update(process.version).digest('hex');
+const reuse = had && readFileSync(join(KEEP, 'sha'), 'utf8') === bundleSha;
+if (reuse) {
+  renameSync(join(KEEP, 'exe'), EXE);
+  writeFileSync(STAMP, bundleSha);
+  rmSync(KEEP, { recursive: true, force: true });
+  console.warn(`ok: ${EXE} (o mesmo de antes: o código da CLI não mudou)`);
+  process.exit(0);
+}
+rmSync(KEEP, { recursive: true, force: true });
 
 const seaConfig = join(OUT, 'sea-config.json');
 writeFileSync(
@@ -54,6 +77,7 @@ await inject(EXE, 'NODE_SEA_BLOB', readFileSync(BLOB), {
 });
 if (process.platform === 'darwin') execFileSync('codesign', ['--sign', '-', EXE]);
 
+writeFileSync(STAMP, bundleSha);
 const version = execFileSync(EXE, ['--version'], { encoding: 'utf8' }).trim();
 const mb = (statSync(EXE).size / 1024 / 1024).toFixed(1);
 console.warn(`ok: ${EXE} (${mb} MB) → ${version}`);
