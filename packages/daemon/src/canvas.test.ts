@@ -539,3 +539,27 @@ describe('automações (H21)', () => {
     expect(e.connections()).toHaveLength(2);
   });
 });
+
+describe('apps de criação (H25)', () => {
+  it('o item volta ao reabrir, com o lugar, o projeto e a ligação ao agente', async () => {
+    root = mkdtempSync(join(tmpdir(), 'regente-craft-'));
+    // Um FilmCraft "instalado" (o instalador grava isto depois de conferir o zip).
+    const dir = join(root, 'apps', 'filmcraft', '0.20.1');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'filmcraft.exe'), '');
+    writeFileSync(join(root, 'apps', 'filmcraft', 'current.json'), JSON.stringify({ app: 'filmcraft', version: '0.20.1', dir, installedAt: '2026-11-28' }));
+    const first = await open();
+    const d = first.daemon;
+    const dev = d.addFromPreset({ preset: 'fake', name: 'Editor' }).ref;
+    const c = d.addCraft({ app: 'filmcraft', x: 40, y: 50 });
+    expect(() => d.connect(c.id, d.addNote({ x: 0, y: 0, title: 'N' }).id)).toThrow(/só a agentes/);
+    d.connect(c.id, dev.node);
+    d.crafts.update(c.id, { project: 'C:/v/corte.fcproj' });
+    await close(d);
+
+    const e = (await open()).daemon;
+    expect(e.crafts.ui(c.id)).toMatchObject({ app: 'filmcraft', project: 'C:/v/corte.fcproj', running: false, starting: false, error: null });
+    expect(e.layout().nodes[c.id]).toMatchObject({ x: 40, y: 50, w: 360, h: 280 });
+    expect(e.connections()).toHaveLength(1);
+  });
+});

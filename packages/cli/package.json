@@ -8,11 +8,11 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@regente/adapters": "workspace:*",
     "@regente/protocol": "workspace:*",
     "@regente/storage": "workspace:*"
   },
   "devDependencies": {
-    "@regente/adapters": "workspace:*",
     "@regente/daemon": "workspace:*",
     "@regente/testkit": "workspace:*"
   }

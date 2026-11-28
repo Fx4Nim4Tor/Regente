@@ -47,6 +47,8 @@ export interface CodexArgsOptions {
   model?: string | undefined;
   /** Sessão para retomar (`thread-id` que o notify mandou). */
   resume?: string | undefined;
+  /** H25: o MCP do Regente (`regente mcp`) e as variáveis que ele precisa herdar. */
+  mcp?: { command: string; args: readonly string[]; envVars: readonly string[] } | undefined;
 }
 
 export function codexArgs(o: CodexArgsOptions): string[] {
@@ -63,6 +65,19 @@ export function codexArgs(o: CodexArgsOptions): string[] {
     `developer_instructions=${tomlString(o.instructions)}`,
     '-c',
     `notify=[${o.notify.map(tomlString).join(',')}]`,
+    // H25: o MCP do Regente (apps de criação ligados), com o que ele precisa para falar com o daemon.
+    ...(o.mcp
+      ? [
+          '-c',
+          `mcp_servers.regente.command=${tomlString(o.mcp.command)}`,
+          '-c',
+          `mcp_servers.regente.args=[${o.mcp.args.map(tomlString).join(',')}]`,
+          '-c',
+          `mcp_servers.regente.env_vars=[${o.mcp.envVars.map(tomlString).join(',')}]`,
+          '-c',
+          'mcp_servers.regente.tool_timeout_sec=1800',
+        ]
+      : []),
   ];
 }
 

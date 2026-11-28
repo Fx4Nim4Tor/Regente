@@ -15,6 +15,7 @@ export const ID_PREFIXES = {
   attachment: 'f_',
   folder: 'd_',
   automation: 'u_',
+  craft: 'k_',
 } as const;
 
 export type IdKind = keyof typeof ID_PREFIXES;
@@ -79,6 +80,7 @@ export const PortalId = idSchema('portal');
 export const AttachmentId = idSchema('attachment');
 export const FolderId = idSchema('folder');
 export const AutomationId = idSchema('automation');
+export const CraftId = idSchema('craft');
 
 /** Título de nota: curto, sem caracteres de controle (aparece em `regente note list`). */
 export const NoteTitle = z.string().trim().min(1).max(60).regex(/^[^p{Cc}p{Cf}]+$/u, 'título com caractere proibido');

@@ -36,10 +36,11 @@ import { ScreenshotTool } from './Screenshot.tsx';
 import { FloatingEdge } from './Links.tsx';
 import { NoteNode, type NoteFlowNode } from './NoteNode.tsx';
 import { PlaceCapture } from './Placement.tsx';
-import { attachFiles, expectPortal, takeAttachment, takeAutomation, takeNote, takePortal, takeTerminal } from './placement-store.ts';
+import { attachFiles, expectPortal, takeAttachment, takeAutomation, takeCraft, takeNote, takePortal, takeTerminal } from './placement-store.ts';
 import { AttachmentNode, type AttachmentFlowNode } from './AttachmentNode.tsx';
 import { FolderNode, type FolderFlowNode } from './FolderNode.tsx';
 import { AUTOMATION_H, AUTOMATION_W, AutomationNode, type AutomationFlowNode } from './AutomationNode.tsx';
+import { CRAFT_H, CRAFT_W, CraftNode, type CraftFlowNode } from './CraftNode.tsx';
 import { onDownloadFolder } from './portal-store.ts';
 import { noteRemovedExtras, popStep, pushStep, setLocator, type Rect, type UndoLink } from './undo-store.ts';
 import { PORTAL_H, PORTAL_W, PortalNode, type PortalFlowNode } from './PortalNode.tsx';
@@ -59,10 +60,10 @@ import { SkillsSidebar } from './SkillsSidebar.tsx';
 import { MdPanel } from './MdPanel.tsx';
 import { toggleSkills, useSkills } from './skills-store.ts';
 
-const nodeTypes = { terminal: TerminalNode, note: NoteNode, portal: PortalNode, attachment: AttachmentNode, folder: FolderNode, automation: AutomationNode };
+const nodeTypes = { terminal: TerminalNode, note: NoteNode, portal: PortalNode, attachment: AttachmentNode, folder: FolderNode, automation: AutomationNode, craft: CraftNode };
 const edgeTypes = { floating: FloatingEdge };
 
-type CanvasNode = TermFlowNode | NoteFlowNode | PortalFlowNode | AttachmentFlowNode | FolderFlowNode | AutomationFlowNode;
+type CanvasNode = TermFlowNode | NoteFlowNode | PortalFlowNode | AttachmentFlowNode | FolderFlowNode | AutomationFlowNode | CraftFlowNode;
 const NOTE_W = 280;
 /** Pasta de downloads nova (o daemon usa o mesmo). */
 const FOLDER_W = 300;
@@ -242,9 +243,20 @@ function Shell() {
         const r = takePending(automation.id) ?? s.layout?.nodes[automation.id] ?? takeAutomation(automation.ws) ?? { x: 120, y: 120, w: AUTOMATION_W, h: AUTOMATION_H };
         return { id: automation.id, type: 'automation', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data };
       });
-      return [...terms, ...notes, ...portals, ...files, ...folders, ...automations];
+      // H25: apps de criação, com os agentes ligados e a versão instalada.
+      const crafts = s.crafts.map((craft): CraftFlowNode => {
+        const hidden = craft.ws !== active;
+        const was = old.get(craft.id);
+        const linked = s.connections.flatMap((c) => (c.a === craft.id ? [c.b] : c.b === craft.id ? [c.a] : []));
+        const agents = s.nodes.filter((n) => linked.includes(n.id)).map((n) => ({ id: n.id, name: n.name }));
+        const data = { craft, agents, version: s.craftCatalog.find((e) => e.app === craft.app)?.installed ?? null };
+        if (was?.type === 'craft') return { ...was, hidden, selected: !hidden && !!was.selected, data };
+        const r = takePending(craft.id) ?? s.layout?.nodes[craft.id] ?? takeCraft(craft.ws) ?? { x: 120, y: 120, w: CRAFT_W, h: CRAFT_H };
+        return { id: craft.id, type: 'craft', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data };
+      });
+      return [...terms, ...notes, ...portals, ...files, ...folders, ...automations, ...crafts];
     });
-  }, [s.nodes, s.notes, s.portals, s.attachments, s.folders, s.automations, s.connections, s.layout, s.shares, wsById, active, rf]);
+  }, [s.nodes, s.notes, s.portals, s.attachments, s.folders, s.automations, s.crafts, s.craftCatalog, s.connections, s.layout, s.shares, wsById, active, rf]);
 
   // Aparelhos Android em uso (E1): os que nenhum nó usa (em nenhum workspace) desligam sozinhos depois de um tempo.
   const avdsInUse = [...new Set(s.portals.filter((p) => p.device === 'android' && p.avd && !wsById.get(p.ws)?.remote).map((p) => p.avd!))].sort().join('\n');
@@ -475,6 +487,7 @@ function Shell() {
         const files = chosen.filter((n): n is AttachmentFlowNode => n.type === 'attachment');
         const dirs = chosen.filter((n): n is FolderFlowNode => n.type === 'folder');
         const autos = chosen.filter((n): n is AutomationFlowNode => n.type === 'automation');
+        const crafts = chosen.filter((n): n is CraftFlowNode => n.type === 'craft');
         const what = [
           terms.length && `${terms.length} ${terms.length === 1 ? 'agente' : 'agentes'} (o processo será encerrado)`,
           notes.length && `${notes.length} ${notes.length === 1 ? 'nota' : 'notas'}`,
@@ -482,6 +495,7 @@ function Shell() {
           files.length && `${files.length} ${files.length === 1 ? 'anexo' : 'anexos'}`,
           dirs.length && `${dirs.length} ${dirs.length === 1 ? 'pasta' : 'pastas'} do canvas (os arquivos ficam no computador)`,
           autos.length && `${autos.length} ${autos.length === 1 ? 'automação' : 'automações'}`,
+          crafts.length && `${crafts.length} ${crafts.length === 1 ? 'app de criação' : 'apps de criação'} (aberto, fecha)`,
           links.length && `${links.length} ${links.length === 1 ? 'ligação' : 'ligações'}`,
         ]
           .filter(Boolean)
@@ -492,6 +506,7 @@ function Shell() {
         for (const f of files) session.request('attachment.remove', { attachment: f.id }).catch((err: Error) => session.say(`não consegui remover o anexo: ${err.message}`));
         for (const d of dirs) session.request('folder.remove', { folder: d.id }).catch((err: Error) => session.say(`não consegui tirar a pasta: ${err.message}`));
         for (const x of autos) session.request('automation.remove', { automation: x.id }).catch((err: Error) => session.say(`não consegui apagar a automação: ${err.message}`));
+        for (const x of crafts) session.request('craft.remove', { craft: x.id }).catch((err: Error) => session.say(`não consegui tirar o app: ${err.message}`));
         for (const p of portals) session.request('portal.remove', { portal: p.id }).catch((err: Error) => session.say(`não consegui fechar o navegador: ${err.message}`));
       }
       for (const id of links) {

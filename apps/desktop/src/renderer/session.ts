@@ -7,13 +7,13 @@
  * se ligar; sem isso a primeira tela do agente se perderia.
  */
 import { useSyncExternalStore } from 'react';
-import type { PortalCommand, PresenceView, ShareStatus, UiAttachment, UiAutomation, UiConnection, UiFolder, UiDrawing, UiHelloResult, UiLayout, UiRect, UiNode, UiNote, UiNotification, UiPortal, UiPreset, UiSubscribeResult, UiWorkspace } from '@regente/protocol';
+import type { PortalCommand, PresenceView, ShareStatus, UiAttachment, UiAutomation, UiConnection, UiCraft, UiCraftCatalogEntry, UiFolder, UiDrawing, UiHelloResult, UiLayout, UiRect, UiNode, UiNote, UiNotification, UiPortal, UiPreset, UiSubscribeResult, UiWorkspace } from '@regente/protocol';
 import { UiClient, type ClientStatus, type Connection, type SocketLike } from '../shared/client.ts';
 import { noteRemoval } from './undo-store.ts';
 import { MessageLog, type MessageView } from '../shared/model.ts';
 
 /** Método de remoção → campo do id (o que o Ctrl+Z pode trazer de volta, H17). */
-const REMOVALS: Record<string, string> = { 'node.remove': 'node', 'note.remove': 'note', 'portal.remove': 'portal', 'attachment.remove': 'attachment', 'folder.remove': 'folder', 'automation.remove': 'automation' };
+const REMOVALS: Record<string, string> = { 'node.remove': 'node', 'note.remove': 'note', 'portal.remove': 'portal', 'attachment.remove': 'attachment', 'folder.remove': 'folder', 'automation.remove': 'automation', 'craft.remove': 'craft' };
 
 /** RAM, núcleos e vídeo de um aparelho Android (F1). */
 export interface AndroidPerf {
@@ -139,6 +139,9 @@ export interface SessionState {
   folders: UiFolder[];
   /** H21. */
   automations: UiAutomation[];
+  /** H25: apps de criação no canvas e o catálogo. */
+  crafts: UiCraft[];
+  craftCatalog: UiCraftCatalogEntry[];
   /** Desenhos por workspace, como vieram na assinatura (depois, só a janela os muda). */
   drawings: Record<string, UiDrawing[]>;
   workspaces: UiWorkspace[];
@@ -183,6 +186,8 @@ class Session {
     attachments: [],
     folders: [],
     automations: [],
+    crafts: [],
+    craftCatalog: [],
     drawings: {},
     workspaces: [],
     active: null,
@@ -319,6 +324,8 @@ class Session {
       attachments: state.attachments,
       folders: state.folders ?? [],
       automations: state.automations ?? [],
+      crafts: state.crafts ?? [],
+      craftCatalog: state.craftCatalog ?? [],
       drawings: state.drawings,
       workspaces: state.workspaces,
       active: state.active,
@@ -400,6 +407,21 @@ class Session {
       case 'automation.removed':
         this.#set({ automations: this.#state.automations.filter((x) => x.id !== n.params.id) });
         break;
+      case 'craft': {
+        const c = n.params.craft;
+        const has = this.#state.crafts.some((x) => x.id === c.id);
+        this.#set({ crafts: has ? this.#state.crafts.map((x) => (x.id === c.id ? c : x)) : [...this.#state.crafts, c] });
+        break;
+      }
+      case 'craft.removed':
+        this.#set({ crafts: this.#state.crafts.filter((x) => x.id !== n.params.id) });
+        break;
+      case 'craft.catalog': {
+        const e = n.params.entry;
+        const has = this.#state.craftCatalog.some((x) => x.app === e.app);
+        this.#set({ craftCatalog: has ? this.#state.craftCatalog.map((x) => (x.app === e.app ? e : x)) : [...this.#state.craftCatalog, e] });
+        break;
+      }
       case 'portal.command':
         void this.#runPortal(n.params.req, n.params.portal, n.params.command);
         break;

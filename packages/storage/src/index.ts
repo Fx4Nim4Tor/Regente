@@ -22,6 +22,7 @@ export {
   SavedAttachment,
   SavedFolder,
   SavedAutomation,
+  SavedCraft,
   SavedLink,
   attachmentDir,
   noteFile,

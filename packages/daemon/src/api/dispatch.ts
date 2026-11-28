@@ -23,7 +23,9 @@ import {
   type UiAttachment,
   type UiFolder,
   type AttachmentInfo,
+  type CraftInfo,
 } from '@regente/protocol';
+import type { CraftStore } from '../craft/store.ts';
 import type { MessageBus } from '../bus/bus.ts';
 import type { NodeDirectory } from '../bus/directory.ts';
 import { BusError } from '../bus/errors.ts';
@@ -81,6 +83,8 @@ export interface ApiContext {
   attachments: AttachmentStore;
   /** Pastas de downloads dos navegadores (H8). */
   folders?: FolderStore;
+  /** Apps de criação (H25). */
+  crafts?: CraftStore;
   /** `node`: o agente que pediu (a pasta de downloads criada durante o comando nasce ligada a ele, H10). */
   portalCommand(portal: string, command: PortalCommand, node?: string | null): Promise<PortalReply>;
   /** Contexto extra devolvido por um hook do agente (E5: aviso de Android recém-ligado). */
@@ -98,7 +102,7 @@ export interface ApiContext {
 }
 
 /** Capacidade exigida por método; os ausentes são livres para qualquer identidade autenticada. */
-const REQUIRES: Partial<Record<MethodName, Capability>> = { ask: 'ask', say: 'say', reply: 'reply', 'note.write': 'note.write', 'portal.do': 'portal.use' };
+const REQUIRES: Partial<Record<MethodName, Capability>> = { ask: 'ask', say: 'say', reply: 'reply', 'note.write': 'note.write', 'portal.do': 'portal.use', 'craft.open': 'portal.use' };
 
 /** Métodos que só fazem sentido para um nó (o humano não tem terminal nem hooks). */
 const NODE_ONLY = new Set<MethodName>(['reply', 'hook', 'status.set']);
@@ -324,7 +328,37 @@ const HANDLERS: { [M in MethodName]: Handler<M> } = {
     const r = await ctx.portalCommand(portal.id, p.command, c.sender.kind === 'node' ? c.sender.node : null);
     return { portal: portalInfo(ctx.portals.get(portal.id) ?? portal), ok: r.ok, output: r.output };
   },
+
+  // Apps de criação (H25): mesma regra das notas; o MCP do Regente (`regente mcp`) usa estes dois.
+  'craft.linked': (ctx, c) => ({ crafts: linkedCrafts(ctx, c) }),
+
+  'craft.open': async (ctx, c, p) => {
+    const ref = p.craft.toLowerCase();
+    const found = linkedCrafts(ctx, c).find((k) => k.id === p.craft || k.label === ref || k.title.toLowerCase() === ref);
+    if (!found || !ctx.crafts) throw new RpcFailure(RpcErrorCode.NOT_FOUND, `app de criação inexistente ou não ligado a você: ${p.craft}`);
+    try {
+      await ctx.crafts.open(found.id);
+    } catch (e) {
+      throw new RpcFailure(RpcErrorCode.REJECTED, (e as Error).message);
+    }
+    return { craft: ctx.crafts.info(found.id, found.label) };
+  },
 };
+
+/** Apps de criação ligados (o humano vê todos), com o prefixo das ferramentas: `filmcraft`, `filmcraft_2`… */
+function linkedCrafts(ctx: ApiContext, c: Caller): CraftInfo[] {
+  if (!ctx.crafts) return [];
+  const seen = new Map<string, number>();
+  return ctx.crafts
+    .all()
+    .filter((k) => canUseNote(ctx, c, k.id))
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map((k) => {
+      const n = (seen.get(k.app) ?? 0) + 1;
+      seen.set(k.app, n);
+      return ctx.crafts!.info(k.id, n === 1 ? k.app : `${k.app}_${n}`);
+    });
+}
 
 /** Portal: o agente só usa os ligados a ele; o humano, todos. Inexistente e não ligado dão o mesmo erro. */
 function portalFor(ctx: ApiContext, c: Caller, ref: string): UiPortal {

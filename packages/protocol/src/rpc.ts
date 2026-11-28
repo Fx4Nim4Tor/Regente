@@ -125,6 +125,27 @@ export const PortalInfo = z.strictObject({
 });
 export type PortalInfo = z.infer<typeof PortalInfo>;
 
+/**
+ * App de criação ligado a um agente (H25), para o MCP do Regente (`regente mcp`). `label` é o
+ * prefixo das ferramentas (`filmcraft`, `filmcraft_2`…). `bridge`: como falar com o app aberto
+ * (nulo enquanto fechado; `craft.open` abre).
+ */
+export const CraftInfo = z.strictObject({
+  id: z.string(),
+  app: z.enum(['filmcraft', 'photocraft']),
+  title: z.string(),
+  label: z.string(),
+  version: z.string().nullable(),
+  /** O MCP da CLI sem o app (lista as ferramentas mesmo com o app fechado); nulo sem instalar. */
+  list: z.strictObject({ command: z.string(), args: z.array(z.string()) }).nullable(),
+  project: z.string().nullable(),
+  /** A pasta que o app pode ler e gravar (a do workspace). */
+  root: z.string(),
+  running: z.boolean(),
+  bridge: z.strictObject({ command: z.string(), args: z.array(z.string()), env: z.record(z.string(), z.string()) }).nullable(),
+});
+export type CraftInfo = z.infer<typeof CraftInfo>;
+
 /** Anexo (C5) por nome do arquivo ou id `f_…`. */
 const AttachmentRef = z.string().trim().min(1).max(200);
 
@@ -293,6 +314,16 @@ export const METHODS = {
   'folder.read': {
     params: z.strictObject({ file: z.string().trim().min(1).max(400) }),
     result: z.strictObject({ folder: z.string(), file: FolderFile, text: z.string().nullable() }),
+  },
+  /** H25: apps de criação ligados a quem pergunta (o humano vê todos). */
+  'craft.linked': {
+    params: Empty,
+    result: z.strictObject({ crafts: z.array(CraftInfo) }),
+  },
+  /** Abre um app ligado (se fechado) e espera ficar pronto. */
+  'craft.open': {
+    params: z.strictObject({ craft: z.string().trim().min(1).max(80) }),
+    result: z.strictObject({ craft: CraftInfo }),
   },
   /** Comando num portal; o app precisa estar aberto (o navegador vive na janela). */
   'portal.do': {

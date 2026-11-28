@@ -14,12 +14,15 @@ import {
   type CodexCommand,
   claudeEnv,
   claudeSettings,
+  claudeMcpConfig,
+  regenteMcpServer,
+  REGENTE_MCP_ENV_VARS,
   findClaude,
   trustClaudeFolder,
   type AgentProfile,
 } from '@regente/adapters';
 import { SkillLibrary, type GitHubEndpoints } from './skills/library.ts';
-import { REGENTE_SYSTEM_PROMPT, SKILL_BODY, androidConnectedNotice, androidGuide, browserConnectedNotice, browserGuide, linkModeNotice, writeClaudePlugin } from '@regente/skills';
+import { REGENTE_SYSTEM_PROMPT, SKILL_BODY, androidConnectedNotice, androidGuide, browserConnectedNotice, browserGuide, craftConnectedNotice, linkModeNotice, writeClaudePlugin } from '@regente/skills';
 import {
   DEFAULT_CAPABILITIES,
   REGENTE_VERSION,
@@ -34,6 +37,8 @@ import {
   type UiAttachment,
   type UiFolder,
   type UiAutomation,
+  type UiCraft,
+  type CraftApp,
   type UiDrawing,
   type NodeUsage,
   type NoteImage,
@@ -75,6 +80,9 @@ import { PortalBroker, PortalStore, type PortalReply } from './portals.ts';
 import { AttachmentStore } from './attachments.ts';
 import { FolderStore } from './folders.ts';
 import { AutomationStore } from './automations.ts';
+import { CraftStore, type CraftCommand, type CraftItem } from './craft/store.ts';
+import { CraftInstaller } from './craft/install.ts';
+import { CRAFT } from './craft/catalog.ts';
 import { PtyManager, type PtySpawner, type SpawnSpec } from './pty/manager.ts';
 import type { PtySession } from './pty/session.ts';
 import { ShareHost } from './share/host.ts';
@@ -95,6 +103,8 @@ export interface DaemonOptions {
   cliPath: string;
   /** De onde a biblioteca de skills baixa (testes: um servidor falso no lugar do GitHub). */
   skillSource?: { github?: GitHubEndpoints; fetch?: typeof fetch };
+  /** Apps de criação (H25), para testes: outro "GitHub" e um app falso no lugar do executável. */
+  craft?: { github?: string; command?: CraftCommand };
   socketPath?: string;
   humanName?: string;
   spawner?: PtySpawner;
@@ -149,6 +159,9 @@ const CODEX_MISSING = 'O Codex não está instalado neste computador. No PowerSh
 /** Bloco de automação (H21). */
 const AUTOMATION_W = 300;
 const AUTOMATION_H = 190;
+/** Bloco de um app de criação (H25): nome, botões e a miniatura da tela do app. */
+const CRAFT_W = 360;
+const CRAFT_H = 280;
 
 /** Um tipo de nó que a UI pode criar. */
 export interface ExtraPreset {
@@ -231,11 +244,12 @@ type TrashEntry = { id: string; layout: SavedRect | undefined; links: SavedLink[
   | { kind: 'attachment'; attachment: UiAttachment }
   | { kind: 'folder'; folder: UiFolder }
   | { kind: 'automation'; automation: UiAutomation }
+  | { kind: 'craft'; craft: CraftItem }
 );
 /** Quantos itens apagados dá para desfazer (os mais antigos saem de vez). */
 const TRASH_MAX = 30;
 /** Ordem de volta: o navegador antes da pasta dele. */
-const TRASH_ORDER = { portal: 0, folder: 1, note: 2, attachment: 3, node: 4, automation: 5 } as const;
+const TRASH_ORDER = { portal: 0, folder: 1, note: 2, attachment: 3, node: 4, automation: 5, craft: 6 } as const;
 
 export class Daemon {
   readonly root: string;
@@ -252,6 +266,8 @@ export class Daemon {
   readonly folders = new FolderStore();
   /** Automações do canvas (H21). */
   readonly automations: AutomationStore;
+  /** Apps de criação (H25): FilmCraft e PhotoCraft no canvas. */
+  readonly crafts: CraftStore;
   readonly tokens = new TokenRegistry();
   readonly manager: PtyManager;
   /** Compartilhar workspaces seus (C6). */
@@ -329,6 +345,22 @@ export class Daemon {
         this.#layout.delete(e.id);
       }
       this.#scheduleSave();
+    });
+    this.crafts = new CraftStore({
+      root: opts.root,
+      // A pasta do workspace é a que o app pode ler e gravar; sem pasta, uma do Regente.
+      folderOf: (ws) => this.#workspaces.get(ws)?.folder || join(opts.root, 'criacao', ws),
+      installer: new CraftInstaller({ root: opts.root, ...(opts.craft?.github && { base: opts.craft.github }) }),
+      ...(opts.craft?.command && { command: opts.craft.command }),
+    });
+    this.crafts.onChange((e) => {
+      if (e.type === 'removed') {
+        const gone = this.directory.connections().filter(([a, b]) => a === e.id || b === e.id);
+        for (const [a, b] of gone) this.directory.disconnect(a, b);
+        if (gone.length) this.#emitConnections();
+        this.#layout.delete(e.id);
+      }
+      if (e.type !== 'catalog') this.#scheduleSave();
     });
     this.folders.onChange((e) => {
       if (e.type === 'removed') {
@@ -502,9 +534,11 @@ export class Daemon {
    */
   connect(a: string, b: string): Array<[string, string]> {
     if (a === b) throw new Error('um nó não se conecta a si mesmo');
-    for (const id of [a, b]) if (!this.#nodes.has(id) && !this.notes.has(id) && !this.portals.has(id) && !this.attachments.has(id) && !this.folders.has(id) && !this.automations.has(id)) throw new Error(`nó inexistente: ${id}`);
+    for (const id of [a, b]) if (!this.#nodes.has(id) && !this.notes.has(id) && !this.portals.has(id) && !this.attachments.has(id) && !this.folders.has(id) && !this.automations.has(id) && !this.crafts.has(id)) throw new Error(`nó inexistente: ${id}`);
     // H21: o bloco de automação liga a agentes, não a notas, navegadores ou outros blocos.
     if ([a, b].some((id) => this.automations.has(id)) && ![a, b].some((id) => this.#nodes.has(id))) throw new Error('a automação liga só a agentes');
+    // H25: o app de criação também (é o agente que o usa).
+    if ([a, b].some((id) => this.crafts.has(id)) && ![a, b].some((id) => this.#nodes.has(id))) throw new Error('o app de criação liga só a agentes');
     if (this.#wsOf(a) !== this.#wsOf(b)) throw new Error('só dá para ligar itens do mesmo workspace');
     if (!this.directory.connected(a, b)) {
       this.directory.connect(a, b);
@@ -610,6 +644,7 @@ export class Daemon {
       portals: this.portals,
       attachments: this.attachments,
       folders: this.folders,
+      crafts: this.crafts,
       portalCommand: (portal, command, node) => this.portalCommand(portal, command, node),
       noteImagePath: (note, img) => this.noteImagePath(note, img),
       hookContext: (node, event) => this.#portalNotice(node, event),
@@ -687,6 +722,15 @@ export class Daemon {
     return a;
   }
 
+  /** App de criação instalado no ponto dado (pedido da UI, H25). */
+  addCraft(input: { ws?: string | undefined; app: CraftApp; x: number; y: number }): UiCraft {
+    const ws = this.#workspace(input.ws).id;
+    const c = this.crafts.add({ ws, app: input.app });
+    this.#layout.set(c.id, { x: input.x, y: input.y, w: CRAFT_W, h: CRAFT_H });
+    this.#scheduleSave();
+    return c;
+  }
+
   /** Portal novo no retângulo dado (pedido da UI, C4). */
   addPortal(input: UiParamsOf<'portal.add'>): UiPortal {
     const ws = this.#workspace(input.ws).id;
@@ -722,7 +766,17 @@ export class Daemon {
     for (const p of fresh) this.#announced.add(`${node}|${p.id}`);
     const androids = fresh.filter((p) => p.device === 'android').map((p) => p.title);
     const browsers = fresh.filter((p) => p.device !== 'android').map((p) => p.title);
-    const out = [link ? [...link.values()].join('\n') : '', androids.length ? androidConnectedNotice(androids) : '', browsers.length ? browserConnectedNotice(browsers) : ''].filter(Boolean).join('\n');
+    // H25: apps de criação recém-ligados (as ferramentas chegam pelo MCP do Regente).
+    const crafts = this.crafts.all().filter((c) => this.directory.connected(node, c.id) && !this.#announced.has(`${node}|${c.id}`));
+    for (const c of crafts) this.#announced.add(`${node}|${c.id}`);
+    const out = [
+      link ? [...link.values()].join('\n') : '',
+      androids.length ? androidConnectedNotice(androids) : '',
+      browsers.length ? browserConnectedNotice(browsers) : '',
+      crafts.length ? craftConnectedNotice(crafts.map((c) => CRAFT[c.app].title)) : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
     return out || null;
   }
 
@@ -842,7 +896,7 @@ export class Daemon {
   setLayout(nodes: ReadonlyArray<{ node: string } & SavedRect>, viewport: SavedViewport | null, ws?: string, origin?: unknown): void {
     const changed: Record<string, SavedRect> = {};
     for (const n of nodes) {
-      if (!this.#nodes.has(n.node) && !this.notes.has(n.node) && !this.portals.has(n.node) && !this.attachments.has(n.node) && !this.folders.has(n.node) && !this.automations.has(n.node)) continue;
+      if (!this.#nodes.has(n.node) && !this.notes.has(n.node) && !this.portals.has(n.node) && !this.attachments.has(n.node) && !this.folders.has(n.node) && !this.automations.has(n.node) && !this.crafts.has(n.node)) continue;
       const old = this.#layout.get(n.node);
       if (old && old.x === n.x && old.y === n.y && old.w === n.w && old.h === n.h) continue;
       const r = { x: n.x, y: n.y, w: n.w, h: n.h };
@@ -966,6 +1020,10 @@ export class Daemon {
     for (const a of this.automations.of(ws)) {
       ids.add(a.id);
       this.automations.remove(a.id);
+    }
+    for (const c of this.crafts.of(ws)) {
+      ids.add(c.id);
+      this.crafts.remove(c.id);
     }
     for (const [a, b] of this.directory.connections()) if (ids.has(a) || ids.has(b)) this.directory.disconnect(a, b);
     this.#emitConnections();
@@ -1137,7 +1195,7 @@ export class Daemon {
 
   /** Workspace de um nó ou nota. */
   #wsOf(id: string): string | undefined {
-    return this.#nodes.get(id)?.ref.ws ?? this.notes.get(id)?.ws ?? this.portals.get(id)?.ws ?? this.attachments.get(id)?.ws ?? this.folders.get(id)?.ws ?? this.automations.get(id)?.ws;
+    return this.#nodes.get(id)?.ref.ws ?? this.notes.get(id)?.ws ?? this.portals.get(id)?.ws ?? this.attachments.get(id)?.ws ?? this.folders.get(id)?.ws ?? this.automations.get(id)?.ws ?? this.crafts.get(id)?.ws;
   }
 
   #workspacesChanged(): void {
@@ -1200,6 +1258,10 @@ export class Daemon {
     for (const a of canvas.automations) {
       this.automations.restore(a, ws);
       if (a.layout) this.#layout.set(a.id, a.layout);
+    }
+    for (const c of canvas.crafts) {
+      this.crafts.restore({ id: c.id, ws, app: c.app, project: c.project });
+      if (c.layout) this.#layout.set(c.id, c.layout);
     }
     const known = (id: string) => this.#wsOf(id) === ws;
     for (const [a, b, mode] of canvas.connections) {
@@ -1269,12 +1331,17 @@ export class Daemon {
       const layout = this.#layout.get(a.id);
       return { ...this.automations.saved(a), ...(layout && { layout }) };
     });
-    const saved = new Set([...nodes.map((n) => n.id), ...notes.map((n) => n.id), ...portals.map((p) => p.id), ...attachments.map((a) => a.id), ...folders.map((f) => f.id), ...automations.map((a) => a.id)]);
+    const crafts = this.crafts.of(ws).map((c) => {
+      const layout = this.#layout.get(c.id);
+      return { id: c.id, app: c.app, project: c.project, ...(layout && { layout }) };
+    });
+    const saved = new Set([...nodes.map((n) => n.id), ...notes.map((n) => n.id), ...portals.map((p) => p.id), ...attachments.map((a) => a.id), ...folders.map((f) => f.id), ...automations.map((a) => a.id), ...crafts.map((c) => c.id)]);
     writeCanvas(this.root, ws, {
       portals,
       attachments,
       folders,
       automations,
+      crafts,
       schemaVersion: CANVAS_SCHEMA_VERSION,
       id: ws,
       nodes,
@@ -1494,7 +1561,14 @@ ${SKILL_BODY}`;
         file: input.codex.file,
         args: [
           ...input.codex.prefix,
-          ...codexArgs({ cwd: input.cwd, instructions, notify: codexNotify(this.#opts.cliPath), model: input.model, resume: input.resume }),
+          ...codexArgs({
+            cwd: input.cwd,
+            instructions,
+            notify: codexNotify(this.#opts.cliPath),
+            model: input.model,
+            resume: input.resume,
+            mcp: { ...regenteMcpServer(this.#opts.cliPath), envVars: REGENTE_MCP_ENV_VARS },
+          }),
         ],
         cwd: input.cwd,
         env: codexEnv(process.env),
@@ -1545,6 +1619,9 @@ ${SKILL_BODY}`;
         // Diz ao agente que ele está no Regente (F0): sem isso, skills globais de outros hubs ganhavam.
         const systemFile = join(dir, 'system.md');
         writeFileSync(systemFile, REGENTE_SYSTEM_PROMPT);
+        // H25: o MCP do Regente (ferramentas dos apps de criação ligados a este agente).
+        const mcpConfigFile = join(dir, 'mcp.json');
+        writeFileSync(mcpConfigFile, JSON.stringify(claudeMcpConfig(this.#opts.cliPath), null, 2) + '\n');
         // Skills deste agente (F2): a pasta vai sempre no `--add-dir` (uma skill instalada depois
         // entra com `/reload-skills`, sem reiniciar).
         missing = this.skills.installFor(ref.node, skills).missing;
@@ -1556,6 +1633,7 @@ ${SKILL_BODY}`;
             pluginDir,
             appendSystemPromptFile: systemFile,
             addDirs: [this.skills.agentDir(ref.node)],
+            mcpConfigFile,
             ...(input.resumeSessionId && { resume: true }),
             ...(input.model && { model: input.model }),
             ...(input.extraArgs && { extraArgs: input.extraArgs }),
@@ -1670,6 +1748,9 @@ ${SKILL_BODY}`;
     } else if (this.automations.get(id)) {
       entry = { ...base, kind: 'automation', automation: this.automations.get(id)! };
       this.automations.remove(id);
+    } else if (this.crafts.get(id)) {
+      entry = { ...base, kind: 'craft', craft: { ...this.crafts.get(id)! } };
+      this.crafts.remove(id);
     } else return false;
     if (entry) {
       this.#trash.delete(id);
@@ -1694,6 +1775,7 @@ ${SKILL_BODY}`;
         else if (e.kind === 'portal') this.portals.revive(e.portal);
         else if (e.kind === 'attachment') this.attachments.revive(e.attachment);
         else if (e.kind === 'folder') this.folders.revive(e.folder);
+        else if (e.kind === 'craft') this.crafts.restore(e.craft);
         else this.automations.revive(e.automation);
       } catch (err) {
         console.error(`regented: não consegui desfazer ${e.id}:`, err);
@@ -1866,6 +1948,8 @@ ${SKILL_BODY}`;
     await this.shareHost.close();
     await this.#ui?.close();
     await this.#server?.close();
+    // Os apps de criação abertos fecham junto (H25).
+    this.crafts.shutdown();
     await this.manager.shutdown();
     // Só apaga o daemon.json se ainda for o deste processo.
     try {

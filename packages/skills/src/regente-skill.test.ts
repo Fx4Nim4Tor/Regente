@@ -11,7 +11,7 @@ afterEach(() => {
 });
 
 /** Subcomandos que a CLI tem hoje (tarefa 8). A skill não pode ensinar comando inexistente. */
-const CLI_COMMANDS = new Set(['whoami', 'list', 'ask', 'say', 'reply', 'wait', 'orders', 'inbox', 'status', 'debug', 'hook', 'note', 'portal', 'attach', 'folder', 'android', 'browser']);
+const CLI_COMMANDS = new Set(['whoami', 'list', 'ask', 'say', 'reply', 'wait', 'orders', 'inbox', 'status', 'debug', 'hook', 'note', 'portal', 'attach', 'folder', 'android', 'browser', 'craft', 'mcp']);
 
 describe('skill regente', () => {
   it('tem frontmatter com nome e descrição', () => {

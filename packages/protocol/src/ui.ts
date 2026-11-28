@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MessageKind, MessageStatus, ReplyStatus } from './envelope.ts';
-import { AttachmentId, AutomationId, FolderId, MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, PortalId, ThreadId, WorkspaceId } from './ids.ts';
+import { AttachmentId, AutomationId, CraftId, FolderId, MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, PortalId, ThreadId, WorkspaceId } from './ids.ts';
 import type { PortalCommand } from './rpc.ts';
 import { ShareRole, type PresenceView, type ShareStatus } from './share.ts';
 import { NodeState } from './states.ts';
@@ -201,6 +201,44 @@ export const UiFolder = z.strictObject({
 });
 export type UiFolder = z.infer<typeof UiFolder>;
 
+/** Apps de criação do ArtCraft (H25), instalados pelo Regente a partir do GitHub. */
+export const CraftApp = z.enum(['filmcraft', 'photocraft']);
+export type CraftApp = z.infer<typeof CraftApp>;
+
+/**
+ * App de criação no canvas (H25): um FilmCraft ou PhotoCraft aberto na janela dele, com o canal de
+ * controle. Os agentes ligados ao item usam o app pelas ferramentas MCP do Regente.
+ */
+export const UiCraft = z.strictObject({
+  id: CraftId,
+  ws: WorkspaceId,
+  app: CraftApp,
+  /** Arquivo de projeto aberto junto (ou `null`: o app abre vazio). */
+  project: z.string().max(4096).nullable(),
+  /** Aberto agora (com o canal de controle pronto). */
+  running: z.boolean(),
+  /** Abrindo. */
+  starting: z.boolean(),
+  /** Por que não abriu ou fechou sozinho. */
+  error: z.string().nullable(),
+});
+export type UiCraft = z.infer<typeof UiCraft>;
+
+/** Um app do catálogo "Criação" (H25): o que está instalado e o que há de novo no GitHub. */
+export interface UiCraftCatalogEntry {
+  app: CraftApp;
+  title: string;
+  about: string;
+  repo: string;
+  /** Versão instalada. */
+  installed: string | null;
+  /** Mais nova no GitHub (`null`: ainda não conferida ou sem internet). */
+  latest: string | null;
+  /** Baixando: bytes e total (0: desconhecido). */
+  progress: { done: number; total: number } | null;
+  error: string | null;
+}
+
 /**
  * Automação (H21): um bloco do canvas ligado a agentes. Quando o gatilho acontece, manda um texto a
  * um agente ligado a ele. Repete (loop) até a resposta ter um texto de parada ou acabar as rodadas.
@@ -255,7 +293,7 @@ export interface UiAutomation extends AutomationConfig {
   runs: AutomationRun[];
 }
 
-const LayoutTarget = z.union([NodeId, NoteId, PortalId, AttachmentId, FolderId, AutomationId]);
+const LayoutTarget = z.union([NodeId, NoteId, PortalId, AttachmentId, FolderId, AutomationId, CraftId]);
 
 export const UiParams = {
   'ui.hello': z.strictObject({ token: UI_TOKEN }),
@@ -397,6 +435,20 @@ export const UiParams = {
   'automation.run': z.strictObject({ automation: AutomationId }),
   /** Zera as rodadas e tira o "parou". */
   'automation.reset': z.strictObject({ automation: AutomationId }),
+  /** H25: catálogo "Criação" (`refresh`: confere de novo as versões no GitHub). */
+  'craft.catalog': z.strictObject({ refresh: z.boolean().optional() }),
+  /** Baixa do GitHub e instala (ou atualiza) um app; o progresso chega por `craft.catalog`. */
+  'craft.install': z.strictObject({ app: CraftApp }),
+  /** App instalado no canvas, no ponto dado. */
+  'craft.add': z.strictObject({ ws: WorkspaceId.optional(), app: CraftApp, x: z.number().finite(), y: z.number().finite() }),
+  'craft.update': z.strictObject({ craft: CraftId, patch: z.strictObject({ project: z.string().max(4096).nullable().optional() }) }),
+  'craft.remove': z.strictObject({ craft: CraftId }),
+  'craft.open': z.strictObject({ craft: CraftId }),
+  'craft.close': z.strictObject({ craft: CraftId }),
+  /** Traz a janela do app para a frente. */
+  'craft.front': z.strictObject({ craft: CraftId }),
+  /** Miniatura da tela do app (PNG em base64; `null` fechado). */
+  'craft.shot': z.strictObject({ craft: CraftId }),
   /** Desfazer (H17): volta itens apagados pela UI (agente, nota, navegador, anexo, pasta). */
   'trash.restore': z.strictObject({ ids: z.array(LayoutTarget).min(1).max(200) }),
   /** Compartilhar (C6): convite novo para o workspace (abre o servidor na primeira vez). */
@@ -565,6 +617,9 @@ export interface UiSubscribeResult {
   folders: UiFolder[];
   /** H21; daemons antigos não mandam. */
   automations?: UiAutomation[];
+  /** H25: apps de criação no canvas e o catálogo. */
+  crafts?: UiCraft[];
+  craftCatalog?: UiCraftCatalogEntry[];
   /** Desenhos por workspace. */
   drawings: Record<string, UiDrawing[]>;
   workspaces: UiWorkspace[];
@@ -598,6 +653,9 @@ export type UiNotification =
   | { method: 'folder.removed'; params: { id: string } }
   | { method: 'automation'; params: { automation: UiAutomation } }
   | { method: 'automation.removed'; params: { id: string } }
+  | { method: 'craft'; params: { craft: UiCraft } }
+  | { method: 'craft.removed'; params: { id: string } }
+  | { method: 'craft.catalog'; params: { entry: UiCraftCatalogEntry } }
   /**
    * Pedido de um agente para um portal: a janela executa e responde com `portal.result`.
    * `screenshot` responde com o PNG em base64.

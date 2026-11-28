@@ -5,6 +5,7 @@ import { Icon, type IconName } from './Icon.tsx';
 import { expectTerminal, setTerminalPlacement, useTerminalPlacement, type TerminalPlacement } from './placement-store.ts';
 import { session, useSession } from './session.ts';
 import { isDrawTool, setTool, useTool } from './tool-store.ts';
+import { CraftPanel } from './CraftNode.tsx';
 
 const SOON = 'Em breve';
 
@@ -13,6 +14,7 @@ export function Toolbar() {
   const current = useTool();
   const placing = useTerminalPlacement();
   const drawing = isDrawTool(current);
+  const [crafting, setCrafting] = useState(false);
   const { workspaces, active } = useSession();
   // No workspace de outra pessoa em que você só vê, só "selecionar" (C6).
   const readOnly = workspaces.find((w) => w.id === active)?.remote?.role === 'view';
@@ -56,6 +58,7 @@ export function Toolbar() {
         {tool('globe', 'Novo navegador (portal)', { onClick: () => toggle('place-portal'), active: current === 'place-portal' })}
         {tool('phone', 'Celular Android (simulador)', { onClick: () => toggle('place-android'), active: current === 'place-android' })}
         {tool('bolt', 'Nova automação (loop, um agente de olho no outro)', { onClick: () => toggle('place-automation'), active: current === 'place-automation' })}
+        {tool('film', 'Criação: apps de vídeo e imagem (FilmCraft, PhotoCraft)', { onClick: () => setCrafting((v) => !v), active: crafting || current === 'place-craft' })}
         {tool('camera', 'Print de um item', { onClick: () => setTool(current === 'shot' ? 'select' : 'shot'), active: current === 'shot' })}
       </div>
       {drawing && (
@@ -74,6 +77,7 @@ export function Toolbar() {
         </div>
       )}
       {/* Fora da barra (que tem transform): a posição é a da tela. */}
+      {crafting && createPortal(<CraftPanel onClose={() => setCrafting(false)} />, document.body)}
       {placing && createPortal(<AddPopover placement={placing} onClose={() => setTerminalPlacement(null)} />, document.body)}
     </div>
   );

@@ -8,7 +8,8 @@ import { useReactFlow } from '@xyflow/react';
 import { MIN_H, MIN_W, NODE_H, NODE_W } from './canvas-layout.ts';
 import { PORTAL_H, PORTAL_W } from './PortalNode.tsx';
 import { ANDROID_H, ANDROID_W } from './AndroidNode.tsx';
-import { attachFiles, expectAutomation, expectNote, expectPortal, rectFrom, setTerminalPlacement } from './placement-store.ts';
+import { attachFiles, expectAutomation, expectCraft, expectNote, expectPortal, getCraftToPlace, rectFrom, setCraftToPlace, setTerminalPlacement } from './placement-store.ts';
+import { CRAFT_H, CRAFT_TITLES, CRAFT_W } from './CraftNode.tsx';
 import { AUTOMATION_H, AUTOMATION_W } from './AutomationNode.tsx';
 import { session } from './session.ts';
 import { setTool, useTool } from './tool-store.ts';
@@ -22,12 +23,13 @@ export function PlaceCapture() {
   const rf = useReactFlow();
   const start = useRef<{ sx: number; sy: number } | null>(null);
   const [box, setBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
-  if (tool !== 'place-terminal' && tool !== 'place-note' && tool !== 'place-portal' && tool !== 'place-attachment' && tool !== 'place-android' && tool !== 'place-automation') return null;
+  if (tool !== 'place-terminal' && tool !== 'place-note' && tool !== 'place-portal' && tool !== 'place-attachment' && tool !== 'place-android' && tool !== 'place-automation' && tool !== 'place-craft') return null;
 
   const terminal = tool === 'place-terminal';
   const portal = tool === 'place-portal';
   const phone = tool === 'place-android';
   const automation = tool === 'place-automation';
+  const craft = tool === 'place-craft' ? getCraftToPlace() : null;
   const down = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -55,6 +57,8 @@ export function PlaceCapture() {
         ? rectFrom(a.x, a.y, b.x, b.y, { w: 360, h: 300 }, { w: PORTAL_W, h: PORTAL_H }, CLICK_PX / zoom)
         : automation
         ? rectFrom(a.x, a.y, b.x, b.y, { w: 260, h: 160 }, { w: AUTOMATION_W, h: AUTOMATION_H }, CLICK_PX / zoom)
+        : craft
+        ? { x: a.x, y: a.y, w: CRAFT_W, h: CRAFT_H }
         : rectFrom(a.x, a.y, b.x, b.y, { w: 180, h: 120 }, { w: NOTE_W, h: NOTE_H }, CLICK_PX / zoom);
     setTool('select');
     if (tool === 'place-attachment') {
@@ -78,6 +82,13 @@ export function PlaceCapture() {
       session.request('portal.add', { ...(ws && { ws }), ...rect }).catch((err: Error) => session.say(`não consegui abrir o portal: ${err.message}`));
       return;
     }
+    if (tool === 'place-craft') {
+      setCraftToPlace(null);
+      if (!craft) return;
+      if (ws) expectCraft(ws, rect);
+      session.request('craft.add', { ...(ws && { ws }), app: craft, x: rect.x, y: rect.y }).catch((err: Error) => session.say(`não consegui pôr o app: ${err.message}`));
+      return;
+    }
     if (automation) {
       if (ws) expectAutomation(ws, rect);
       session.request('automation.add', { ...(ws && { ws }), x: rect.x, y: rect.y }).catch((err: Error) => session.say(`não consegui criar a automação: ${err.message}`));
@@ -91,7 +102,7 @@ export function PlaceCapture() {
 
   return (
     <div className="place-capture" data-tool={tool} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => ((start.current = null), setBox(null))}>
-      <span className="place-hint">Clique ou arraste onde {terminal ? 'o terminal' : phone ? 'o celular Android' : portal ? 'o navegador' : tool === 'place-attachment' ? 'o anexo' : automation ? 'a automação' : 'a nota'} vai ficar · Esc cancela</span>
+      <span className="place-hint">Clique ou arraste onde {terminal ? 'o terminal' : phone ? 'o celular Android' : portal ? 'o navegador' : tool === 'place-attachment' ? 'o anexo' : automation ? 'a automação' : craft ? `o ${CRAFT_TITLES[craft]}` : 'a nota'} vai ficar · Esc cancela</span>
       {box && box.w + box.h > CLICK_PX && <div className="place-box" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
     </div>
   );

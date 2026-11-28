@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { AttachmentId, AttachmentKind, AutomationConfig, AutomationId, FolderId, MAX_DRAWINGS, NodeId, NodeName, NoteId, NoteTitle, PortalDeviceId, PortalId, PortalUrl, UiDrawing } from '@regente/protocol';
+import { AttachmentId, AttachmentKind, AutomationConfig, AutomationId, CraftApp, CraftId, FolderId, MAX_DRAWINGS, NodeId, NodeName, NoteId, NoteTitle, PortalDeviceId, PortalId, PortalUrl, UiDrawing } from '@regente/protocol';
 import { workspaceDir } from './paths.ts';
 
 /**
@@ -84,7 +84,11 @@ export type SavedFolder = z.infer<typeof SavedFolder>;
 export const SavedAutomation = AutomationConfig.extend({ id: AutomationId, layout: SavedRect.optional() });
 export type SavedAutomation = z.infer<typeof SavedAutomation>;
 
-const Linkable = z.union([NodeId, NoteId, PortalId, AttachmentId, FolderId, AutomationId]);
+/** H25: app de criação; se estava aberto não é gravado (abre de novo pelo botão ou pelo agente). */
+export const SavedCraft = z.strictObject({ id: CraftId, app: CraftApp, project: z.string().max(4096).nullable().default(null), layout: SavedRect.optional() });
+export type SavedCraft = z.infer<typeof SavedCraft>;
+
+const Linkable = z.union([NodeId, NoteId, PortalId, AttachmentId, FolderId, AutomationId, CraftId]);
 /**
  * Uma ligação: `[a, b]` (conversa livre) ou `[a, b, { lead }]` (H20: um manda e o outro obedece;
  * `lead` é um dos dois). Arquivos antigos só têm a primeira forma.
@@ -110,6 +114,8 @@ export const CanvasFile = z.strictObject({
   folders: z.array(SavedFolder).max(200).default([]),
   // H21.
   automations: z.array(SavedAutomation).max(200).default([]),
+  // H25.
+  crafts: z.array(SavedCraft).max(200).default([]),
 });
 export type CanvasFile = z.output<typeof CanvasFile>;
 /** Para gravar: notas e desenhos podem faltar. */

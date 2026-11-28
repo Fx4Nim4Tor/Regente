@@ -11,7 +11,7 @@
  * token da UI fica só no `run/daemon.json`.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { AgentProfile } from '@regente/adapters';
 import { WorkspaceId, newId } from '@regente/protocol';
@@ -99,7 +99,23 @@ async function main(): Promise<number> {
   const skillSource = gh ? { github: { api: `${gh}/api`, raw: `${gh}/raw`, web: `${gh}/web` } } : undefined;
   // Testes de ponta a ponta: um `claude` falso (não gasta tokens) para os agentes Claude (H18).
   const testClaude = values.fakeagent ? process.env['REGENTE_TEST_CLAUDE_PATH'] : undefined;
-  const daemon = new Daemon({ root, cliPath, ui: true, workspace: defaultWorkspace(root), extraPresets, requireConnections: true, persistCanvas: true, trustClaudeFolders: true, ...(skillSource && { skillSource }), ...(testClaude && { claudePath: testClaude }) });
+  // Testes de ponta a ponta (H25): um GitHub falso e um app de criação falso em Node.
+  const craftGithub = values.fakeagent ? process.env['REGENTE_TEST_CRAFT_GITHUB'] : undefined;
+  const craftFake = values.fakeagent ? process.env['REGENTE_TEST_CRAFT_FAKE'] : undefined;
+  const craft = craftGithub || craftFake ? { ...(craftGithub && { github: craftGithub }), ...(craftFake && { command: (exe: string) => ({ command: values.node ?? 'node', args: [craftFake, basename(exe)] }) }) } : undefined;
+  const daemon = new Daemon({
+    root,
+    cliPath,
+    ui: true,
+    workspace: defaultWorkspace(root),
+    extraPresets,
+    requireConnections: true,
+    persistCanvas: true,
+    trustClaudeFolders: true,
+    ...(skillSource && { skillSource }),
+    ...(testClaude && { claudePath: testClaude }),
+    ...(craft && { craft }),
+  });
   const warnings = await daemon.start();
   for (const w of warnings) console.error(`regented: aviso: ${w}`);
 

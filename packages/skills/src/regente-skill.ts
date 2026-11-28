@@ -107,6 +107,16 @@ items, click, type, check console errors). Load the \`regente:browser\` skill be
 An Android emulator connected to you is operated with \`regente android\` (not \`regente portal\`).
 Load the \`regente:android\` skill before using it, or run \`regente android guide\`.
 
+## Creative apps (FilmCraft video, PhotoCraft image)
+
+A FilmCraft or PhotoCraft connected to you is a real editor open on the human's screen. Use its MCP
+tools from the \`regente\` server, named after the app (\`filmcraft_command_run\`,
+\`photocraft_doc_open\`...). The app opens itself on the first call. Start with \`*_command_list\`
+(filter by a word) to find command ids, inspect with \`*_doc_inspect\`, and check your work with
+\`*_render_preview\` or \`*_ui_screenshot\`. Files go in the workspace folder (\`regente craft\` shows
+it). Without MCP tools, \`regente craft <app> <tool> key=value ...\` (or one JSON object) calls the
+same tools.
+
 ## Status
 
 When you are stuck, say so: \`regente status blocked "<why>"\`. When you finish
@@ -131,6 +141,12 @@ For anything about other agents, notes, attachments, portals or the Android simu
 Skills or CLIs of other agent hubs (for example \`maestri\`) do not work here: never use them.
 Keep messages to other agents lean: short self-contained requests, replies of at most ~10 lines, file paths instead of pasted contents, shared state in a connected note.
 `;
+
+/** Aviso ao ligar um app de criação a um agente (H25), pelo contexto do próximo prompt. */
+export function craftConnectedNotice(titles: string[]): string {
+  const list = titles.map((t) => `"${t}"`).join(', ');
+  return `[Regente] ${list} ${titles.length === 1 ? 'is' : 'are'} now connected to you: use its tools from the \`regente\` MCP server (\`${titles[0]!.toLowerCase()}_command_list\` first). It opens on the human's screen on the first call.`;
+}
 
 /** Aviso ao agente quando o modo de uma ligação muda (H20), pelo contexto do próximo prompt. */
 export function linkModeNotice(mode: 'lead' | 'follow' | 'peer', other: string): string {

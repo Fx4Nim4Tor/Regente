@@ -2,7 +2,7 @@
 import { useSyncExternalStore } from 'react';
 
 /** `shot`: escolhendo o item para o print (H10). */
-export type Tool = 'select' | 'pen' | 'arrow' | 'rect' | 'text' | 'shot' | 'place-terminal' | 'place-note' | 'place-portal' | 'place-attachment' | 'place-android' | 'place-automation';
+export type Tool = 'select' | 'pen' | 'arrow' | 'rect' | 'text' | 'shot' | 'place-terminal' | 'place-note' | 'place-portal' | 'place-attachment' | 'place-android' | 'place-automation' | 'place-craft';
 
 let current: Tool = 'select';
 const listeners = new Set<() => void>();
@@ -24,4 +24,4 @@ export function useTool(): Tool {
 }
 
 export const isDrawTool = (t: Tool) => t === 'pen' || t === 'arrow' || t === 'rect';
-export const isPlaceTool = (t: Tool) => t === 'place-terminal' || t === 'place-note' || t === 'place-portal' || t === 'place-attachment' || t === 'place-android' || t === 'place-automation';
+export const isPlaceTool = (t: Tool) => t === 'place-terminal' || t === 'place-note' || t === 'place-portal' || t === 'place-attachment' || t === 'place-android' || t === 'place-automation' || t === 'place-craft';

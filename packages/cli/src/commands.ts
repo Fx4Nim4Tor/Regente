@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import {
@@ -18,6 +19,7 @@ import {
 import { codexNotifyPayload } from '@regente/adapters';
 import { daemonInfoFile, regenteHome } from '@regente/storage';
 import { selfUpdate } from './self-update.ts';
+import { CraftTools, serveMcp, type CraftBackend } from './mcp.ts';
 import { CliError, RpcClient, resolveIdentity, type Env, type Identity } from './client.ts';
 
 /**
@@ -68,7 +70,11 @@ export const USAGE = `regente ${REGENTE_VERSION} — talk to other agents throug
   regente android [list]                          Android simulators connected to you
   regente android [name] <command> [--quiet]      read | tap N | type N "text" | scroll down | key back | launch App
                                                   | do 'tap 1; type 1 "x"; key enter' | screenshot ... (regente android help)
+  regente craft [list]                            creative apps (FilmCraft, PhotoCraft) connected to you, and the folder they use
+  regente craft <app> tools                       the app's tools (the same as the MCP tools of the regente server)
+  regente craft <app> <tool> [key=value ...|'<json>']  call one tool (opens the app); images are saved and their path printed
   regente debug [--json]
+  regente mcp                   (internal: the Regente MCP server agents get, with the creative apps' tools)
   regente hook <Event>          (internal: hooks pass JSON on stdin; Codex: hook Stop --codex '<json>')
 
 Targets: name, node id (n_…) or Name@w_…. Durations: 30s, 10m, 1h (plain number = seconds).
@@ -162,6 +168,49 @@ function outcome(status: MessageStatus, reply: ReplyInfo | null): { code: ExitCo
     default:
       return { code: ExitCode.OK, note: `status ${status}` };
   }
+}
+
+/**
+ * Argumentos de uma ferramenta (H25): um objeto JSON ou pares `chave=valor` (o valor vira JSON
+ * quando dá: `seconds=3.5`, `params={"a":1}`). O PowerShell 5.1 tira as aspas duplas do JSON
+ * passado a um programa; `{id:x}` assim volta a ser `{"id":"x"}`.
+ */
+export function craftParams(args: readonly string[]): Record<string, unknown> {
+  if (args.length === 0) return {};
+  const joined = args.join(' ').trim();
+  if (joined.startsWith('{')) {
+    try {
+      return JSON.parse(joined) as Record<string, unknown>;
+    } catch {
+      // Sem aspas (PowerShell): põe aspas nas chaves e nos valores simples.
+      const fixed = joined.replace(/([{,]\s*)([A-Za-z_][\w.-]*)\s*:/g, '$1"$2":').replace(/:\s*([A-Za-z_][\w./:-]*)\s*(?=[,}])/g, (m, v: string) => (/^(true|false|null)$/.test(v) ? m : `:"${v}"`));
+      try {
+        return JSON.parse(fixed) as Record<string, unknown>;
+      } catch {
+        throw new CliError(ExitCode.USAGE, `the arguments must be one JSON object or key=value pairs: ${joined}`);
+      }
+    }
+  }
+  const out: Record<string, unknown> = {};
+  for (const a of args) {
+    const i = a.indexOf('=');
+    if (i <= 0) throw new CliError(ExitCode.USAGE, `expected key=value: ${a}`);
+    const v = a.slice(i + 1);
+    try {
+      out[a.slice(0, i)] = JSON.parse(v);
+    } catch {
+      out[a.slice(0, i)] = v;
+    }
+  }
+  return out;
+}
+
+/** Os apps de criação ligados, pelo daemon (H25). */
+function rpcCraftBackend(client: RpcClient): CraftBackend {
+  return {
+    linked: async () => (await client.call('craft.linked', {})).crafts,
+    open: async (id) => (await client.call('craft.open', { craft: id })).craft,
+  };
 }
 
 function printJson(io: CliIO, value: unknown): void {
@@ -275,6 +324,42 @@ const COMMANDS: Record<string, Command> = {
       return ExitCode.OK;
     }
     throw new CliError(ExitCode.USAGE, `unknown attach command: ${sub} (list, read, path)`);
+  },
+
+  /**
+   * Apps de criação ligados (H25), a reserva do MCP: `regente craft` lista; `regente craft <app>
+   * tools` lista as ferramentas; `regente craft <app> <ferramenta> '<json>'` chama uma (abre o app).
+   */
+  async craft(client, args, io) {
+    const tools = new CraftTools(rpcCraftBackend(client));
+    try {
+      const linked = await tools.refresh();
+      const [app, tool, ...rest] = args;
+      if (!app || app === 'list') {
+        if (linked.length === 0) io.stdout('no creative apps connected to you\n');
+        for (const c of linked) io.stdout(`${c.label}\t${c.title} ${c.version ?? '(not installed)'}\t${c.running ? 'open' : 'closed'}\tfolder: ${c.root}\n`);
+        return ExitCode.OK;
+      }
+      const craft = linked.find((c) => c.label === app.toLowerCase() || c.title.toLowerCase() === app.toLowerCase());
+      if (!craft) throw new CliError(ExitCode.TARGET_NOT_FOUND, `creative app not connected to you: ${app} (see regente craft)`);
+      if (!tool || tool === 'tools') {
+        for (const t of await tools.tools()) if (t.name.startsWith(`${craft.label}_`)) io.stdout(`${t.name.slice(craft.label.length + 1)}\t${(t.description ?? '').replace(/^\[[^\]]*\]\s*/, '').split('\n')[0]}\n`);
+        return ExitCode.OK;
+      }
+      const params = craftParams(rest);
+      const r = await tools.call(`${craft.label}_${tool}`, params);
+      for (const c of r.content ?? []) {
+        if (c['type'] === 'text') io.stdout(`${String(c['text'])}\n`);
+        else if (c['type'] === 'image' && typeof c['data'] === 'string') {
+          const file = join(tmpdir(), `regente-${craft.label}-${Date.now()}.png`);
+          writeFileSync(file, Buffer.from(c['data'], 'base64'));
+          io.stdout(`image: ${file}\n`);
+        }
+      }
+      return r.isError ? ExitCode.REMOTE_ERROR : ExitCode.OK;
+    } finally {
+      tools.close();
+    }
   },
 
   /** Pastas de downloads dos navegadores (H8): list, read, path. */
@@ -760,6 +845,28 @@ export async function run(argv: string[], io: CliIO): Promise<ExitCode> {
     // H23, interno: o ajudante da atualização (o app roda uma cópia desta CLI com o plano).
     if (cmd === 'self-update') return args[0] ? ((await selfUpdate(args[0])) as ExitCode) : ExitCode.USAGE;
     if (cmd === 'hook') return await hook(args, io);
+    // H25: o MCP do Regente (stdio), que os agentes recebem na configuração.
+    if (cmd === 'mcp') {
+      const id = resolveIdentity(io.env);
+      let client = await RpcClient.open(id);
+      // O daemon pode reiniciar (atualização): reconecta no próximo pedido.
+      const withClient = async <T,>(fn: (c: RpcClient) => Promise<T>): Promise<T> => {
+        try {
+          return await fn(client);
+        } catch (e) {
+          if (!(e instanceof CliError) || e.exitCode !== ExitCode.DAEMON_UNREACHABLE) throw e;
+          client = await RpcClient.open(id);
+          return await fn(client);
+        }
+      };
+      await serveMcp({
+        backend: { linked: () => withClient((c) => rpcCraftBackend(c).linked()), open: (k) => withClient((c) => rpcCraftBackend(c).open(k)) },
+        input: process.stdin,
+        write: (s) => io.stdout(s),
+      });
+      client.close();
+      return ExitCode.OK;
+    }
     if (cmd === 'debug') return await debug(args, io);
     const command = COMMANDS[cmd];
     if (!command) throw new CliError(ExitCode.USAGE, `unknown command: ${cmd} (see regente help)`);

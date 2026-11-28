@@ -470,6 +470,8 @@ class UiConnection {
           attachments: [...d.attachments.all(), ...r.attachments()],
           folders: d.folders.all(),
           automations: d.automations.all(),
+          crafts: d.crafts.uis(),
+          craftCatalog: d.crafts.catalog(),
           drawings: { ...d.drawings(), ...r.drawings() },
           workspaces: this.#workspaces(),
           active: this.#active(),
@@ -517,6 +519,15 @@ class UiConnection {
           ),
           d.automations.onChange((e) =>
             this.#notify(e.type === 'automation' ? { method: 'automation', params: { automation: e.automation } } : { method: 'automation.removed', params: { id: e.id } }),
+          ),
+          d.crafts.onChange((e) =>
+            this.#notify(
+              e.type === 'craft'
+                ? { method: 'craft', params: { craft: e.craft } }
+                : e.type === 'catalog'
+                  ? { method: 'craft.catalog', params: { entry: e.entry } }
+                  : { method: 'craft.removed', params: { id: e.id } },
+            ),
           ),
           d.attachments.onChange((e) =>
             this.#notify(
@@ -718,6 +729,36 @@ class UiConnection {
       }
       case 'automation.remove':
         return { ok: await d.trashItem((params as UiParamsOf<'automation.remove'>).automation) };
+      // Apps de criação (H25).
+      case 'craft.catalog':
+        return { catalog: (params as UiParamsOf<'craft.catalog'>).refresh ? await d.crafts.refreshCatalog() : d.crafts.catalog() };
+      case 'craft.install':
+        return d.crafts.install((params as UiParamsOf<'craft.install'>).app);
+      case 'craft.add':
+        try {
+          return d.addCraft(params as UiParamsOf<'craft.add'>);
+        } catch (e) {
+          throw new UiFailure(RpcErrorCode.REJECTED, (e as Error).message);
+        }
+      case 'craft.remove':
+        return { ok: await d.trashItem((params as UiParamsOf<'craft.remove'>).craft) };
+      case 'craft.update':
+      case 'craft.open':
+      case 'craft.close':
+      case 'craft.front':
+      case 'craft.shot': {
+        const { craft } = params as { craft: string };
+        if (!d.crafts.has(craft)) throw new UiFailure(RpcErrorCode.NOT_FOUND, `app inexistente: ${craft}`);
+        try {
+          if (method === 'craft.update') return d.crafts.update(craft, (params as UiParamsOf<'craft.update'>).patch);
+          if (method === 'craft.open') return await d.crafts.open(craft);
+          if (method === 'craft.close') return { ok: d.crafts.close(craft) };
+          if (method === 'craft.front') return { ok: d.crafts.front(craft) };
+          return { png: await d.crafts.shot(craft) };
+        } catch (e) {
+          throw new UiFailure(RpcErrorCode.REJECTED, (e as Error).message);
+        }
+      }
       // Desfazer (H17): volta itens apagados pela UI, com o mesmo id, lugar e ligações.
       case 'trash.restore':
         return { restored: d.restoreItems((params as UiParamsOf<'trash.restore'>).ids) };

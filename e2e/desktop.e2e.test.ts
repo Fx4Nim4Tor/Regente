@@ -489,6 +489,82 @@ describe('janela do Regente', () => {
     await shot(page, 'h22-codex-ausente');
   });
 
+  it('H25: catálogo Criação: instala do GitHub (falso), põe no canvas, liga ao agente, ele usa o app; miniatura ao vivo', async () => {
+    const { createHash } = await import('node:crypto');
+    const { FAKE_CRAFT } = await import('@regente/testkit');
+    const tmp = mkdtempSync(join(tmpdir(), 'regente-e2e-zip-'));
+    // Zip como o do FilmCraft (uma pasta com o app e a CLI); quem roda é o app falso em Node.
+    const src = join(tmp, 'filmcraft-0.20.1-windows-x64-portable');
+    mkdirSync(src);
+    for (const f of ['filmcraft.exe', 'filmcraft-cli.exe', 'portable.txt']) writeFileSync(join(src, f), f);
+    const zipFile = join(tmp, 'fc.zip');
+    execFileSync(process.platform === 'win32' ? join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar', ['-a', '-c', '-f', zipFile, '-C', tmp, 'filmcraft-0.20.1-windows-x64-portable']);
+    const zip = readFileSync(zipFile);
+    const asset = 'filmcraft-0.20.1-windows-x64-portable.zip';
+    const server = createServer((req, res) => {
+      const m = /^\/storytold\/(\w+)\/releases\/latest$/.exec(req.url ?? '');
+      if (m) return res.writeHead(302, { location: `https://github.com/storytold/${m[1]}/releases/tag/v${m[1] === 'filmcraft' ? '0.20.1' : '0.23.1'}` }).end();
+      if (req.url === '/storytold/filmcraft/releases/download/v0.20.1/SHA256SUMS.txt') return res.end(`${createHash('sha256').update(zip).digest('hex')}  ${asset}\n`);
+      // Devagar, para a barra de progresso aparecer.
+      if (req.url === `/storytold/filmcraft/releases/download/v0.20.1/${asset}`) return void setTimeout(() => res.writeHead(200, { 'content-length': zip.length }).end(zip), 800);
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    try {
+      const page = await launch(false, { REGENTE_TEST_CRAFT_GITHUB: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, REGENTE_TEST_CRAFT_FAKE: FAKE_CRAFT });
+      await addNode(page, 'Sh', 'shell');
+
+      // 1. Catálogo: os dois apps, com a versão do GitHub; instalar o FilmCraft.
+      await page.click('button[aria-label^="Criação"]');
+      const film = page.locator('.craft-row[data-app="filmcraft"]');
+      await expect.poll(() => film.locator('button').first().innerText(), { timeout: 10_000 }).toBe('Instalar v0.20.1');
+      expect(await page.locator('.craft-row[data-app="photocraft"] button').first().innerText()).toBe('Instalar v0.23.1');
+      await shot(page, 'h25-catalogo');
+      await film.locator('button', { hasText: 'Instalar' }).click();
+      await expect.poll(() => film.innerText(), { timeout: 20_000 }).toContain('v0.20.1 instalada');
+
+      // 2. Pôr no canvas: clique num canto livre.
+      await film.locator('button', { hasText: 'Pôr no canvas' }).click();
+      const box = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+      await page.locator('.place-capture').click({ position: { x: box.w - 420, y: box.h - 330 } });
+      const block = page.locator('.craft[data-app="filmcraft"]');
+      await block.waitFor();
+      await settle(page);
+      expect(await block.locator('.craft-status').innerText()).toBe('Fechado');
+
+      // 3. Liga ao agente (do terminal até o bloco) e o agente usa pela CLI: o app abre sozinho.
+      const h = (await panel(page, 'Sh').locator('.react-flow__handle-right').boundingBox())!;
+      const b = (await block.boundingBox())!;
+      await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 14 });
+      await page.waitForTimeout(120);
+      await page.mouse.up();
+      await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);
+      await term(page, 'Sh').click();
+      // No PowerShell, chave=valor (ele tira as aspas de um JSON passado a um programa).
+      await page.keyboard.insertText('regente craft; regente craft filmcraft command_run id=timeline.razor');
+      await page.keyboard.press('Enter');
+      const out = () => term(page, 'Sh').locator('.xterm-rows').innerText();
+      await expect.poll(out, { timeout: 30_000 }).toContain('ran {"id":"timeline.razor"}');
+      expect(await out()).toMatch(/filmcraft\s+FilmCraft 0\.20\.1\s+closed/);
+
+      // 4. Aberto: o bloco mostra a miniatura ao vivo; Fechar fecha.
+      await expect.poll(() => block.getAttribute('data-running'), { timeout: 10_000 }).toBe('1');
+      await block.locator('.craft-screen img').waitFor({ timeout: 15_000 });
+      expect(await block.locator('.craft-status').innerText()).toBe('Aberto');
+      await shot(page, 'h25-bloco-aberto');
+      await block.locator('button', { hasText: 'Fechar' }).click();
+      await expect.poll(() => block.getAttribute('data-running'), { timeout: 15_000 }).toBe('0');
+      // Abrir pelo botão.
+      await block.locator('button', { hasText: 'Abrir' }).click();
+      await expect.poll(() => block.getAttribute('data-running'), { timeout: 15_000 }).toBe('1');
+    } finally {
+      server.close();
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it('canvas: ligar dois agentes, ver as mensagens da ligação e desligar', async () => {
     const page = await launch();
     await addNode(page, 'Líder', 'fakeagent');

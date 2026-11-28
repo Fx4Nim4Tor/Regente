@@ -5,6 +5,7 @@
  * vez da próxima vaga livre.
  */
 import { useSyncExternalStore } from 'react';
+import type { CraftApp } from '@regente/protocol';
 
 export interface FlowRect {
   x: number;
@@ -90,6 +91,25 @@ export function attachFiles(paths: readonly string[], at: { x: number; y: number
     if (ws) expectAttachment(ws, p);
     request('attachment.add', { ...(ws && { ws }), path, ...p }).catch((e: Error) => say(`não consegui anexar: ${e.message}`));
   });
+}
+
+/** H25: o app de criação que o próximo clique no canvas põe (escolhido no catálogo). */
+let craftToPlace: CraftApp | null = null;
+export function setCraftToPlace(app: CraftApp | null): void {
+  craftToPlace = app;
+}
+export function getCraftToPlace(): CraftApp | null {
+  return craftToPlace;
+}
+/** H25: lugar do próximo app de criação deste workspace. */
+const pendingCrafts = new Map<string, FlowRect>();
+export function expectCraft(ws: string, r: FlowRect): void {
+  pendingCrafts.set(ws, r);
+}
+export function takeCraft(ws: string): FlowRect | undefined {
+  const r = pendingCrafts.get(ws);
+  pendingCrafts.delete(ws);
+  return r;
 }
 
 /** H21: lugar do próximo bloco de automação deste workspace. */

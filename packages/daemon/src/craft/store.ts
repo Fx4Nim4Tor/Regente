@@ -1,0 +1,279 @@
+/**
+ * Apps de criação no canvas (H25): os itens (um FilmCraft ou PhotoCraft cada), o catálogo
+ * (instalado e mais novo no GitHub), a instalação e a abertura. Os agentes ligados ao item usam o
+ * app pelo MCP do Regente (`regente mcp`), que pede ao daemon o `CraftInfo` de cada um.
+ */
+import { spawn } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { McpClient } from '@regente/adapters';
+import { newId, type CraftInfo, type UiCraft, type UiCraftCatalogEntry } from '@regente/protocol';
+import { CRAFT, CRAFT_APPS, type CraftApp } from './catalog.ts';
+import { CraftInstaller } from './install.ts';
+import { CraftRunner } from './runner.ts';
+
+export type CraftEvent = { type: 'craft'; craft: UiCraft } | { type: 'removed'; id: string } | { type: 'catalog'; entry: UiCraftCatalogEntry };
+
+export interface CraftItem {
+  id: string;
+  ws: string;
+  app: CraftApp;
+  project: string | null;
+}
+
+/** Como rodar um executável instalado (testes: um app falso em Node). */
+export type CraftCommand = (exe: string) => { command: string; args: string[] };
+
+export interface CraftStoreOptions {
+  /** Raiz do Regente. */
+  root: string;
+  /** A pasta que o app pode ler e gravar: a do workspace. */
+  folderOf: (ws: string) => string;
+  installer?: CraftInstaller;
+  runner?: CraftRunner;
+  command?: CraftCommand;
+}
+
+export class CraftError extends Error {}
+
+const direct: CraftCommand = (exe) => ({ command: exe, args: [] });
+
+export class CraftStore {
+  readonly #items = new Map<string, CraftItem>();
+  readonly #errors = new Map<string, string | null>();
+  readonly #catalog = new Map<CraftApp, { latest: string | null; progress: { done: number; total: number } | null; error: string | null }>();
+  readonly #installing = new Map<CraftApp, Promise<void>>();
+  /** MCP ligado ao app aberto, para a miniatura. */
+  readonly #shooters = new Map<string, { pid: number; client: McpClient }>();
+  readonly #listeners = new Set<(e: CraftEvent) => void>();
+  readonly #o: CraftStoreOptions;
+  readonly installer: CraftInstaller;
+  readonly runner: CraftRunner;
+  readonly #command: CraftCommand;
+
+  constructor(o: CraftStoreOptions) {
+    this.#o = o;
+    this.installer = o.installer ?? new CraftInstaller({ root: o.root });
+    this.#command = o.command ?? direct;
+    this.runner =
+      o.runner ??
+      new CraftRunner(join(o.root, 'run'), {
+        spawn: (exe, args, so) => {
+          const c = this.#command(exe);
+          return spawn(c.command, [...c.args, ...args], { cwd: so.cwd, env: so.env, stdio: 'ignore', windowsHide: false });
+        },
+      });
+    for (const app of CRAFT_APPS) this.#catalog.set(app, { latest: null, progress: null, error: null });
+    this.runner.onChange((e) => {
+      if (!this.#items.has(e.id)) return;
+      this.#errors.set(e.id, e.error);
+      if (e.state !== 'running') this.#dropShooter(e.id);
+      this.#emit({ type: 'craft', craft: this.ui(e.id)! });
+    });
+  }
+
+  onChange(fn: (e: CraftEvent) => void): () => void {
+    this.#listeners.add(fn);
+    return () => this.#listeners.delete(fn);
+  }
+
+  #emit(e: CraftEvent): void {
+    for (const l of this.#listeners) l(e);
+  }
+
+  // Catálogo ------------------------------------------------------------------
+
+  entry(app: CraftApp): UiCraftCatalogEntry {
+    const def = CRAFT[app];
+    const c = this.#catalog.get(app)!;
+    return { app, title: def.title, about: def.about, repo: def.repo, installed: this.installer.installed(app)?.version ?? null, latest: c.latest, progress: c.progress, error: c.error };
+  }
+
+  catalog(): UiCraftCatalogEntry[] {
+    return CRAFT_APPS.map((a) => this.entry(a));
+  }
+
+  /** Confere as versões no GitHub (sem a API, sem limite). */
+  async refreshCatalog(): Promise<UiCraftCatalogEntry[]> {
+    await Promise.all(
+      CRAFT_APPS.map(async (app) => {
+        const latest = await this.installer.latest(app);
+        const c = this.#catalog.get(app)!;
+        if (latest) c.latest = latest;
+        this.#emit({ type: 'catalog', entry: this.entry(app) });
+      }),
+    );
+    return this.catalog();
+  }
+
+  /** Baixa e instala (ou atualiza); volta logo, o progresso chega por eventos. */
+  install(app: CraftApp): UiCraftCatalogEntry {
+    if (!this.#installing.has(app)) {
+      const c = this.#catalog.get(app)!;
+      c.error = null;
+      c.progress = { done: 0, total: 0 };
+      this.#emit({ type: 'catalog', entry: this.entry(app) });
+      const p = this.installer
+        .install(app, (done, total) => {
+          c.progress = { done, total };
+          this.#emit({ type: 'catalog', entry: this.entry(app) });
+        }, c.latest ?? undefined)
+        .then((inst) => {
+          c.latest = inst.version;
+        })
+        .catch((e: Error) => {
+          c.error = e.message;
+        })
+        .finally(() => {
+          c.progress = null;
+          this.#installing.delete(app);
+          this.#emit({ type: 'catalog', entry: this.entry(app) });
+        });
+      this.#installing.set(app, p);
+    }
+    return this.entry(app);
+  }
+
+  /** Testes: espera a instalação em andamento. */
+  installing(app: CraftApp): Promise<void> {
+    return this.#installing.get(app) ?? Promise.resolve();
+  }
+
+  // Itens ---------------------------------------------------------------------
+
+  all(): CraftItem[] {
+    return [...this.#items.values()];
+  }
+
+  of(ws: string): CraftItem[] {
+    return this.all().filter((c) => c.ws === ws);
+  }
+
+  get(id: string): CraftItem | undefined {
+    return this.#items.get(id);
+  }
+
+  has(id: string): boolean {
+    return this.#items.has(id);
+  }
+
+  ui(id: string): UiCraft | null {
+    const c = this.#items.get(id);
+    if (!c) return null;
+    const running = !!this.runner.session(id);
+    return { ...c, running, starting: !running && this.runner.starting(id), error: this.#errors.get(id) ?? null } as UiCraft;
+  }
+
+  uis(): UiCraft[] {
+    return this.all().map((c) => this.ui(c.id)!);
+  }
+
+  add(input: { ws: string; app: CraftApp; project?: string | null }): UiCraft {
+    if (!this.installer.installed(input.app)) throw new CraftError(`instale o ${CRAFT[input.app].title} antes (botão Criação na barra)`);
+    const c: CraftItem = { id: newId('craft'), ws: input.ws, app: input.app, project: input.project ?? null };
+    this.#items.set(c.id, c);
+    this.#emit({ type: 'craft', craft: this.ui(c.id)! });
+    return this.ui(c.id)!;
+  }
+
+  /** Volta do canvas gravado ou da lixeira (desfazer). */
+  restore(c: CraftItem): void {
+    this.#items.set(c.id, { id: c.id, ws: c.ws, app: c.app, project: c.project ?? null });
+    this.#emit({ type: 'craft', craft: this.ui(c.id)! });
+  }
+
+  update(id: string, patch: { project?: string | null | undefined }): UiCraft {
+    const c = this.#items.get(id);
+    if (!c) throw new CraftError(`app inexistente: ${id}`);
+    if (patch.project !== undefined) c.project = patch.project?.trim() || null;
+    this.#emit({ type: 'craft', craft: this.ui(id)! });
+    return this.ui(id)!;
+  }
+
+  remove(id: string): boolean {
+    if (!this.#items.has(id)) return false;
+    this.runner.close(id);
+    this.#dropShooter(id);
+    this.#items.delete(id);
+    this.#errors.delete(id);
+    this.#emit({ type: 'removed', id });
+    return true;
+  }
+
+  /** Abre o app (ou devolve o já aberto) e espera o canal de controle. */
+  async open(id: string): Promise<UiCraft> {
+    const c = this.#items.get(id);
+    if (!c) throw new CraftError(`app inexistente: ${id}`);
+    const inst = this.installer.installed(c.app);
+    if (!inst) throw new CraftError(`o ${CRAFT[c.app].title} não está instalado (botão Criação na barra)`);
+    const root = this.#o.folderOf(c.ws);
+    mkdirSync(root, { recursive: true });
+    await this.runner.open(id, c.app, { dir: inst.dir, root, files: c.project ? [c.project] : [] });
+    return this.ui(id)!;
+  }
+
+  close(id: string): boolean {
+    return this.runner.close(id);
+  }
+
+  /** Traz a janela do app para a frente (Windows). */
+  front(id: string): boolean {
+    const s = this.runner.session(id);
+    if (!s) return false;
+    if (process.platform === 'win32') {
+      spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$null = (New-Object -ComObject WScript.Shell).AppActivate(${s.pid})`], { stdio: 'ignore', windowsHide: true });
+    }
+    return true;
+  }
+
+  /** Para o agente (`regente mcp`): como listar e como falar com o app. */
+  info(id: string, label: string): CraftInfo {
+    const c = this.#items.get(id)!;
+    const def = CRAFT[c.app];
+    const inst = this.installer.installed(c.app);
+    const s = this.runner.session(id);
+    const cli = inst ? this.#command(join(inst.dir, def.cli)) : null;
+    return {
+      id,
+      app: c.app,
+      title: def.title,
+      label,
+      version: inst?.version ?? null,
+      list: cli ? { command: cli.command, args: [...cli.args, 'mcp'] } : null,
+      project: c.project,
+      root: this.#o.folderOf(c.ws),
+      running: !!s,
+      bridge: s && cli ? { command: cli.command, args: [...cli.args, ...def.mcpArgs({ port: s.port, tokenFile: s.tokenFile })], env: def.env(s.token) } : null,
+    };
+  }
+
+  /** Miniatura da tela do app aberto (PNG em base64), pelo MCP da CLI ligado a ele. */
+  async shot(id: string, maxSide = 640): Promise<string | null> {
+    const s = this.runner.session(id);
+    const info = s ? this.info(id, 'x') : null;
+    if (!s || !info?.bridge) return null;
+    let sh = this.#shooters.get(id);
+    if (!sh || sh.pid !== s.pid || sh.client.closed) {
+      sh?.client.close();
+      sh = { pid: s.pid, client: new McpClient({ command: info.bridge.command, args: info.bridge.args, env: { ...process.env, ...info.bridge.env }, timeoutMs: 20_000 }) };
+      this.#shooters.set(id, sh);
+    }
+    try {
+      const r = await sh.client.callReady('ui_screenshot', { max_side: maxSide }, 15_000);
+      const img = (r.content ?? []).find((x) => x['type'] === 'image');
+      return typeof img?.['data'] === 'string' ? img['data'] : null;
+    } catch {
+      return null;
+    }
+  }
+
+  #dropShooter(id: string): void {
+    this.#shooters.get(id)?.client.close();
+    this.#shooters.delete(id);
+  }
+
+  shutdown(): void {
+    for (const id of [...this.#shooters.keys()]) this.#dropShooter(id);
+    this.runner.shutdown();
+  }
+}

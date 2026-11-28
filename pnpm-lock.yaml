@@ -306,6 +306,9 @@ importers:
 
   packages/cli:
     dependencies:
+      '@regente/adapters':
+        specifier: workspace:*
+        version: link:../adapters
       '@regente/protocol':
         specifier: workspace:*
         version: link:../protocol
@@ -313,9 +316,6 @@ importers:
         specifier: workspace:*
         version: link:../storage
     devDependencies:
-      '@regente/adapters':
-        specifier: workspace:*
-        version: link:../adapters
       '@regente/daemon':
         specifier: workspace:*
         version: link:../daemon

@@ -66,7 +66,8 @@ export function claudeSettings(opts: ClaudeSettingsOptions): Record<string, unkn
   const hooks = Object.fromEntries(
     CLAUDE_HOOK_EVENTS.map((event) => [event, [{ hooks: [{ type: 'command', command: `${cli} hook ${event}`, timeout: event === 'SessionStart' ? SESSION_START_TIMEOUT_S : HOOK_TIMEOUT_S }] }]]),
   );
-  return { hooks, permissions: { allow: ['Bash(regente:*)'] } };
+  // H25: as ferramentas do MCP do Regente (apps de criação ligados) sem pedir permissão a cada uso.
+  return { hooks, permissions: { allow: ['Bash(regente:*)', 'mcp__regente'] } };
 }
 
 export interface ClaudeArgsOptions {
@@ -78,6 +79,8 @@ export interface ClaudeArgsOptions {
   model?: string;
   /** Instruções da role (PLANO 5.3). */
   appendSystemPromptFile?: string;
+  /** H25: o `--mcp-config` com o MCP do Regente. */
+  mcpConfigFile?: string;
   /** Pastas extras (`--add-dir`); o Claude Code carrega e observa as skills em `.claude/skills` delas (F2). */
   addDirs?: readonly string[];
   extraArgs?: readonly string[];
@@ -93,6 +96,7 @@ export function claudeArgs(o: ClaudeArgsOptions): string[] {
     ...(o.model ? ['--model', o.model] : []),
     ...(o.appendSystemPromptFile ? ['--append-system-prompt-file', o.appendSystemPromptFile] : []),
     ...(o.addDirs ?? []).flatMap((d) => ['--add-dir', d]),
+    ...(o.mcpConfigFile ? ['--mcp-config', o.mcpConfigFile] : []),
     ...(o.extraArgs ?? []),
   ];
 }

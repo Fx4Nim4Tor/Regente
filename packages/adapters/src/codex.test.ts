@@ -52,3 +52,12 @@ describe('adaptador Codex (H22)', () => {
     }
   });
 });
+
+describe('MCP do Regente no Codex (H25)', () => {
+  it('liga o servidor regente com as variáveis que ele precisa herdar', () => {
+    const args = codexArgs({ cwd: 'C:/p', instructions: 'x', notify: ['regente'], mcp: { command: 'C:/r/regente.exe', args: ['mcp'], envVars: ['REGENTE_TOKEN'] } });
+    expect(args).toContain('mcp_servers.regente.command="C:/r/regente.exe"');
+    expect(args).toContain('mcp_servers.regente.args=["mcp"]');
+    expect(args).toContain('mcp_servers.regente.env_vars=["REGENTE_TOKEN"]');
+  });
+});
