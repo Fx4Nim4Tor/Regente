@@ -159,9 +159,9 @@ const CODEX_MISSING = 'O Codex não está instalado neste computador. No PowerSh
 /** Bloco de automação (H21). */
 const AUTOMATION_W = 300;
 const AUTOMATION_H = 190;
-/** Bloco de um app de criação (H25): nome, botões e a miniatura da tela do app. */
-const CRAFT_W = 360;
-const CRAFT_H = 280;
+/** Bloco de um app de criação (H27): a tela do app (1280×720) e o cabeçalho, se a janela não mandar outro. */
+const CRAFT_W = 1282;
+const CRAFT_H = 756;
 
 /** Um tipo de nó que a UI pode criar. */
 export interface ExtraPreset {
@@ -350,7 +350,7 @@ export class Daemon {
       root: opts.root,
       // A pasta do workspace é a que o app pode ler e gravar; sem pasta, uma do Regente.
       folderOf: (ws) => this.#workspaces.get(ws)?.folder || join(opts.root, 'criacao', ws),
-      installer: new CraftInstaller({ root: opts.root, ...(opts.craft?.github && { base: opts.craft.github }) }),
+      installer: new CraftInstaller({ root: opts.root, ...(opts.craft?.github && { base: opts.craft.github, raw: `${opts.craft.github}/raw` }) }),
       ...(opts.craft?.command && { command: opts.craft.command }),
     });
     this.crafts.onChange((e) => {
@@ -723,10 +723,11 @@ export class Daemon {
   }
 
   /** App de criação instalado no ponto dado (pedido da UI, H25). */
-  addCraft(input: { ws?: string | undefined; app: CraftApp; x: number; y: number }): UiCraft {
+  addCraft(input: { ws?: string | undefined; app: CraftApp; x: number; y: number; w?: number | undefined; h?: number | undefined }): UiCraft {
     const ws = this.#workspace(input.ws).id;
     const c = this.crafts.add({ ws, app: input.app });
-    this.#layout.set(c.id, { x: input.x, y: input.y, w: CRAFT_W, h: CRAFT_H });
+    // A janela manda o tamanho mínimo do app na escala da tela dela (H27).
+    this.#layout.set(c.id, { x: input.x, y: input.y, w: input.w ?? CRAFT_W, h: input.h ?? CRAFT_H });
     this.#scheduleSave();
     return c;
   }

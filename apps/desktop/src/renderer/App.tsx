@@ -894,7 +894,8 @@ function Shell() {
             clearPicks();
           }}
         />
-        {active && visibleNodes.length === 0 && (
+        {/* Sem agente e sem app de criação (H27: o bloco grande ficaria por baixo do aviso). */}
+        {active && visibleNodes.length === 0 && !s.crafts.some((c) => c.ws === active) && (
           <p id="empty" className="empty">
             Nenhum agente neste workspace. Clique em <Icon name="terminal" size={15} /> na barra para criar um.
           </p>

@@ -14,6 +14,8 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 export const FAKE_CRAFT = fileURLToPath(import.meta.url);
+/** H27: o app falso com janela de verdade (Windows). */
+export const FAKE_CRAFT_WINDOW = fileURLToPath(new URL('./fake-craft-window.ps1', import.meta.url));
 
 const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 

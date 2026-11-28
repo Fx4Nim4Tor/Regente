@@ -30,6 +30,8 @@ export interface InstallerOptions {
   root: string;
   /** Testes: outro "GitHub". */
   base?: string;
+  /** Testes: outro `raw.githubusercontent.com` (README). */
+  raw?: string;
   /** Descompactar um zip numa pasta. */
   extract?: (zip: string, dir: string) => Promise<void>;
 }
@@ -44,12 +46,34 @@ export const appsDir = (root: string): string => join(root, 'apps');
 export class CraftInstaller {
   readonly #root: string;
   readonly #base: string;
+  readonly #raw: string;
   readonly #extract: (zip: string, dir: string) => Promise<void>;
 
   constructor(o: InstallerOptions) {
     this.#root = o.root;
     this.#base = (o.base ?? 'https://github.com').replace(/\/+$/, '');
+    this.#raw = (o.raw ?? 'https://raw.githubusercontent.com').replace(/\/+$/, '');
     this.#extract = o.extract ?? extractZip;
+  }
+
+  /**
+   * Página do app (H27): o README da versão e as notas dela (da página da versão no GitHub,
+   * convertidas para Markdown simples). Sem a API do GitHub.
+   */
+  async details(app: CraftApp, version: string, timeoutMs = 15_000): Promise<{ readme: string; notes: string }> {
+    const repo = CRAFT[app].repo;
+    const get = async (url: string) => {
+      const r = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+      if (!r.ok) throw new Error(`o GitHub respondeu ${r.status}`);
+      return r.text();
+    };
+    const [readme, page] = await Promise.all([get(`${this.#raw}/${repo}/v${version}/README.md`), get(`${this.#base}/${repo}/releases/tag/v${version}`).catch(() => '')]);
+    return { readme: readmeText(readme), notes: releaseNotes(page) };
+  }
+
+  /** Tira o app do computador. */
+  uninstall(app: CraftApp): void {
+    rmSync(this.#appDir(app), { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
   }
 
   #appDir(app: CraftApp): string {
@@ -159,4 +183,67 @@ export class CraftInstaller {
       rmSync(tmp, { recursive: true, force: true });
     }
   }
+}
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ' };
+
+/** As notas da página de uma versão do GitHub (o primeiro `markdown-body`), em Markdown simples. */
+export function releaseNotes(html: string): string {
+  const start = html.search(/<div[^>]*class="[^"]*markdown-body[^"]*"[^>]*>/);
+  if (start < 0) return '';
+  // Até o fim do bloco: conta os <div> abertos e fechados.
+  const re = /<\/?div\b[^>]*>/g;
+  re.lastIndex = start;
+  let depth = 0;
+  let end = html.length;
+  for (let m = re.exec(html); m; m = re.exec(html)) {
+    depth += m[0].startsWith('</') ? -1 : 1;
+    if (depth === 0) {
+      end = m.index;
+      break;
+    }
+  }
+  return html
+    .slice(start, end)
+    .replace(/<h([1-6])[^>]*>/g, (_, n: string) => `\n${'#'.repeat(Number(n))} `)
+    .replace(/<\/h[1-6]>/g, '\n')
+    .replace(/<li[^>]*>/g, '\n- ')
+    .replace(/<(br|\/p|\/ul|\/ol)[^>]*>/g, '\n')
+    .replace(/<code>([^<]*)<\/code>/g, '`$1`')
+    .replace(/<(strong|b)>([^<]*)<\/(strong|b)>/g, '**$2**')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (_, e: string) => ENTITIES[e] ?? '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+
+/**
+ * README para a página do app (H27): o começo dos READMEs do ArtCraft é HTML (logo, selos), que a
+ * leitura segura mostraria como texto cru. Fora dos blocos de código, as tags viram Markdown simples
+ * (títulos e quebras) ou somem; imagens somem (a página não carrega imagens de fora).
+ */
+export function readmeText(md: string): string {
+  return md
+    .split(/(^```[\s\S]*?^```)/m)
+    .map((part, i) =>
+      i % 2 === 1
+        ? part
+        : part
+            .replace(/<!--[\s\S]*?-->/g, '')
+            .replace(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi, (_, n: string, t: string) => `\n${'#'.repeat(Number(n))} ${t.replace(/<[^>]+>/g, '').trim()}\n`)
+            .replace(/<br\s*\/?>/gi, '\n')
+            .replace(/<\/?(b|strong)>/gi, '**')
+            .replace(/<\/?(i|em)>/gi, '*')
+            .replace(/<\/p>/gi, '\n')
+            .replace(/<\/?(p|a|picture|source|img|div|span|sup|sub|details|summary|center|table|tr|td|th|thead|tbody)\b[^>]*>/gi, '')
+            .replace(/&mdash;/g, '—')
+            .replace(/&nbsp;/g, ' ')
+            .replace(/^[ \t]+$/gm, '')
+            .replace(/^[ \t]+(?=\S)/gm, (s) => (s.length >= 4 ? s : ''))
+            .replace(/\n{3,}/g, '\n\n'),
+    )
+    .join('')
+    .trim();
 }

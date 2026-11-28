@@ -3763,7 +3763,7 @@ button.danger-solid:hover:not(:disabled) {
   max-width: 300px;
 }
 
-/* H25: apps de criação (FilmCraft, PhotoCraft): bloco no canvas e catálogo. */
+/* H25/H27: apps de criação (FilmCraft, PhotoCraft): bloco com a tela do app, catálogo e página. */
 .craft {
   width: 100%;
   height: 100%;
@@ -3771,27 +3771,33 @@ button.danger-solid:hover:not(:disabled) {
   flex-direction: column;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-left: 3px solid var(--muted);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
   overflow: hidden;
 }
 
 .craft.on {
-  border-left-color: var(--accent);
+  border-color: var(--accent);
 }
 
 .craft.failed {
-  border-left-color: var(--danger);
+  border-color: var(--danger);
 }
 
 .craft-head {
+  flex: 0 0 34px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 6px 4px 10px;
+  gap: 8px;
+  padding: 0 6px 0 8px;
   cursor: grab;
-  color: var(--accent);
+  border-bottom: 1px solid var(--border);
+}
+
+.craft-head-icon {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
 }
 
 .craft-name {
@@ -3826,7 +3832,7 @@ button.danger-solid:hover:not(:disabled) {
 }
 
 .craft-btn {
-  padding: 3px 10px;
+  padding: 3px 12px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--surface);
@@ -3847,41 +3853,59 @@ button.danger-solid:hover:not(:disabled) {
   cursor: default;
 }
 
-.craft-project {
-  margin: 0 10px 6px;
-  padding: 4px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
-  font-size: 12px;
-}
-
 .craft-screen {
+  position: relative;
   flex: 1;
   min-height: 0;
-  margin: 0 10px 10px;
+  background: #1e1e1e;
+  overflow: hidden;
+  outline: none;
+}
+
+.craft-screen.live {
+  cursor: pointer;
+}
+
+.craft-screen.editing {
+  cursor: default;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.craft-screen.live:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.craft-screen video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
+}
+
+.craft-idle {
+  position: absolute;
+  inset: 0;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  border-radius: 6px;
-  background: var(--bg);
-  overflow: hidden;
-}
-
-.craft-screen img {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-}
-
-.craft-screen p {
-  margin: 0;
-  padding: 12px;
-  color: var(--muted);
-  font-size: 12px;
+  gap: 14px;
+  color: #c9c9c9;
   text-align: center;
+}
+
+.craft-idle img {
+  width: 96px;
+  height: 96px;
+  border-radius: 22px;
+  opacity: 0.9;
+}
+
+.craft-idle p {
+  max-width: 460px;
+  margin: 0;
+  font-size: 14px;
 }
 
 .craft-panel {
@@ -3890,67 +3914,60 @@ button.danger-solid:hover:not(:disabled) {
   left: 50%;
   transform: translateX(-50%);
   z-index: 60;
-  width: min(520px, calc(100vw - 32px));
-  padding: 12px 14px;
+  display: flex;
+  gap: 18px;
+  padding: 16px 20px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
-  font-size: 13px;
 }
 
-.craft-panel-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.craft-panel-head span {
-  flex: 1;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.craft-row {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  padding: 10px 0;
-  border-top: 1px solid var(--border);
-}
-
-.craft-row-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.craft-row-text p {
-  margin: 2px 0 0;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.craft-row-actions {
+.craft-tile {
+  width: 120px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
 }
 
-.craft-alpha {
-  padding: 0 5px;
-  border-radius: 4px;
-  background: var(--warn);
-  color: #fff;
-  font-size: 10px;
-  text-transform: uppercase;
+.craft-tile-icon {
+  padding: 0;
+  border: 0;
+  border-radius: 20px;
+  background: none;
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+.craft-tile-icon:hover {
+  transform: scale(1.05);
+}
+
+.craft-tile-icon img {
+  display: block;
+  width: 88px;
+  height: 88px;
+  border-radius: 20px;
+}
+
+.craft-tile-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.craft-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
 }
 
 .craft-progress {
   position: relative;
-  height: 16px;
-  margin-top: 6px;
-  border-radius: 4px;
+  width: 120px;
+  height: 22px;
+  border-radius: 6px;
   background: var(--bg);
   overflow: hidden;
 }
@@ -3964,17 +3981,51 @@ button.danger-solid:hover:not(:disabled) {
 
 .craft-progress em {
   position: relative;
-  padding-left: 6px;
+  display: block;
   font-size: 11px;
   font-style: normal;
+  line-height: 22px;
+  text-align: center;
 }
 
 .craft-error {
-  color: var(--danger) !important;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--danger);
+  font-size: 11px;
 }
 
-.craft-panel-foot {
-  margin: 8px 0 0;
-  color: var(--muted);
-  font-size: 11.5px;
+.skill-page.craft-page {
+  position: fixed;
+  right: 90px;
+  z-index: 61;
+}
+
+.craft-page-icon {
+  width: 72px;
+  height: 72px;
+  border-radius: 16px;
+}
+
+.craft-page .skill-page-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.craft-page .craft-actions {
+  flex-direction: row;
+}
+
+.craft-page-version {
+  margin: 4px 0 8px;
+  font-size: 15px;
+}
+
+.craft-page-blocks {
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.8;
 }

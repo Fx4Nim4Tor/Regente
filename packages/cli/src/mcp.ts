@@ -31,7 +31,7 @@ export interface McpServeOptions {
 }
 
 const INSTRUCTIONS =
-  'Regente: tools of the creative apps (FilmCraft video editor, PhotoCraft image editor) connected to you on the canvas. Tool names start with the app (filmcraft_…, photocraft_…). The app runs live on the human screen and opens itself on the first call. Start with <app>_command_list (filter by a word), inspect with <app>_doc_inspect, check results with <app>_render_preview or <app>_ui_screenshot. Keep files in the workspace folder.';
+  'Regente: tools of the creative apps (FilmCraft video editor, PhotoCraft image editor) connected to you on the canvas. Tool names start with the app (filmcraft_…, photocraft_…). The app runs live inside its block on the canvas (the human watches) and opens itself on the first call. Start with <app>_command_list (filter by a word), inspect with <app>_doc_inspect, check results with <app>_render_preview or <app>_ui_screenshot. Keep files in the workspace folder.';
 
 /** Ferramentas e chamadas dos apps ligados (o mesmo para `regente mcp` e `regente craft`). */
 export class CraftTools {

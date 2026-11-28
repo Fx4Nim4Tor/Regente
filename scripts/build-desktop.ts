@@ -57,6 +57,9 @@ await Promise.all([
 
 const require = createRequire(join(APP, 'package.json'));
 copyFileSync(join(APP, 'src', 'renderer', 'index.html'), join(OUT, 'renderer', 'index.html'));
+// Ícones dos apps de criação (H27; dos repositórios oficiais, MIT/Apache).
+mkdirSync(join(OUT, 'renderer', 'craft'), { recursive: true });
+for (const f of ['filmcraft.png', 'photocraft.png']) copyFileSync(join(APP, 'assets', 'craft', f), join(OUT, 'renderer', 'craft', f));
 // Tela de abertura (H17).
 copyFileSync(join(APP, 'src', 'renderer', 'splash.html'), join(OUT, 'renderer', 'splash.html'));
 // Ícone da janela e da barra de tarefas (gerado do SVG por scripts/render-icon.mjs).

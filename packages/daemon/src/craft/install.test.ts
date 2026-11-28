@@ -97,3 +97,31 @@ describe('instalação dos apps de criação (H25)', () => {
     await expect(inst.install('filmcraft')).rejects.toThrow(/sem internet/);
   });
 });
+
+describe('página do app (H27)', () => {
+  it('README sem o HTML do começo e notas da versão em Markdown', async () => {
+    const { readmeText, releaseNotes } = await import('./install.ts');
+    const md = '<p align="center"><img src="logo.svg" width="200"></p>\n<h1 align="center">FilmCraft</h1>\n<p align="center"><b>Editor de vídeo</b> &mdash; aberto.<br>Por <i>ArtCraft</i>.</p>\n\n```html\n<b>fica</b>\n```\n';
+    const t = readmeText(md);
+    expect(t).toContain('# FilmCraft');
+    expect(t).toContain('**Editor de vídeo** — aberto.');
+    expect(t).toContain('*ArtCraft*');
+    expect(t).not.toContain('<img');
+    expect(t).toContain('```html\n<b>fica</b>\n```');
+    const html = '<html><div class="x"><div class="markdown-body my-3"><h2>What&#39;s Changed</h2><ul><li><code>render</code>: mais rápido</li><li>áudio</li></ul><div>dentro</div></div><div>fora</div></html>';
+    const n = releaseNotes(html);
+    expect(n).toBe("## What's Changed\n\n- `render`: mais rápido\n- áudio\ndentro");
+    expect(releaseNotes('<html>sem notas</html>')).toBe('');
+  });
+
+  it('desinstalar apaga a pasta do app', async () => {
+    const { root, extract } = setup();
+    const gh = await fakeGithub({ version: '0.20.1', zip: Buffer.from('um') });
+    const inst = new CraftInstaller({ root, base: gh.base, extract });
+    await inst.install('filmcraft');
+    expect(inst.installed('filmcraft')).not.toBeNull();
+    inst.uninstall('filmcraft');
+    expect(inst.installed('filmcraft')).toBeNull();
+    expect(existsSync(join(root, 'apps', 'filmcraft'))).toBe(false);
+  });
+});

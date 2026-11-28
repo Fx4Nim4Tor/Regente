@@ -9,7 +9,7 @@ import { MIN_H, MIN_W, NODE_H, NODE_W } from './canvas-layout.ts';
 import { PORTAL_H, PORTAL_W } from './PortalNode.tsx';
 import { ANDROID_H, ANDROID_W } from './AndroidNode.tsx';
 import { attachFiles, expectAutomation, expectCraft, expectNote, expectPortal, getCraftToPlace, rectFrom, setCraftToPlace, setTerminalPlacement } from './placement-store.ts';
-import { CRAFT_H, CRAFT_TITLES, CRAFT_W } from './CraftNode.tsx';
+import { CRAFT_TITLES, craftMinSize } from './CraftNode.tsx';
 import { AUTOMATION_H, AUTOMATION_W } from './AutomationNode.tsx';
 import { session } from './session.ts';
 import { setTool, useTool } from './tool-store.ts';
@@ -58,7 +58,7 @@ export function PlaceCapture() {
         : automation
         ? rectFrom(a.x, a.y, b.x, b.y, { w: 260, h: 160 }, { w: AUTOMATION_W, h: AUTOMATION_H }, CLICK_PX / zoom)
         : craft
-        ? { x: a.x, y: a.y, w: CRAFT_W, h: CRAFT_H }
+        ? { x: a.x, y: a.y, ...craftMinSize() }
         : rectFrom(a.x, a.y, b.x, b.y, { w: 180, h: 120 }, { w: NOTE_W, h: NOTE_H }, CLICK_PX / zoom);
     setTool('select');
     if (tool === 'place-attachment') {
@@ -86,7 +86,7 @@ export function PlaceCapture() {
       setCraftToPlace(null);
       if (!craft) return;
       if (ws) expectCraft(ws, rect);
-      session.request('craft.add', { ...(ws && { ws }), app: craft, x: rect.x, y: rect.y }).catch((err: Error) => session.say(`não consegui pôr o app: ${err.message}`));
+      session.request('craft.add', { ...(ws && { ws }), app: craft, x: rect.x, y: rect.y, w: rect.w, h: rect.h }).catch((err: Error) => session.say(`não consegui pôr o app: ${err.message}`));
       return;
     }
     if (automation) {

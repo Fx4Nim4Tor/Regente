@@ -78,6 +78,11 @@ declare global {
       openTemplate(): Promise<{ name: string; text: string } | null>;
       capturePortal(id: number): Promise<string>;
       pickFiles(): Promise<string[]>;
+      craftAttach(pid: number, width: number, height: number): Promise<{ hwnd: number; sourceId: string; width: number; height: number } | null>;
+      craftSize(hwnd: number, width: number, height: number): Promise<{ width: number; height: number; alive: boolean } | null>;
+      craftEdit(hwnd: number, rect: { x: number; y: number; width: number; height: number }): Promise<boolean>;
+      craftPark(hwnd: number): Promise<boolean>;
+      onCraftEditEnd(cb: (hwnd: number) => void): () => void;
       pathForFile(file: File): string;
       openAttachment(ws: string, id: string, name: string): Promise<string>;
       setPortalDevice(id: number, device: string, landscape: boolean, reload?: boolean): Promise<boolean>;

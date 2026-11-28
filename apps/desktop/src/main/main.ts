@@ -11,11 +11,12 @@ import { spawn as spawnProcess } from 'node:child_process';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BrowserWindow, ClipboardItem, Menu, Tray, app, clipboard, dialog, ipcMain, nativeImage, net, protocol, session, shell, webContents, type IpcMainInvokeEvent } from 'electron';
+import { BrowserWindow, ClipboardItem, Menu, Tray, app, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, net, protocol, screen, session, shell, webContents, type IpcMainInvokeEvent } from 'electron';
 import { AttachmentId, PORTAL_DEVICES, WorkspaceId, type PortalDevice } from '@regente/protocol';
 import { TEMPLATE_MAX_BYTES, daemonInfoFile, regenteHome } from '@regente/storage';
 import { UPDATE_BASE, UPDATE_PUBLIC_KEY, changedFiles, downloadFiles, fetchRelease, isNewer, readLocalManifest, watchUpdates, writeSwapPlan, type Manifest } from './update.ts';
 import { DaemonSupervisor } from './daemon-process.ts';
+import { CraftWindows } from './craft-window.ts';
 import { AndroidManager, type AndroidInput } from './android.ts';
 import { BrowserManager } from './browser/manager.ts';
 import { PortalDownloads, fileIn, listDownloads } from './browser/downloads.ts';
@@ -113,6 +114,43 @@ const REPO = join(OUT, '..', '..', '..');
 const EXE = process.platform === 'win32' ? '.exe' : '';
 
 const root = regenteHome();
+/** Janelas escondidas dos apps de criação (H27). */
+const craftWindows = new CraftWindows(join(root, 'run'));
+/**
+ * Diálogos dos apps de criação (H27): abrir/salvar arquivo e avisos são janelas próprias do
+ * Windows e nasceriam junto da janela escondida, fora das telas. Enquanto o app está aberto, os
+ * que aparecem fora das telas vão para o centro da janela do Regente.
+ */
+const craftWatched = new Set<number>();
+function watchCraftDialogs(pid: number, hwnd: number): void {
+  if (craftWatched.has(hwnd)) return;
+  craftWatched.add(hwnd);
+  const timer = setInterval(() => {
+    void (async () => {
+      if (!(await craftWindows.alive(hwnd))) {
+        clearInterval(timer);
+        craftWatched.delete(hwnd);
+        return;
+      }
+      if (!win || win.isDestroyed()) return;
+      const b = win.getBounds();
+      const c = screen.dipToScreenPoint({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+      await craftWindows.dialogs(pid, hwnd, c.x, c.y);
+    })().catch(() => {});
+  }, 700);
+}
+/** App sendo editado no lugar (H27): a janela dele está em cima do bloco. */
+let craftEditing: number | null = null;
+/** Voltou ao Regente (clique fora do app, mover ou esconder a janela): o app sai de cima do bloco. */
+function endCraftEdit(): void {
+  const hwnd = craftEditing;
+  if (!hwnd) return;
+  craftEditing = null;
+  void craftWindows.park(hwnd);
+  if (win && !win.isDestroyed()) win.webContents.send('regente:craft-edit-end', hwnd);
+}
+/** A janela de app escondida que a próxima captura da página recebe (H27). */
+let craftCapture: { source: Electron.DesktopCapturerSource; at: number } | null = null;
 app.setPath('userData', join(root, 'electron'));
 app.setAppUserModelId('Regente');
 
@@ -384,6 +422,8 @@ function createWindow(): void {
     win?.hide();
     trayFirstNotice();
   });
+  // H27: voltar ao Regente (ou mexer na janela dele) encerra a edição no lugar de um app de criação.
+  for (const ev of ['focus', 'move', 'resize', 'minimize', 'hide'] as const) win.on(ev as 'focus', endCraftEdit);
   win.on('closed', () => (win = null));
   void win.loadFile(join(OUT, 'renderer', 'index.html'));
 }
@@ -564,7 +604,21 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   void app.whenReady().then(() => {
-    session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+    // Uma só exceção: a página do próprio app capturando a janela de um app de criação (H27,
+    // só vídeo); qual janela é decidido abaixo, no setDisplayMediaRequestHandler.
+    session.defaultSession.setPermissionRequestHandler((wc, perm, cb, details) => {
+      const video = 'mediaTypes' in details && (details.mediaTypes ?? []).length > 0 && (details.mediaTypes ?? []).every((m) => m === 'video');
+      cb(perm === 'display-capture' && video && !!win && wc === win.webContents && details.requestingUrl.startsWith('file://'));
+    });
+    // Apps de criação (H27): a página do app pede a captura (getDisplayMedia) logo depois de o
+    // processo principal esconder a janela do app; ela recebe só essa janela, sem áudio. Nenhum
+    // outro pedido de captura é atendido.
+    session.defaultSession.setDisplayMediaRequestHandler((req, cb) => {
+      const next = craftCapture;
+      craftCapture = null;
+      if (!next || !win || req.frame?.url.startsWith('file://') !== true || Date.now() - next.at > 10_000) return cb({});
+      cb({ video: next.source });
+    });
     // Portais: sem câmera, microfone, localização, notificações etc. Downloads vão para a pasta
     // do navegador (H8), perguntada no primeiro.
     const portalSession = session.fromPartition(PORTAL_PARTITION);
@@ -592,6 +646,43 @@ if (!app.requestSingleInstanceLock()) {
       headers.set('access-control-allow-origin', '*');
       return new Response(res.body, { status: res.status, headers });
     });
+    // Apps de criação dentro do bloco (H27): esconder a janela do app, capturar e repassar a entrada.
+    ipcMain.handle('regente:craft-attach', async (e, pid: unknown, w: unknown, h: unknown) => {
+      if (!fromApp(e) || process.platform !== 'win32' || typeof pid !== 'number' || pid <= 0) return null;
+      const r = await craftWindows.attach(pid, Number(w), Number(h));
+      if (!r) return null;
+      const id = `window:${r.hwnd}:0`;
+      // A próxima captura pedida pela página é esta janela (setDisplayMediaRequestHandler).
+      const sources = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } });
+      const source = sources.find((s) => s.id === id);
+      if (!source) return null;
+      craftCapture = { source, at: Date.now() };
+      watchCraftDialogs(pid, r.hwnd);
+      return { hwnd: r.hwnd, sourceId: id, width: r.info.cw, height: r.info.ch };
+    });
+    ipcMain.handle('regente:craft-size', async (e, hwnd: unknown, w: unknown, h: unknown) => {
+      if (!fromApp(e) || typeof hwnd !== 'number') return null;
+      const info = await craftWindows.size(hwnd, Number(w), Number(h));
+      return { width: info.cw, height: info.ch, alive: info.alive };
+    });
+    // Editar no lugar: a janela do app vai para cima do bloco (retângulo em pixels CSS da página).
+    ipcMain.handle('regente:craft-edit', async (e, hwnd: unknown, rect: unknown) => {
+      if (!fromApp(e) || !win || typeof hwnd !== 'number' || !rect || typeof rect !== 'object') return false;
+      const r = rect as { x: number; y: number; width: number; height: number };
+      const cb = win.getContentBounds();
+      const p = screen.dipToScreenRect(win, { x: Math.round(cb.x + r.x), y: Math.round(cb.y + r.y), width: Math.round(r.width), height: Math.round(r.height) });
+      if (craftEditing && craftEditing !== hwnd) await craftWindows.park(craftEditing);
+      craftEditing = hwnd;
+      await craftWindows.edit(hwnd, p.x, p.y, Number(win.getNativeWindowHandle().readBigUInt64LE()));
+      return true;
+    });
+    ipcMain.handle('regente:craft-park', async (e, hwnd: unknown) => {
+      if (!fromApp(e) || typeof hwnd !== 'number') return false;
+      if (craftEditing === hwnd) craftEditing = null;
+      await craftWindows.park(hwnd);
+      return true;
+    });
+
     ipcMain.handle('regente:pick-files', async (e) => {
       if (!fromApp(e) || !win) return [];
       // Testes (só em desenvolvimento): o arquivo vem do ambiente em vez do diálogo nativo.
@@ -884,6 +975,7 @@ if (!app.requestSingleInstanceLock()) {
   // Encerra o daemon que esta janela lançou (e os agentes dele) antes de sair.
   let stopped = false;
   // E os aparelhos Android em uso, salvando o estado (só espera o emulador aceitar o pedido).
+  app.on('will-quit', () => craftWindows.close());
   app.on('before-quit', (e) => {
     quitting = true;
     if (stopped) return;

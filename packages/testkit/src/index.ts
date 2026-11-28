@@ -23,4 +23,4 @@ export {
   type SpawnFakeAgentOptions,
   type SpawnPtyOptions,
 } from './pty.ts';
-export { FAKE_CRAFT } from './fake-craft.ts';
+export { FAKE_CRAFT, FAKE_CRAFT_WINDOW } from './fake-craft.ts';

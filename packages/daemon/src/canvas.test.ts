@@ -559,7 +559,7 @@ describe('apps de criação (H25)', () => {
 
     const e = (await open()).daemon;
     expect(e.crafts.ui(c.id)).toMatchObject({ app: 'filmcraft', project: 'C:/v/corte.fcproj', running: false, starting: false, error: null });
-    expect(e.layout().nodes[c.id]).toMatchObject({ x: 40, y: 50, w: 360, h: 280 });
+    expect(e.layout().nodes[c.id]).toMatchObject({ x: 40, y: 50, w: 1282, h: 756 });
     expect(e.connections()).toHaveLength(1);
   });
 });

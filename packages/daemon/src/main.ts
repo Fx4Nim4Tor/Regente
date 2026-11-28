@@ -102,7 +102,13 @@ async function main(): Promise<number> {
   // Testes de ponta a ponta (H25): um GitHub falso e um app de criação falso em Node.
   const craftGithub = values.fakeagent ? process.env['REGENTE_TEST_CRAFT_GITHUB'] : undefined;
   const craftFake = values.fakeagent ? process.env['REGENTE_TEST_CRAFT_FAKE'] : undefined;
-  const craft = craftGithub || craftFake ? { ...(craftGithub && { github: craftGithub }), ...(craftFake && { command: (exe: string) => ({ command: values.node ?? 'node', args: [craftFake, basename(exe)] }) }) } : undefined;
+  // H27: o app falso com janela de verdade (PowerShell), para a captura dentro do bloco.
+  const craftWindow = values.fakeagent ? process.env['REGENTE_TEST_CRAFT_WINDOW'] : undefined;
+  const craftCommand = (exe: string) =>
+    craftWindow && !/-cli(\.exe)?$/i.test(exe)
+      ? { command: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', craftWindow, basename(exe)] }
+      : { command: values.node ?? 'node', args: [craftFake!, basename(exe)] };
+  const craft = craftGithub || craftFake ? { ...(craftGithub && { github: craftGithub }), ...(craftFake && { command: craftCommand }) } : undefined;
   const daemon = new Daemon({
     root,
     cliPath,

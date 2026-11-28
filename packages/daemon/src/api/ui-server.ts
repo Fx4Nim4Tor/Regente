@@ -740,21 +740,29 @@ class UiConnection {
         } catch (e) {
           throw new UiFailure(RpcErrorCode.REJECTED, (e as Error).message);
         }
+      case 'craft.details':
+        try {
+          return await d.crafts.details((params as UiParamsOf<'craft.details'>).app);
+        } catch (e) {
+          throw new UiFailure(RpcErrorCode.REJECTED, (e as Error).message);
+        }
+      case 'craft.uninstall':
+        try {
+          return d.crafts.uninstall((params as UiParamsOf<'craft.uninstall'>).app);
+        } catch (e) {
+          throw new UiFailure(RpcErrorCode.REJECTED, (e as Error).message);
+        }
       case 'craft.remove':
         return { ok: await d.trashItem((params as UiParamsOf<'craft.remove'>).craft) };
       case 'craft.update':
       case 'craft.open':
-      case 'craft.close':
-      case 'craft.front':
-      case 'craft.shot': {
+      case 'craft.close': {
         const { craft } = params as { craft: string };
         if (!d.crafts.has(craft)) throw new UiFailure(RpcErrorCode.NOT_FOUND, `app inexistente: ${craft}`);
         try {
           if (method === 'craft.update') return d.crafts.update(craft, (params as UiParamsOf<'craft.update'>).patch);
           if (method === 'craft.open') return await d.crafts.open(craft);
-          if (method === 'craft.close') return { ok: d.crafts.close(craft) };
-          if (method === 'craft.front') return { ok: d.crafts.front(craft) };
-          return { png: await d.crafts.shot(craft) };
+          return { ok: d.crafts.close(craft) };
         } catch (e) {
           throw new UiFailure(RpcErrorCode.REJECTED, (e as Error).message);
         }

@@ -221,6 +221,8 @@ export const UiCraft = z.strictObject({
   starting: z.boolean(),
   /** Por que não abriu ou fechou sozinho. */
   error: z.string().nullable(),
+  /** Processo do app aberto (H27: a janela do Regente acha a janela dele e mostra dentro do bloco). */
+  pid: z.number().int().nullable(),
 });
 export type UiCraft = z.infer<typeof UiCraft>;
 
@@ -440,15 +442,15 @@ export const UiParams = {
   /** Baixa do GitHub e instala (ou atualiza) um app; o progresso chega por `craft.catalog`. */
   'craft.install': z.strictObject({ app: CraftApp }),
   /** App instalado no canvas, no ponto dado. */
-  'craft.add': z.strictObject({ ws: WorkspaceId.optional(), app: CraftApp, x: z.number().finite(), y: z.number().finite() }),
+  'craft.add': z.strictObject({ ws: WorkspaceId.optional(), app: CraftApp, x: z.number().finite(), y: z.number().finite(), w: z.number().finite().positive().optional(), h: z.number().finite().positive().optional() }),
   'craft.update': z.strictObject({ craft: CraftId, patch: z.strictObject({ project: z.string().max(4096).nullable().optional() }) }),
   'craft.remove': z.strictObject({ craft: CraftId }),
   'craft.open': z.strictObject({ craft: CraftId }),
   'craft.close': z.strictObject({ craft: CraftId }),
-  /** Traz a janela do app para a frente. */
-  'craft.front': z.strictObject({ craft: CraftId }),
-  /** Miniatura da tela do app (PNG em base64; `null` fechado). */
-  'craft.shot': z.strictObject({ craft: CraftId }),
+  /** Página do app (H27): README e notas da versão, do GitHub. */
+  'craft.details': z.strictObject({ app: CraftApp }),
+  /** Tira o app do computador (nenhum bloco dele pode estar aberto). */
+  'craft.uninstall': z.strictObject({ app: CraftApp }),
   /** Desfazer (H17): volta itens apagados pela UI (agente, nota, navegador, anexo, pasta). */
   'trash.restore': z.strictObject({ ids: z.array(LayoutTarget).min(1).max(200) }),
   /** Compartilhar (C6): convite novo para o workspace (abre o servidor na primeira vez). */

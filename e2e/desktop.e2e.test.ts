@@ -489,9 +489,9 @@ describe('janela do Regente', () => {
     await shot(page, 'h22-codex-ausente');
   });
 
-  it('H25: catálogo Criação: instala do GitHub (falso), põe no canvas, liga ao agente, ele usa o app; miniatura ao vivo', async () => {
+  it('H25/H27: catálogo em ícones com a página do app; instala do GitHub (falso); o app abre dentro do bloco (vídeo), edita no lugar; o agente usa', async () => {
     const { createHash } = await import('node:crypto');
-    const { FAKE_CRAFT } = await import('@regente/testkit');
+    const { FAKE_CRAFT, FAKE_CRAFT_WINDOW } = await import('@regente/testkit');
     const tmp = mkdtempSync(join(tmpdir(), 'regente-e2e-zip-'));
     // Zip como o do FilmCraft (uma pasta com o app e a CLI); quem roda é o app falso em Node.
     const src = join(tmp, 'filmcraft-0.20.1-windows-x64-portable');
@@ -507,32 +507,60 @@ describe('janela do Regente', () => {
       if (req.url === '/storytold/filmcraft/releases/download/v0.20.1/SHA256SUMS.txt') return res.end(`${createHash('sha256').update(zip).digest('hex')}  ${asset}\n`);
       // Devagar, para a barra de progresso aparecer.
       if (req.url === `/storytold/filmcraft/releases/download/v0.20.1/${asset}`) return void setTimeout(() => res.writeHead(200, { 'content-length': zip.length }).end(zip), 800);
+      // Página do app: README (começa com HTML, como o de verdade) e notas da versão.
+      if (req.url === '/raw/storytold/filmcraft/v0.20.1/README.md') return res.end('<p align="center"><img src="x.png"></p>\n<h1 align="center">FilmCraft</h1>\n\nEditor de vídeo de **teste**.\n');
+      if (req.url === '/storytold/filmcraft/releases/tag/v0.20.1') return res.end('<html><div class="markdown-body my-3"><h2>Mudanças</h2><ul><li>corte mais rápido</li></ul></div></html>');
       res.writeHead(404).end();
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     try {
-      const page = await launch(false, { REGENTE_TEST_CRAFT_GITHUB: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, REGENTE_TEST_CRAFT_FAKE: FAKE_CRAFT });
+      const page = await launch(false, {
+        REGENTE_TEST_CRAFT_GITHUB: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+        REGENTE_TEST_CRAFT_FAKE: FAKE_CRAFT,
+        // O app falso com janela de verdade (a captura dentro do bloco precisa de uma janela).
+        REGENTE_TEST_CRAFT_WINDOW: FAKE_CRAFT_WINDOW,
+      });
       await addNode(page, 'Sh', 'shell');
 
       // 1. Catálogo: os dois apps, com a versão do GitHub; instalar o FilmCraft.
+      // 1. Catálogo: só os ícones, cada um com o botão Instalar.
       await page.click('button[aria-label^="Criação"]');
-      const film = page.locator('.craft-row[data-app="filmcraft"]');
-      await expect.poll(() => film.locator('button').first().innerText(), { timeout: 10_000 }).toBe('Instalar v0.20.1');
-      expect(await page.locator('.craft-row[data-app="photocraft"] button').first().innerText()).toBe('Instalar v0.23.1');
-      await shot(page, 'h25-catalogo');
-      await film.locator('button', { hasText: 'Instalar' }).click();
-      await expect.poll(() => film.innerText(), { timeout: 20_000 }).toContain('v0.20.1 instalada');
+      const film = page.locator('.craft-tile[data-app="filmcraft"]');
+      await film.waitFor();
+      expect(await page.locator('.craft-tile').count()).toBe(2);
+      expect(await film.locator('img').getAttribute('src')).toBe('craft/filmcraft.png');
+      await expect.poll(() => film.locator('img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(256);
+      expect(await film.locator('button.craft-btn').innerText()).toBe('Instalar');
+      await shot(page, 'h27-catalogo');
 
-      // 2. Pôr no canvas: clique num canto livre.
-      await film.locator('button', { hasText: 'Pôr no canvas' }).click();
-      const box = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
-      await page.locator('.place-capture').click({ position: { x: box.w - 420, y: box.h - 330 } });
+      // 2. O ícone abre a página do app, no formato da página de uma skill (README sem HTML cru).
+      await film.locator('.craft-tile-icon').click();
+      const pg = page.locator('.craft-page[data-app="filmcraft"]');
+      await expect.poll(() => pg.locator('.skill-md-render').innerText(), { timeout: 10_000 }).toContain('Editor de vídeo de teste');
+      expect(await pg.locator('.skill-md-render').innerHTML()).not.toContain('&lt;p');
+      await pg.locator('.skill-tabs button', { hasText: 'Versões' }).click();
+      await expect.poll(() => pg.locator('.skill-page-body').innerText()).toContain('corte mais rápido');
+      await shot(page, 'h27-pagina');
+      await pg.locator('.skill-page-close').click();
+
+      // 3. Instalar; depois o botão vira "Usar".
+      await film.locator('button', { hasText: 'Instalar' }).click();
+      await expect.poll(() => film.locator('button.craft-btn').innerText().catch(() => ''), { timeout: 20_000 }).toBe('Usar');
+
+      // 4. Usar: o bloco nasce no tamanho mínimo do app (1280×720 pontos e o cabeçalho).
+      // Longe do terminal: com zoom menor, embaixo dele.
+      for (let i = 0; i < 3; i++) await page.locator('button[aria-label="Menos zoom"]').click();
+      await settle(page);
+      await film.locator('button', { hasText: 'Usar' }).click();
+      const sh = (await panel(page, 'Sh').boundingBox())!;
+      await page.locator('.place-capture').click({ position: { x: Math.max(20, sh.x - 40), y: sh.y + sh.height + 60 } });
       const block = page.locator('.craft[data-app="filmcraft"]');
       await block.waitFor();
-      await settle(page);
+      expect(await block.locator('xpath=..').evaluate((n: HTMLElement) => [n.style.width, n.style.height])).toEqual(['1282px', '756px']);
       expect(await block.locator('.craft-status').innerText()).toBe('Fechado');
+      await settle(page);
 
-      // 3. Liga ao agente (do terminal até o bloco) e o agente usa pela CLI: o app abre sozinho.
+      // 5. Liga ao agente (do terminal até o bloco) e o agente usa pela CLI: o app abre sozinho.
       const h = (await panel(page, 'Sh').locator('.react-flow__handle-right').boundingBox())!;
       const b = (await block.boundingBox())!;
       await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
@@ -549,16 +577,28 @@ describe('janela do Regente', () => {
       await expect.poll(out, { timeout: 30_000 }).toContain('ran {"id":"timeline.razor"}');
       expect(await out()).toMatch(/filmcraft\s+FilmCraft 0\.20\.1\s+closed/);
 
-      // 4. Aberto: o bloco mostra a miniatura ao vivo; Fechar fecha.
-      await expect.poll(() => block.getAttribute('data-running'), { timeout: 10_000 }).toBe('1');
-      await block.locator('.craft-screen img').waitFor({ timeout: 15_000 });
-      expect(await block.locator('.craft-status').innerText()).toBe('Aberto');
-      await shot(page, 'h25-bloco-aberto');
+      // 6. Aberto dentro do bloco: o vídeo da janela escondida, no tamanho do bloco em 100%.
+      await expect.poll(() => block.getAttribute('data-attached'), { timeout: 30_000 }).toBe('1');
+      const dpr = await page.evaluate(() => devicePixelRatio);
+      await expect.poll(() => block.locator('video').evaluate((v: HTMLVideoElement) => v.videoWidth), { timeout: 15_000 }).toBe(Math.round(1280 * dpr));
+      const t0 = await block.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime);
+      await expect.poll(() => block.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(t0);
+      expect(await block.locator('.craft-status').innerText()).toContain('clique na tela para mexer');
+      await shot(page, 'h27-bloco-video');
+
+      // 7. Editar no lugar: o canvas vai para 100% no bloco; Concluir volta ao vídeo.
+      await block.locator('.craft-screen').click();
+      await expect.poll(() => block.locator('.craft-status').innerText()).toContain('Editando');
+      expect(await page.locator('.zoom-value').innerText()).toBe('100%');
+      await shot(page, 'h27-editando');
+      await block.locator('button', { hasText: 'Concluir' }).click();
+      await expect.poll(() => block.locator('.craft-status').innerText()).toContain('clique na tela para mexer');
+
+      // 8. Fechar fecha o app; Abrir abre de novo dentro do bloco.
       await block.locator('button', { hasText: 'Fechar' }).click();
       await expect.poll(() => block.getAttribute('data-running'), { timeout: 15_000 }).toBe('0');
-      // Abrir pelo botão.
       await block.locator('button', { hasText: 'Abrir' }).click();
-      await expect.poll(() => block.getAttribute('data-running'), { timeout: 15_000 }).toBe('1');
+      await expect.poll(() => block.getAttribute('data-attached'), { timeout: 30_000 }).toBe('1');
     } finally {
       server.close();
       rmSync(tmp, { recursive: true, force: true });

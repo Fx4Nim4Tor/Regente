@@ -19,6 +19,18 @@ contextBridge.exposeInMainWorld('regente', {
   capturePortal: (id: number): Promise<string> => ipcRenderer.invoke('regente:portal-capture', id),
   /** Anexos (C5): escolher arquivos, caminho de um arquivo arrastado para a janela, abrir no programa padrão. */
   pickFiles: (): Promise<string[]> => ipcRenderer.invoke('regente:pick-files'),
+  /** Apps de criação dentro do bloco (H27): esconder a janela do app e capturar; tamanho; entrada. */
+  craftAttach: (pid: number, width: number, height: number): Promise<{ hwnd: number; sourceId: string; width: number; height: number } | null> =>
+    ipcRenderer.invoke('regente:craft-attach', pid, width, height),
+  craftSize: (hwnd: number, width: number, height: number): Promise<{ width: number; height: number; alive: boolean } | null> => ipcRenderer.invoke('regente:craft-size', hwnd, width, height),
+  craftEdit: (hwnd: number, rect: { x: number; y: number; width: number; height: number }): Promise<boolean> => ipcRenderer.invoke('regente:craft-edit', hwnd, rect),
+  craftPark: (hwnd: number): Promise<boolean> => ipcRenderer.invoke('regente:craft-park', hwnd),
+  /** O app saiu de cima do bloco (você voltou ao Regente). */
+  onCraftEditEnd: (cb: (hwnd: number) => void): (() => void) => {
+    const fn = (_e: unknown, hwnd: number) => cb(hwnd);
+    ipcRenderer.on('regente:craft-edit-end', fn);
+    return () => ipcRenderer.removeListener('regente:craft-edit-end', fn);
+  },
   pathForFile: (file: File): string => webUtils.getPathForFile(file),
   openAttachment: (ws: string, id: string, name: string): Promise<string> => ipcRenderer.invoke('regente:open-attachment', ws, id, name),
   setPortalDevice: (id: number, device: string, landscape: boolean, reload = false): Promise<boolean> => ipcRenderer.invoke('regente:portal-device', id, device, landscape, reload),

@@ -109,7 +109,7 @@ Load the \`regente:android\` skill before using it, or run \`regente android gui
 
 ## Creative apps (FilmCraft video, PhotoCraft image)
 
-A FilmCraft or PhotoCraft connected to you is a real editor open on the human's screen. Use its MCP
+A FilmCraft or PhotoCraft connected to you is a real editor running live inside its block on the canvas. Use its MCP
 tools from the \`regente\` server, named after the app (\`filmcraft_command_run\`,
 \`photocraft_doc_open\`...). The app opens itself on the first call. Start with \`*_command_list\`
 (filter by a word) to find command ids, inspect with \`*_doc_inspect\`, and check your work with
@@ -145,7 +145,7 @@ Keep messages to other agents lean: short self-contained requests, replies of at
 /** Aviso ao ligar um app de criação a um agente (H25), pelo contexto do próximo prompt. */
 export function craftConnectedNotice(titles: string[]): string {
   const list = titles.map((t) => `"${t}"`).join(', ');
-  return `[Regente] ${list} ${titles.length === 1 ? 'is' : 'are'} now connected to you: use its tools from the \`regente\` MCP server (\`${titles[0]!.toLowerCase()}_command_list\` first). It opens on the human's screen on the first call.`;
+  return `[Regente] ${list} ${titles.length === 1 ? 'is' : 'are'} now connected to you: use its tools from the \`regente\` MCP server (\`${titles[0]!.toLowerCase()}_command_list\` first). It runs live inside its block on the canvas and opens on the first call.`;
 }
 
 /** Aviso ao agente quando o modo de uma ligação muda (H20), pelo contexto do próximo prompt. */

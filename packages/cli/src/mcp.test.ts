@@ -125,8 +125,8 @@ describe('apps de criação pelos agentes (H25)', () => {
     expect(calls).not.toMatch(/[0-9a-f]{64}/);
     const shot = await cli(['craft', 'filmcraft', 'ui_screenshot'], agentEnv('Editor'));
     expect(shot.out).toMatch(/^image: .*\.png\nscreenshot\n$/);
-    // Miniatura do canvas.
-    expect(await daemon.crafts.shot(craft.id)).toMatch(/^iVBOR/);
+    // A janela do Regente acha a janela do app pelo processo (H27).
+    expect(daemon.crafts.ui(craft.id)?.pid).toBeGreaterThan(0);
 
     // Fechou: o agente chama de novo e ele abre outra vez.
     daemon.crafts.close(craft.id);
