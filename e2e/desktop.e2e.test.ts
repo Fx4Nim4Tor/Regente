@@ -984,23 +984,31 @@ describe('janela do Regente', () => {
       await expect.poll(() => page.locator('.shot-editor').count()).toBe(0);
 
       // Print do navegador de longe: a página em 100% (nítida), não no tamanho pequeno do zoom.
-      const cssW = Number(await page.evaluate(() => (document.querySelector('.portal-box webview') as unknown as { executeJavaScript(c: string): Promise<unknown> }).executeJavaScript('innerWidth')));
+      // Largura do layout da página = largura do navegador no canvas em 100%.
+      const cssW = (await page.locator('.portal-box').boundingBox())!.width / (parseInt(zoomBefore, 10) / 100);
       await page.click('button[aria-label="Print de um item"]');
-      let covered = false;
+      // O canvas não se mexe durante o print (nada de aproximar e voltar) e é rápido.
+      const vp = () => page.evaluate(() => document.querySelector('.react-flow__viewport')!.getAttribute('style'));
+      const still = await vp();
+      let moved = false;
+      let watch = true;
       const watching = (async () => {
-        for (let i = 0; i < 80 && !covered; i++) {
-          covered = (await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => w.isVisible() && !!w.getParentWindow()))) || covered;
-          await new Promise((r) => setTimeout(r, 40));
+        while (watch) {
+          if ((await vp()) !== still) moved = true;
+          await new Promise((r) => setTimeout(r, 20));
         }
       })();
+      const t0 = Date.now();
       await page.locator('.shot-target[data-kind="portal"]').click();
       await editor.waitFor({ timeout: 15_000 });
+      const took = Date.now() - t0;
+      watch = false;
       await watching;
-      expect(covered).toBe(true);
-      expect(Math.abs((await img.evaluate((i: HTMLImageElement) => i.naturalWidth)) / dpr - cssW)).toBeLessThan(4);
+      expect(moved).toBe(false);
+      expect(took).toBeLessThan(1500);
+      const nat = await img.evaluate((i: HTMLImageElement) => [i.naturalWidth, i.naturalHeight]);
+      expect(Math.abs(nat[0]! / dpr - cssW)).toBeLessThan(8);
       expect(await page.innerText('.zoom-value')).toBe(zoomBefore);
-      // A tela congelada (janela por cima durante a aproximação) já saiu.
-      expect(await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
       await editor.locator('[data-shot-cancel]').click();
     } finally {
       server.close();

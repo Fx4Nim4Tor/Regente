@@ -6,7 +6,7 @@
  * não abre janelas e não recebe permissões do Chromium. Os dados do Chromium
  * ficam em `<raiz>/electron`, junto com o resto do Regente.
  */
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, delimiter, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -17,7 +17,7 @@ import { DaemonSupervisor } from './daemon-process.ts';
 import { AndroidManager, type AndroidInput } from './android.ts';
 import { BrowserManager } from './browser/manager.ts';
 import { PortalDownloads, fileIn, listDownloads } from './browser/downloads.ts';
-import { forgetPortalView, setPortalView } from './browser/portal-view.ts';
+import { capturePortalSharp, forgetPortalView, setPortalView } from './browser/portal-view.ts';
 
 const OUT = __dirname;
 
@@ -449,6 +449,23 @@ if (!app.requestSingleInstanceLock()) {
       if (!wc) throw new Error('portal não encontrado');
       return (await wc.capturePage()).toPNG().toString('base64');
     });
+    // Print nítido (H14): a página em 100% e um pedaço da janela numa escala maior, os dois pelo
+    // DevTools, sem mexer no que aparece na tela (nem zoom, nem cobertura).
+    ipcMain.handle('regente:portal-capture-sharp', async (e, id: unknown) => {
+      const wc = portalContents(e, id);
+      if (!wc) throw new Error('portal não encontrado');
+      return capturePortalSharp(wc);
+    });
+    ipcMain.handle('regente:capture-sharp', async (e, x: unknown, y: unknown, width: unknown, height: unknown, scale: unknown) => {
+      if (!fromApp(e) || !win) return null;
+      const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
+      const clip = { x: n(x), y: n(y), width: n(width), height: n(height), scale: Math.min(8, Math.max(1, n(scale))) };
+      if (Object.values(clip).some(Number.isNaN) || clip.width < 1 || clip.height < 1 || clip.width > 10_000 || clip.height > 10_000) return null;
+      const wc = win.webContents;
+      if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
+      const r = (await wc.debugger.sendCommand('Page.captureScreenshot', { format: 'png', clip })) as { data: string };
+      return `data:image/png;base64,${r.data}`;
+    });
     // Pedaço da janela do Regente como imagem (H5): cobre um portal enquanto o zoom assenta. É uma
     // cópia da janela, não da página: capturar o próprio `<webview>` faz o Chromium redimensioná-lo.
     ipcMain.handle('regente:capture-region', async (e, x: unknown, y: unknown, width: unknown, height: unknown) => {
@@ -457,57 +474,6 @@ if (!app.requestSingleInstanceLock()) {
       const rect = { x: n(x), y: n(y), width: n(width), height: n(height) };
       if (Object.values(rect).some(Number.isNaN) || rect.width < 1 || rect.height < 1 || rect.width > 10_000 || rect.height > 10_000) return null;
       return (await win.webContents.capturePage(rect)).toDataURL();
-    });
-    /*
-     * Tela congelada (H13): uma janela filha, por cima, mostrando a imagem atual da janela, enquanto
-     * o canvas aproxima um item para o print e volta. A captura lê só a janela de baixo, então a
-     * aproximação acontece sem você ver. Os botões nativos da janela (canto direito) ficam de fora.
-     */
-    let frozen: BrowserWindow | null = null;
-    ipcMain.handle('regente:freeze', async (e, on: unknown) => {
-      if (!fromApp(e) || !win) return false;
-      if (!on) {
-        frozen?.destroy();
-        frozen = null;
-        return true;
-      }
-      if (frozen) return true;
-      const img = await win.webContents.capturePage();
-      const dir = join(app.getPath('temp'), 'regente-freeze');
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, 'tela.png'), img.toPNG());
-      writeFileSync(join(dir, 'tela.html'), '<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden;background:#000}img{display:block;width:100vw;height:100vh}</style><img src="tela.png">');
-      const b = win.getContentBounds();
-      const cover = new BrowserWindow({
-        parent: win,
-        ...b,
-        frame: false,
-        resizable: false,
-        movable: false,
-        minimizable: false,
-        maximizable: false,
-        focusable: false,
-        skipTaskbar: true,
-        hasShadow: false,
-        show: false,
-        backgroundColor: OVERLAY.light.color,
-        webPreferences: { sandbox: true, contextIsolation: true, javascript: false },
-      });
-      frozen = cover;
-      await new Promise<void>((resolve) => {
-        cover.once('ready-to-show', () => resolve());
-        void cover.loadFile(join(dir, 'tela.html')).catch(() => resolve());
-      });
-      if (frozen !== cover || cover.isDestroyed()) return false;
-      if (process.platform === 'win32') {
-        cover.setShape([
-          { x: 0, y: TITLE_H, width: b.width, height: b.height - TITLE_H },
-          { x: 0, y: 0, width: Math.max(0, b.width - 140), height: TITLE_H },
-        ]);
-      }
-      cover.showInactive();
-      await new Promise((r) => setTimeout(r, 60));
-      return true;
     });
     // Layout da página preso no tamanho do nó; o zoom do workspace só muda a escala (H3).
     ipcMain.handle('regente:portal-view', async (e, id: unknown, width: unknown, height: unknown, scale: unknown) => {

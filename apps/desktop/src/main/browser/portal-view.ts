@@ -21,7 +21,7 @@
  * Com a escala do DevTools, a lista do `<select>` abre no tamanho normal do sistema (não acompanha o
  * zoom), como no modo dispositivo do Chrome.
  */
-import { screen, type WebContents } from 'electron';
+import { nativeImage, screen, type WebContents } from 'electron';
 
 export interface PortalView {
   /** Largura e altura do layout da página, em px CSS (o corpo do nó). */
@@ -91,6 +91,23 @@ export async function restorePortalView(wc: WebContents): Promise<boolean> {
   applied.delete(wc);
   await apply(wc, v);
   return true;
+}
+
+/**
+ * Print da página em tamanho real (H14), com o workspace em qualquer zoom: o DevTools desenha a
+ * área do layout numa escala que dá a resolução de 100%, sem mexer no que aparece na tela.
+ * Confere o tamanho que saiu e, se a escala do zoom tiver reduzido, pede de novo na escala certa.
+ */
+export async function capturePortalSharp(wc: WebContents): Promise<string> {
+  const v = views.get(wc);
+  const size = v ?? ((await cdp(wc, 'Runtime.evaluate', { expression: '({ width: innerWidth, height: innerHeight })', returnByValue: true })) as { result: { value: { width: number; height: number } } }).result.value;
+  const want = Math.round(size.width * screen.getPrimaryDisplay().scaleFactor);
+  const shoot = async (scale: number) =>
+    ((await cdp(wc, 'Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: size.width, height: size.height, scale } })) as { data: string }).data;
+  let data = await shoot(1);
+  const got = nativeImage.createFromBuffer(Buffer.from(data, 'base64')).getSize().width;
+  if (got > 0 && Math.abs(got - want) > 2) data = await shoot(Math.min(8, want / got));
+  return data;
 }
 
 /** O modo celular troca a emulação inteira: o portal deixa de ter layout preso até voltar. */

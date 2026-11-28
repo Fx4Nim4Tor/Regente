@@ -157,65 +157,21 @@ const sizeOf = (src: string) =>
     img.src = src;
   });
 
-/** Espera o terminal refazer a fonte depois do zoom assentar (150 ms) e a tela desenhar. */
-const SETTLE_MS = 450;
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/** Os navegadores na tela já redesenharam no zoom atual (H3/H5)? Espera até `maxMs`. */
-async function portalsSettled(maxMs: number): Promise<void> {
-  const t0 = Date.now();
-  while (Date.now() - t0 < maxMs) {
-    const boxes = [...document.querySelectorAll<HTMLElement>('.portal-box:not(.offstage)')];
-    if (boxes.every((b) => b.dataset['settledZoom'] === b.dataset['zoom'] && !b.querySelector('.portal-cover'))) return;
-    await sleep(50);
-  }
-}
-
 /**
- * Item nítido em qualquer distância: o canvas vai até ele em 100% (ou o maior zoom em que ele
- * cabe), `grab` tira o print e o canvas volta para onde estava. Tudo por baixo de uma imagem
- * congelada da janela (H13): a aproximação não aparece.
+ * Pedaço da janela onde está o conteúdo do item (terminal, nota, anexo, pasta), nítido em qualquer
+ * distância (H14): o DevTools desenha esse pedaço numa escala que dá o tamanho de 100% (com o
+ * canvas a 40%, 2,5x), sem mexer no que aparece na tela. Instantâneo e sem piscar.
  */
-async function closeUp<T>(t: Target, rf: ReactFlowInstance, grab: () => Promise<T>): Promise<T> {
-  const node = rf.getNode(t.id);
-  const canvas = document.querySelector('.canvas')?.getBoundingClientRect();
-  const before = rf.getViewport();
-  if (!node || !canvas) return grab();
-  const w = node.width ?? node.measured?.width ?? 0;
-  const h = node.height ?? node.measured?.height ?? 0;
-  // Espaço livre: tira a barra do topo e uma folga.
-  const zoom = Math.max(before.zoom, Math.min(1, (canvas.width - 80) / Math.max(1, w), (canvas.height - 160) / Math.max(1, h)));
-  if (Math.abs(zoom - before.zoom) < 0.001 && onScreen(t.id, t.kind, canvas)) return grab();
-  const frozen = await window.regente.freeze(true).catch(() => false);
-  try {
-    await rf.setViewport({ x: canvas.width / 2 - (node.position.x + w / 2) * zoom, y: 40 + canvas.height / 2 - (node.position.y + h / 2) * zoom, zoom });
-    await sleep(SETTLE_MS);
-    await portalsSettled(2000);
-    await frames(2);
-    return await grab();
-  } finally {
-    await rf.setViewport(before);
-    if (frozen) {
-      // Volta tudo ao zoom de antes (terminais e navegadores) antes de descongelar.
-      await sleep(SETTLE_MS);
-      await portalsSettled(2000);
-      await frames(2);
-      await window.regente.freeze(false).catch(() => false);
-    }
-  }
-}
-
-/** Pedaço da janela onde está o conteúdo do item (terminal, nota, anexo, pasta). */
-async function grabRegion(t: Target): Promise<string | null> {
+async function grabRegion(t: Target, zoom: number): Promise<string | null> {
   const r = contentOf(t.id, t.kind)?.getBoundingClientRect();
   if (!r) return null;
-  return window.regente.captureRegion(Math.max(0, r.left), Math.max(0, r.top), Math.min(r.width, innerWidth - Math.max(0, r.left)), Math.min(r.height, innerHeight - Math.max(0, r.top)));
-}
-
-/** O conteúdo do item está inteiro na tela? */
-function onScreen(id: string, kind: string, canvas: DOMRect): boolean {
-  const r = contentOf(id, kind)?.getBoundingClientRect();
-  return !!r && r.left >= canvas.left && r.top >= canvas.top + 56 && r.right <= canvas.right && r.bottom <= canvas.bottom;
+  const x = Math.max(0, r.left);
+  const y = Math.max(0, r.top);
+  const w = Math.min(r.right, innerWidth) - x;
+  const h = Math.min(r.bottom, innerHeight) - y;
+  if (w < 1 || h < 1) return null;
+  const scale = Math.max(1, 1 / zoom);
+  return (await window.regente.captureSharp(x, y, w, h, scale).catch(() => null)) ?? window.regente.captureRegion(x, y, w, h);
 }
 
 /** Tira o print (a película já saiu da tela). */
@@ -230,12 +186,16 @@ async function capture(t: Target, rf: ReactFlowInstance): Promise<Shot | null> {
       const full = avd ? await window.regente.android.run(avd, 'screenshot', 'full').catch(() => null) : null;
       src = typeof full === 'string' && full ? `data:image/png;base64,${full}` : android.toDataURL('image/png');
     } else {
-      // A página desenha na escala do zoom: de longe ela é pequena. Em 100% sai nítida.
+      // A página inteira em 100%, qualquer que seja o zoom do workspace.
       const wv = document.querySelector(`.portal-box[data-portal-view="${CSS.escape(t.id)}"] webview`) as unknown as { getWebContentsId(): number } | null;
-      if (wv) src = await closeUp(t, rf, async () => `data:image/png;base64,${await window.regente.capturePortal(wv.getWebContentsId())}`);
+      if (wv) {
+        const id = wv.getWebContentsId();
+        const b64 = await window.regente.capturePortalSharp(id).catch(() => window.regente.capturePortal(id));
+        src = `data:image/png;base64,${b64}`;
+      }
     }
   }
-  if (!src) src = await closeUp(t, rf, () => grabRegion(t));
+  if (!src) src = await grabRegion(t, rf.getViewport().zoom);
   if (!src) return null;
   const { width, height } = await sizeOf(src);
   return { src, width, height, name: t.name };

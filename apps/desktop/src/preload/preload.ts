@@ -21,8 +21,9 @@ contextBridge.exposeInMainWorld('regente', {
   openAttachment: (ws: string, id: string, name: string): Promise<string> => ipcRenderer.invoke('regente:open-attachment', ws, id, name),
   setPortalDevice: (id: number, device: string, landscape: boolean, reload = false): Promise<boolean> => ipcRenderer.invoke('regente:portal-device', id, device, landscape, reload),
   /** Pedaço da janela como imagem (data: URL), para cobrir um portal enquanto o zoom assenta (H5). */
-  /** Congela a imagem da janela por cima enquanto o print aproxima um item (H13). */
-  freeze: (on: boolean): Promise<boolean> => ipcRenderer.invoke('regente:freeze', on),
+  /** Print nítido (H14): página do navegador em 100% e pedaço da janela numa escala maior. */
+  capturePortalSharp: (id: number): Promise<string> => ipcRenderer.invoke('regente:portal-capture-sharp', id),
+  captureSharp: (x: number, y: number, width: number, height: number, scale: number): Promise<string | null> => ipcRenderer.invoke('regente:capture-sharp', x, y, width, height, scale),
   captureRegion: (x: number, y: number, width: number, height: number): Promise<string | null> => ipcRenderer.invoke('regente:capture-region', x, y, width, height),
   /** Portal (H3): layout preso no tamanho do nó, desenhado na escala do zoom do workspace. */
   setPortalView: (id: number, width: number, height: number, scale: number): Promise<boolean> => ipcRenderer.invoke('regente:portal-view', id, width, height, scale),
