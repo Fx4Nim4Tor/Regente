@@ -457,3 +457,32 @@ describe('ponta a ponta', () => {
     await daemon.start();
   });
 });
+
+describe('Codex como agente (H22, com um Codex de mentira)', () => {
+  it('nasce com as instruções do Regente e o notify; o fim da resposta encerra o turno e guarda a conversa para retomar', async () => {
+    const out = join(root, 'codex-fake.json');
+    // O "Codex" grava os argumentos e o token que recebeu, e fica parado.
+    const script = "require('fs').writeFileSync(process.env.CODEXTEST_OUT, JSON.stringify({ token: process.env.REGENTE_TOKEN, argv: process.argv.slice(1) })); setInterval(() => {}, 1e9)";
+    process.env['CODEXTEST_OUT'] = out;
+    const d = new Daemon({ root: join(root, 'codex'), cliPath: CLI_MAIN, codexPath: { file: process.execPath, prefix: ['-e', script, '--'] } });
+    try {
+      await d.start();
+      expect(d.presets().map((p) => p.id)).toContain('codex');
+      const info = d.addFromPreset({ preset: 'codex', name: 'Codex', cwd: root });
+      await expect.poll(() => { try { return readFileSync(out, 'utf8'); } catch { return ''; } }, { timeout: 15_000 }).not.toBe('');
+      const got = JSON.parse(readFileSync(out, 'utf8')) as { token: string; argv: string[] };
+      expect(got.argv).toEqual(expect.arrayContaining(['--cd', root, '--sandbox', 'workspace-write', '--ask-for-approval', 'on-request']));
+      expect(got.argv.find((a) => a.startsWith('developer_instructions='))).toMatch(/regente list/);
+      expect(got.argv.find((a) => a.startsWith('notify='))).toMatch(/"hook","Stop","--codex"\]$/);
+
+      const env = { REGENTE_HOME: join(root, 'nao-usado'), REGENTE_NODE_ID: info.ref.node, REGENTE_TOKEN: got.token, REGENTE_SOCK: d.socketPath };
+      const json = JSON.stringify({ type: 'agent-turn-complete', 'thread-id': 'th-123', 'last-assistant-message': 'pronto' });
+      expect((await cli(['hook', 'Stop', '--codex', json], env)).code).toBe(ExitCode.OK);
+      await expect.poll(() => d.node(info.ref.node)?.sessionId).toBe('th-123');
+      expect(d.node(info.ref.node)!.runtime!.status.state).toBe('idle');
+    } finally {
+      delete process.env['CODEXTEST_OUT'];
+      await d.stop();
+    }
+  });
+});

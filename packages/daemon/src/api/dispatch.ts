@@ -46,7 +46,7 @@ export interface NodeInfo {
   capabilities: readonly Capability[];
   /** Ausente para nós sem terminal (externos). */
   runtime?: NodeRuntime;
-  /** Sessão do Claude Code, para retomar com `--resume`. */
+  /** Sessão do Claude Code (para `--resume`) ou do Codex (`codex resume`, H22). */
   sessionId?: string;
   /** Pasta de trabalho do processo. */
   cwd?: string;
@@ -85,6 +85,8 @@ export interface ApiContext {
   portalCommand(portal: string, command: PortalCommand, node?: string | null): Promise<PortalReply>;
   /** Contexto extra devolvido por um hook do agente (E5: aviso de Android recém-ligado). */
   hookContext?(node: string, event: string): string | null;
+  /** H22: o daemon vê cada hook (o Codex manda o id da conversa no fim de cada resposta). */
+  onHook?(node: string, event: string, payload: Record<string, unknown>): void;
   /** Guia do Android para o modelo deste agente (E5). */
   androidGuide?(node: string | null): string;
   /** O guia, só na primeira vez de um agente que não tem a skill (outras CLIs); senão nulo. */
@@ -241,6 +243,7 @@ const HANDLERS: { [M in MethodName]: Handler<M> } = {
 
   hook: (ctx, c, p) => {
     c.info?.runtime?.hook(p.event, p.payload);
+    if (c.sender.kind === 'node') ctx.onHook?.(c.sender.node, p.event, p.payload);
     const context = c.sender.kind === 'node' ? ctx.hookContext?.(c.sender.node, p.event) : null;
     return context ? { ok: true as const, context } : { ok: true as const };
   },

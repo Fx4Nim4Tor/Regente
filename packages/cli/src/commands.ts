@@ -15,6 +15,7 @@ import {
   type ReplyInfo,
   type Sender,
 } from '@regente/protocol';
+import { codexNotifyPayload } from '@regente/adapters';
 import { daemonInfoFile, regenteHome } from '@regente/storage';
 import { CliError, RpcClient, resolveIdentity, type Env, type Identity } from './client.ts';
 
@@ -67,7 +68,7 @@ export const USAGE = `regente ${REGENTE_VERSION} — talk to other agents throug
   regente android [name] <command> [--quiet]      read | tap N | type N "text" | scroll down | key back | launch App
                                                   | do 'tap 1; type 1 "x"; key enter' | screenshot ... (regente android help)
   regente debug [--json]
-  regente hook <Event>          (internal: hooks pass JSON on stdin)
+  regente hook <Event>          (internal: hooks pass JSON on stdin; Codex: hook Stop --codex '<json>')
 
 Targets: name, node id (n_…) or Name@w_…. Durations: 30s, 10m, 1h (plain number = seconds).
 Exit codes: 0 ok, 1 usage, 2 daemon unreachable, 3 timeout (message stays alive),
@@ -645,8 +646,16 @@ async function hook(args: string[], io: CliIO): Promise<ExitCode> {
     return ExitCode.OK;
   }
   try {
-    const raw = await io.readStdin();
-    const payload = raw.trim() ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    // H22: o `notify` do Codex passa o JSON como último argumento (e o stdin pode nem fechar).
+    let payload: Record<string, unknown>;
+    if (args[1] === '--codex') {
+      const p = codexNotifyPayload(args[2] ?? '');
+      if (!p) return ExitCode.OK;
+      payload = p;
+    } else {
+      const raw = await io.readStdin();
+      payload = raw.trim() ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    }
     const id = resolveIdentity(io.env);
     const client = await RpcClient.open(id);
     try {

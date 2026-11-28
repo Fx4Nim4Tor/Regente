@@ -4,8 +4,14 @@ import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import {
   CLAUDE_CODE_PROFILE,
+  CODEX_PROFILE,
   GENERIC_PROFILE,
   claudeArgs,
+  codexArgs,
+  codexEnv,
+  codexNotify,
+  findCodex,
+  type CodexCommand,
   claudeEnv,
   claudeSettings,
   findClaude,
@@ -13,7 +19,7 @@ import {
   type AgentProfile,
 } from '@regente/adapters';
 import { SkillLibrary, type GitHubEndpoints } from './skills/library.ts';
-import { REGENTE_SYSTEM_PROMPT, androidConnectedNotice, androidGuide, browserConnectedNotice, browserGuide, linkModeNotice, writeClaudePlugin } from '@regente/skills';
+import { REGENTE_SYSTEM_PROMPT, SKILL_BODY, androidConnectedNotice, androidGuide, browserConnectedNotice, browserGuide, linkModeNotice, writeClaudePlugin } from '@regente/skills';
 import {
   DEFAULT_CAPABILITIES,
   REGENTE_VERSION,
@@ -108,6 +114,8 @@ export interface DaemonOptions {
   extraPresets?: readonly ExtraPreset[];
   /** Caminho do Claude Code para o preset `claude-code` (padrão: `findClaude()`; `null` desliga o preset). */
   claudePath?: string | null;
+  /** Codex (H22): padrão `findCodex()`; `null` desliga o preset. */
+  codexPath?: CodexCommand | null;
   /**
    * Guarda nós, ligações e layout em `workspaces/<ws>/workspace.json` e os recria ao subir
    * (o app liga; testes e a demonstração da CLI não).
@@ -603,6 +611,15 @@ export class Daemon {
       portalCommand: (portal, command, node) => this.portalCommand(portal, command, node),
       noteImagePath: (note, img) => this.noteImagePath(note, img),
       hookContext: (node, event) => this.#portalNotice(node, event),
+      onHook: (node, event, payload) => {
+        // Codex (H22): o id da conversa chega no fim de cada resposta; guarda para retomar.
+        const info = this.#nodes.get(node);
+        const sid = payload['session_id'];
+        if (event === 'Stop' && info?.preset === 'codex' && typeof sid === 'string' && sid && info.sessionId !== sid) {
+          info.sessionId = sid;
+          this.#scheduleSave();
+        }
+      },
       androidGuide: (node) => androidGuide(node ? this.#modelOf(node) : null),
       androidIntro: (node) => {
         // Claude Code tem a skill `regente:android`; as outras CLIs recebem o guia uma vez.
@@ -1318,6 +1335,7 @@ export class Daemon {
   presets(): UiPreset[] {
     const list: UiPreset[] = [];
     if (this.#claude()) list.push({ id: 'claude-code', label: 'Claude Code', needsCwd: true });
+    if (this.#codex()) list.push({ id: 'codex', label: 'Codex (OpenAI)', needsCwd: true });
     list.push({ id: 'shell', label: 'Terminal', needsCwd: false });
     for (const p of this.#opts.extraPresets ?? []) list.push(p.preset);
     return list;
@@ -1350,6 +1368,11 @@ export class Daemon {
         ...(restore?.mdExcludes && { mdExcludes: restore.mdExcludes }),
         ...(restore?.autoCompactPct !== undefined && { autoCompactPct: restore.autoCompactPct }),
       });
+    }
+    if (input.preset === 'codex') {
+      const codex = this.#codex();
+      if (!codex) throw new Error('Codex não encontrado neste computador (instale com npm i -g @openai/codex)');
+      return this.addCodexNode({ ...id, name: input.name, ws, cwd, codex, ...(input.model && { model: input.model }), ...(restore?.sessionId && { resume: restore.sessionId }) });
     }
     if (input.preset === 'shell') {
       const shell =
@@ -1433,6 +1456,40 @@ export class Daemon {
   #claude(): string | null {
     if (this.#claudePath === undefined) this.#claudePath = findClaude();
     return this.#claudePath;
+  }
+
+  #codexPath: CodexCommand | null | undefined;
+  #codex(): CodexCommand | null {
+    if (this.#codexPath === undefined) this.#codexPath = this.#opts.codexPath !== undefined ? this.#opts.codexPath : findCodex();
+    return this.#codexPath;
+  }
+
+  /**
+   * Nó Codex (H22): as instruções do Regente vão como `developer_instructions` e o fim de cada
+   * resposta chega pelo `notify` (vira o hook `Stop`, com a resposta e o id da conversa). O resto do
+   * estado é pela tela. Usa o login do seu Codex.
+   */
+  addCodexNode(input: { id?: string; name: string; ws: string; cwd: string; codex: CodexCommand; model?: string; resume?: string }): NodeInfo {
+    const instructions = `${REGENTE_SYSTEM_PROMPT}
+${SKILL_BODY}`;
+    return this.addNode({
+      ...(input.id && { id: input.id }),
+      ...(input.model && { model: input.model }),
+      ...(input.resume && { sessionId: input.resume }),
+      name: input.name,
+      ws: input.ws,
+      preset: 'codex',
+      profile: CODEX_PROFILE,
+      spawn: {
+        file: input.codex.file,
+        args: [
+          ...input.codex.prefix,
+          ...codexArgs({ cwd: input.cwd, instructions, notify: codexNotify(this.#opts.cliPath), model: input.model, resume: input.resume }),
+        ],
+        cwd: input.cwd,
+        env: codexEnv(process.env),
+      },
+    });
   }
 
   /**
