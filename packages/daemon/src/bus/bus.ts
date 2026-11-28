@@ -194,6 +194,13 @@ export class MessageBus {
     if (input.from.kind === 'node' && input.from.node === target.ref.node) {
       throw new BusError('self', 'um nó não pode mandar mensagem para si mesmo');
     }
+    // Ligação "um manda e o outro obedece" (H20): quem segue só pergunta (dúvida) e responde.
+    if (input.from.kind === 'node' && input.kind === 'say') {
+      const lead = this.#dir.lead?.(input.from.node, target.ref.node) ?? null;
+      if (lead === target.ref.node) {
+        throw new BusError('forbidden', `você segue ${target.ref.name}: responda às ordens com regente reply ou tire uma dúvida com regente ask, sem mandar avisos`, { target: target.ref.node });
+      }
+    }
     if (input.thread !== undefined && !this.#threads.has(input.thread)) {
       throw new BusError('thread_not_found', `thread inexistente: ${input.thread}`);
     }

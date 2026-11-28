@@ -20,6 +20,8 @@ export interface NodeDirectory {
   resolve(from: Sender, target: string): Resolution;
   /** Há ligação entre os dois (nós ou nó e nota)? */
   connected(a: string, b: string): boolean;
+  /** Ligação "um manda e o outro obedece" (H20): o líder do par, ou `null` (conversa livre). */
+  lead?(a: string, b: string): string | null;
 }
 
 export interface StaticDirectoryOptions {
@@ -31,6 +33,8 @@ export interface StaticDirectoryOptions {
 export class StaticDirectory implements NodeDirectory {
   #nodes = new Map<string, DirectoryNode>();
   #connections = new Set<string>();
+  /** Líder de cada par em modo "um manda e o outro obedece" (H20). */
+  #leads = new Map<string, string>();
   #requireConnections: boolean;
 
   constructor(opts: StaticDirectoryOptions = {}) {
@@ -58,7 +62,24 @@ export class StaticDirectory implements NodeDirectory {
 
   /** Devolve se havia a conexão. */
   disconnect(a: string, b: string): boolean {
+    this.#leads.delete(pairKey(a, b));
     return this.#connections.delete(pairKey(a, b));
+  }
+
+  /** Define o líder do par (`null`: conversa livre). Devolve se mudou. */
+  setLead(a: string, b: string, lead: string | null): boolean {
+    const k = pairKey(a, b);
+    if (!this.#connections.has(k)) return false;
+    if (lead !== null && lead !== a && lead !== b) throw new Error('o líder tem de ser um dos dois');
+    const before = this.#leads.get(k) ?? null;
+    if (before === lead) return false;
+    if (lead === null) this.#leads.delete(k);
+    else this.#leads.set(k, lead);
+    return true;
+  }
+
+  lead(a: string, b: string): string | null {
+    return this.#leads.get(pairKey(a, b)) ?? null;
   }
 
   connected(a: string, b: string): boolean {
@@ -68,6 +89,15 @@ export class StaticDirectory implements NodeDirectory {
   /** Pares sem direção, cada um com o menor id primeiro. */
   connections(): Array<[string, string]> {
     return [...this.#connections].map((k) => k.split('|') as [string, string]);
+  }
+
+  /** Pares com o modo: `lead` só nos de "um manda e o outro obedece". */
+  links(): Array<{ a: string; b: string; lead?: string }> {
+    return [...this.#connections].map((k) => {
+      const [a, b] = k.split('|') as [string, string];
+      const lead = this.#leads.get(k);
+      return lead ? { a, b, lead } : { a, b };
+    });
   }
 
   get(nodeId: string): DirectoryNode | undefined {

@@ -55,6 +55,18 @@ AGENT (or from the human when \`from=user\`), delivered into your terminal.
 - Messages you received: \`regente inbox\`, \`regente inbox read <id>\`.
 - Do not edit files another agent is working on; coordinate first.
 
+## Leader and follower links
+
+The human can make a link one-way: one agent LEADS, the other FOLLOWS. \`regente list\` shows it
+("you lead" / "leads you").
+- Leading: delegate with \`regente ask <Name> "<order>"\` (goal, files, what "done" means) and keep
+  your own work going (\`--no-wait\` for long orders). Check progress with \`regente orders\`: each order
+  shows delivered, working, replied, done or blocked. Do not redo the follower's work; review its reply.
+- Following: do what the leader asks, then ALWAYS answer with \`regente reply <id> "<result>"\` and run
+  \`regente status done\` (or \`regente status blocked "<why>"\`). You may ask the leader with
+  \`regente ask\` only to clarify an order. Never give the leader orders; \`regente say\` to it is refused.
+- A link without a leader is a free conversation, as above.
+
 ## Keep messages lean (every word you send costs the other agent context)
 
 - A request is self-contained but short: the goal, the files (paths), and exactly what to
@@ -117,6 +129,17 @@ For anything about other agents, notes, attachments, portals or the Android simu
 Skills or CLIs of other agent hubs (for example \`maestri\`) do not work here: never use them.
 Keep messages to other agents lean: short self-contained requests, replies of at most ~10 lines, file paths instead of pasted contents, shared state in a connected note.
 `;
+
+/** Aviso ao agente quando o modo de uma ligação muda (H20), pelo contexto do próximo prompt. */
+export function linkModeNotice(mode: 'lead' | 'follow' | 'peer', other: string): string {
+  if (mode === 'lead') {
+    return `[Regente] You now LEAD ${other}. Delegate with \`regente ask ${other} "<order>"\` and track orders with \`regente orders\`; ${other} reports back with regente reply and status done/blocked.`;
+  }
+  if (mode === 'follow') {
+    return `[Regente] ${other} now LEADS you. Do what ${other} asks, always answer with \`regente reply <id> "<result>"\` and run \`regente status done\` (or blocked). Ask ${other} only to clarify an order; do not give ${other} orders.`;
+  }
+  return `[Regente] Your link with ${other} is now a free conversation: either of you can ask or tell the other.`;
+}
 
 export function skillMarkdown(): string {
   return `---\nname: ${SKILL_NAME}\ndescription: ${SKILL_DESCRIPTION}\n---\n\n${SKILL_BODY}`;

@@ -374,6 +374,45 @@ describe('janela do Regente', () => {
     await shot(page, 'c2-selecao');
   });
 
+  it('H20: a ligação vira "um manda e o outro obedece" pelo painel: seta, volta ao reabrir e ao desfazer', async () => {
+    const page = await launch();
+    await addNode(page, 'Líder', 'fakeagent');
+    await addNode(page, 'Dev', 'fakeagent');
+    await expect.poll(() => panel(page, 'Dev').getAttribute('data-state'), { timeout: 20_000 }).toBe('idle');
+    await link(page, 'Líder', 'Dev');
+
+    const edge = page.locator('.react-flow__edge.link');
+    const clickEdge = async () => {
+      const eb = (await edge.boundingBox())!;
+      await page.mouse.click(eb.x + eb.width / 2, eb.y + eb.height / 2);
+    };
+    await clickEdge();
+    await expect.poll(() => page.locator('#link-mode').inputValue()).toBe('');
+    const options = await page.locator('#link-mode option').allTextContents();
+    expect(options).toEqual(['Conversa livre', expect.stringMatching(/manda em/), expect.stringMatching(/manda em/)]);
+    await page.selectOption('#link-mode', { label: 'Líder manda em Dev' });
+    await expect.poll(() => edge.getAttribute('class')).toContain('lead');
+    expect(await page.locator('#pair-filter .pair-names').innerText()).toBe('Líder → Dev');
+    // A seta fica em quem obedece (fim da linha).
+    expect(await edge.locator('path.react-flow__edge-path').getAttribute('marker-end')).toMatch(/url\(/);
+    await shot(page, 'h20-lider');
+
+    // Apagar a ligação e desfazer: volta com o mesmo modo.
+    await page.click('#toggle-chat');
+    await clickEdge();
+    await page.click('#toggle-chat');
+    await page.keyboard.press('Delete');
+    await expect.poll(() => edge.count()).toBe(0);
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => edge.getAttribute('class').catch(() => '')).toContain('lead');
+
+    // Reabrir o app: o modo continua.
+    await app!.close();
+    app = undefined;
+    const again = await launch(true);
+    await again.locator('.react-flow__edge.link.lead').waitFor({ state: 'attached', timeout: 30_000 });
+  });
+
   it('canvas: ligar dois agentes, ver as mensagens da ligação e desligar', async () => {
     const page = await launch();
     await addNode(page, 'Líder', 'fakeagent');

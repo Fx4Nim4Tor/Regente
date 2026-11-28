@@ -71,8 +71,12 @@ export function toUiNode(daemon: Daemon, info: NodeInfo): UiNode {
   };
 }
 
-export function toUiConnections(list: Array<[string, string]>): UiLink[] {
-  return list.map(([a, b]) => ({ a, b }));
+/** `lead`: o líder de cada par (H20), quando a ligação é "um manda e o outro obedece". */
+export function toUiConnections(list: Array<[string, string]>, lead: (a: string, b: string) => string | null = () => null): UiLink[] {
+  return list.map(([a, b]) => {
+    const l = lead(a, b);
+    return l ? { a, b, lead: l } : { a, b };
+  });
 }
 
 export function toUiMessage(m: Envelope): UiMessage {
@@ -255,7 +259,7 @@ class UiConnection {
       const ws = d.wsOf(id);
       return ws !== undefined && d.isForeign(ws);
     };
-    return [...toUiConnections(d.connections().filter(([a, b]) => !foreign(a) && !foreign(b))), ...d.remotes.connections()];
+    return [...toUiConnections(d.connections().filter(([a, b]) => !foreign(a) && !foreign(b)), d.linkLead), ...d.remotes.connections()];
   }
 
   #workspaces(): UiWorkspace[] {
@@ -318,7 +322,8 @@ class UiConnection {
         return { ok: true };
       }
       case 'connection.add':
-      case 'connection.remove': {
+      case 'connection.remove':
+      case 'connection.mode': {
         const link = idLink(p['a']) ?? idLink(p['b']);
         if (!link) return LOCAL;
         return link.forward(method, params);
@@ -623,11 +628,15 @@ class UiConnection {
       }
       case 'connection.add': {
         const { a, b } = params as { a: string; b: string };
-        return { connections: toUiConnections(d.connect(a, b)) };
+        return { connections: toUiConnections(d.connect(a, b), d.linkLead) };
       }
       case 'connection.remove': {
         const { a, b } = params as { a: string; b: string };
-        return { connections: toUiConnections(d.disconnect(a, b)) };
+        return { connections: toUiConnections(d.disconnect(a, b), d.linkLead) };
+      }
+      case 'connection.mode': {
+        const { a, b, lead } = params as UiParamsOf<'connection.mode'>;
+        return { connections: toUiConnections(d.setLinkLead(a, b, lead), d.linkLead) };
       }
       case 'note.add':
         return d.addNote(params as UiParamsOf<'note.add'>);

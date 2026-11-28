@@ -9,6 +9,7 @@
   --text: #1f2328;
   --muted: #6b7078;
   --accent: #2f6df6;
+  --link-lead: #7c5cf0;
   --accent-text: #ffffff;
   --term-bg: #fbfbf9;
   --edge: #9a9a92;
@@ -41,6 +42,7 @@
   --text: #e6e7ea;
   --muted: #8b8f98;
   --accent: #4c8dff;
+  --link-lead: #a08bff;
   --term-bg: #0d0e10;
   --edge: #5a5e66;
   --danger: #f85149;
@@ -857,6 +859,18 @@ button.danger:hover:not(:disabled) {
 .react-flow__edge.link.active .react-flow__edge-path,
 .react-flow__edge.link.selected .react-flow__edge-path,
 .react-flow__edge.link:hover .react-flow__edge-path {
+  stroke: var(--accent);
+}
+
+/* H20: "um manda e o outro obedece": linha cheia, cor própria, seta em quem obedece. */
+.react-flow__edge.link.lead .react-flow__edge-path {
+  stroke: var(--link-lead);
+  stroke-width: 2.25;
+  stroke-dasharray: none;
+}
+
+.react-flow__edge.link.lead.selected .react-flow__edge-path,
+.react-flow__edge.link.lead:hover .react-flow__edge-path {
   stroke: var(--accent);
 }
 
@@ -1780,6 +1794,23 @@ button.danger:hover:not(:disabled) {
   padding: 6px 6px 6px 10px;
   border-radius: 8px;
   background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.pair:has(.link-mode) {
+  flex-wrap: wrap;
+}
+
+/* H20: modo da ligação, numa linha própria embaixo dos nomes. */
+.link-mode {
+  order: 10;
+  flex: 1 0 100%;
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
 }
 
 .pair-names {

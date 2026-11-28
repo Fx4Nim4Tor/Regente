@@ -146,6 +146,30 @@ describe('regente (agentes)', () => {
   });
 });
 
+describe('regente orders e ligação líder/seguidor (H20)', () => {
+  it('o seguidor não manda aviso ao líder; o líder vê as ordens e as respostas; list mostra quem manda', async () => {
+    daemon.connect(tokens['Líder']!.node, tokens['Dev']!.node);
+    daemon.setLinkLead(tokens['Líder']!.node, tokens['Dev']!.node, tokens['Líder']!.node);
+    expect((await cli(['list'], agentEnv('Dev'))).out).toMatch(/Líder\t\S+\texternal\tleads you/);
+    expect((await cli(['list'], agentEnv('Líder'))).out).toMatch(/Dev\t\S+\texternal\tyou lead/);
+
+    const say = await cli(['say', 'Líder', 'faça isso'], agentEnv('Dev'));
+    expect(say.code).toBe(ExitCode.PERMISSION_DENIED);
+    expect(say.err).toMatch(/você segue Líder/);
+
+    expect((await cli(['orders'], agentEnv('Líder'))).out).toMatch(/no orders/);
+    const order = (await cli(['ask', 'Dev', 'rode os testes', '--no-wait'], agentEnv('Líder'))).out.trim();
+    await answerOnce('Dev', () => 'passaram 12');
+    const orders = await cli(['orders', '--json'], agentEnv('Líder'));
+    const list = JSON.parse(orders.out) as { orders: Array<{ id: string; to: string; progress: string; reply: string | null }> };
+    expect(list.orders).toEqual([expect.objectContaining({ id: order, to: 'Dev', progress: 'replied', reply: 'passaram 12' })]);
+    // Sem liderar o QA, a ordem a ele só aparece com --all.
+    await cli(['ask', 'QA', 'oi', '--no-wait'], agentEnv('Líder'));
+    expect(JSON.parse((await cli(['orders', '--json'], agentEnv('Líder'))).out).orders).toHaveLength(1);
+    expect(JSON.parse((await cli(['orders', '--all', '--json'], agentEnv('Líder'))).out).orders).toHaveLength(2);
+  });
+});
+
 describe('regente note (L6)', () => {
   it('agente só vê, lê e escreve notas ligadas a ele; o humano vê todas', async () => {
     const plano = daemon.notes.add({ ws: WS, title: 'Plano', text: '- tarefa 1' });

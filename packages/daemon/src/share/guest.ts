@@ -111,7 +111,7 @@ export class RemoteShares {
   messages(): UiMessage[] {
     return [...this.#links.values()].flatMap((l) => [...l.messages.values()]);
   }
-  connections(): Array<{ a: string; b: string }> {
+  connections(): Array<{ a: string; b: string; lead?: string }> {
     return [...this.#links.values()].flatMap((l) => l.connections);
   }
   layout(): Record<string, SavedRect> {
@@ -159,7 +159,7 @@ export class RemoteLink {
   guestId = '';
   readonly remoteNodes = new Map<string, UiNode>();
   readonly messages = new Map<string, UiMessage>();
-  connections: Array<{ a: string; b: string }> = [];
+  connections: Array<{ a: string; b: string; lead?: string }> = [];
   readonly layout = new Map<string, SavedRect>();
   readonly notes = new Map<string, UiNote>();
   readonly portals = new Map<string, UiPortal>();

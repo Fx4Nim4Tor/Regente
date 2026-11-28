@@ -21,6 +21,7 @@ export {
   SavedPortal,
   SavedAttachment,
   SavedFolder,
+  SavedLink,
   attachmentDir,
   noteFile,
   readNoteText,

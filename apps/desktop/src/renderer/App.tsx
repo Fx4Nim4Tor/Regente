@@ -12,6 +12,7 @@ import {
   Background,
   BackgroundVariant,
   ConnectionMode,
+  MarkerType,
   ReactFlow,
   ReactFlowProvider,
   SelectionMode,
@@ -39,7 +40,7 @@ import { attachFiles, expectPortal, takeAttachment, takeNote, takePortal, takeTe
 import { AttachmentNode, type AttachmentFlowNode } from './AttachmentNode.tsx';
 import { FolderNode, type FolderFlowNode } from './FolderNode.tsx';
 import { onDownloadFolder } from './portal-store.ts';
-import { noteRemovedExtras, popStep, pushStep, setLocator, type Rect } from './undo-store.ts';
+import { noteRemovedExtras, popStep, pushStep, setLocator, type Rect, type UndoLink } from './undo-store.ts';
 import { PORTAL_H, PORTAL_W, PortalNode, type PortalFlowNode } from './PortalNode.tsx';
 import { runAndroid } from './AndroidNode.tsx';
 import { setTool, useTool } from './tool-store.ts';
@@ -138,6 +139,8 @@ export function App() {
 
 function Shell() {
   const s = useSession();
+  const sessionNow = useRef(s);
+  sessionNow.current = s;
   const [theme, toggleTheme] = useTheme();
   const [chat, setChat] = useState(false);
   const skillsOpen = useSkills().open;
@@ -483,7 +486,13 @@ function Shell() {
       }
       const gone = pickedRef.current;
       // Entra no mesmo passo de desfazer que os itens apagados (H17).
-      const loose = links.map((id) => id.split('|') as [string, string]).filter(([a, b]) => !chosen.some((n) => n.id === a || n.id === b));
+      const loose = links
+        .map((id) => id.split('|') as [string, string])
+        .filter(([a, b]) => !chosen.some((n) => n.id === a || n.id === b))
+        .map(([a, b]): UndoLink => {
+          const lead = sessionNow.current.connections.find((c) => pairKey(c.a, c.b) === pairKey(a, b))?.lead;
+          return lead ? [a, b, lead] : [a, b];
+        });
       if (activeRef.current && (gone.size || loose.length)) noteRemovedExtras(activeRef.current, { ...(gone.size && { drawings: drawingsNow.current }), links: loose });
       if (gone.size) setDrawings((list) => list.filter((d) => !gone.has(d.id)));
       clearPicks();
@@ -702,7 +711,12 @@ function Shell() {
       for (const [id, r] of Object.entries(step.rects)) pendingRects.set(id, r);
       undoAgents += step.ids.filter((id) => id.startsWith('n_')).length;
       const relink = () => {
-        for (const [a, b] of step.links) session.request('connection.add', { a, b }).catch(() => {});
+        for (const [a, b, lead] of step.links) {
+          session
+            .request('connection.add', { a, b })
+            .then(() => lead && session.request('connection.mode', { a, b, lead }))
+            .catch(() => {});
+        }
       };
       if (step.ids.length) {
         session
@@ -742,11 +756,27 @@ function Shell() {
   const activeLinks = useMemo(() => activePairs(s.messages, s.nodes), [s.messages, s.nodes]);
   const hiddenIds = useMemo(() => new Set(flowNodes.filter((n) => !onStage(n)).map((n) => n.id)), [flowNodes]);
   const edges = useMemo((): Edge[] => {
-    return s.connections.map(({ a, b }) => {
+    return s.connections.map(({ a, b, lead }) => {
       const key = pairKey(a, b);
       const on = activeLinks.has(key);
       const hidden = hiddenIds.has(a) || hiddenIds.has(b);
-      return { id: key, source: a, target: b, type: 'floating', hidden, selected: !hidden && pickedLinks.has(key), sourceHandle: 'right', targetHandle: 'left', animated: on, className: on ? 'link active' : 'link', data: { a, b } };
+      // H20: "um manda e o outro obedece": a linha sai de quem manda, com seta em quem obedece.
+      const [source, target] = lead === b ? [b, a] : [a, b];
+      const className = `link${on ? ' active' : ''}${lead ? ' lead' : ''}`;
+      return {
+        id: key,
+        source,
+        target,
+        type: 'floating',
+        hidden,
+        selected: !hidden && pickedLinks.has(key),
+        sourceHandle: 'right',
+        targetHandle: 'left',
+        animated: on,
+        className,
+        ...(lead && { markerEnd: { type: MarkerType.ArrowClosed, width: 18, height: 18, color: 'var(--link-lead)' } }),
+        data: { a, b, ...(lead && { lead }) },
+      };
     });
   }, [s.connections, hiddenIds, activeLinks, pickedLinks]);
   linkIds.current = edges.filter((e) => !e.hidden).map((e) => e.id);

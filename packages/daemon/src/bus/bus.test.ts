@@ -337,3 +337,40 @@ describe('persistência em JSONL', () => {
     expect(open(clock).bus.get(interrupted.id)!.status).toBe('failed');
   });
 });
+
+describe('ligação "um manda e o outro obedece" (H20)', () => {
+  it('quem segue pergunta e responde, mas não manda aviso ao líder; o líder manda tudo', () => {
+    const { bus, directory } = setup({}, { requireConnections: true });
+    directory.connect(LIDER.node, DEV.node);
+    expect(directory.setLead(LIDER.node, DEV.node, LIDER.node)).toBe(true);
+    expect(directory.lead(DEV.node, LIDER.node)).toBe(LIDER.node);
+    expect(directory.links()).toEqual([{ a: [LIDER.node, DEV.node].sort()[0], b: [LIDER.node, DEV.node].sort()[1], lead: LIDER.node }]);
+
+    // O líder manda ordens e avisos.
+    const order = bus.send({ kind: 'ask', from: LIDER, to: 'Dev', text: 'rode os testes' });
+    bus.send({ kind: 'say', from: LIDER, to: 'Dev', text: 'e depois o lint' });
+    // O seguidor responde a ordem e pode tirar dúvida; aviso ao líder é recusado.
+    deliver(bus, DEV.node);
+    expect(bus.reply({ from: DEV, corr: order.id, text: 'passou' }).kind).toBe('reply');
+    expect(bus.send({ kind: 'ask', from: DEV, to: 'Líder', text: 'qual pasta?' }).kind).toBe('ask');
+    const e = busError(() => bus.send({ kind: 'say', from: DEV, to: 'Líder', text: 'faça isso' }));
+    expect(e.reason).toBe('forbidden');
+    expect(e.code).toBe(RpcErrorCode.FORBIDDEN);
+
+    // Conversa livre de novo: o aviso passa.
+    expect(directory.setLead(LIDER.node, DEV.node, null)).toBe(true);
+    expect(bus.send({ kind: 'say', from: DEV, to: 'Líder', text: 'pronto' }).kind).toBe('say');
+  });
+
+  it('o líder tem de ser um dos dois, só em par ligado, e desligar esquece o modo', () => {
+    const { directory } = setup({}, { requireConnections: true });
+    expect(directory.setLead(LIDER.node, DEV.node, LIDER.node)).toBe(false);
+    directory.connect(LIDER.node, DEV.node);
+    expect(() => directory.setLead(LIDER.node, DEV.node, REV.node)).toThrow();
+    directory.setLead(LIDER.node, DEV.node, DEV.node);
+    expect(directory.setLead(LIDER.node, DEV.node, DEV.node)).toBe(false);
+    directory.disconnect(LIDER.node, DEV.node);
+    directory.connect(LIDER.node, DEV.node);
+    expect(directory.lead(LIDER.node, DEV.node)).toBeNull();
+  });
+});

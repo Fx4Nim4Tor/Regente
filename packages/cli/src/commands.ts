@@ -45,6 +45,7 @@ export const USAGE = `regente ${REGENTE_VERSION} — talk to other agents throug
   regente say <target> [text] [--stdin|--file F] [--thread T] [--json]
   regente reply <msgId> [text] [--stdin|--file F] [--status ok|error|partial]
   regente wait <msgId> [--timeout 10m] [--json]
+  regente orders [--all] [--limit N] [--json]     orders you sent to agents you lead, and how each is going
   regente inbox [list] [--unread] [--limit N] [--json]
   regente inbox read <msgId> [--json]
   regente inbox wait [--timeout 10m] [--json]
@@ -453,7 +454,12 @@ const COMMANDS: Record<string, Command> = {
     }
     io.stdout(`you: ${r.you.kind === 'node' ? r.you.name : 'user (human)'}\n`);
     if (r.peers.length === 0) io.stdout('no connected agents\n');
-    for (const p of r.peers) io.stdout(`${p.address}\t${p.state}\t${p.preset}${p.role ? `\t${p.role}` : ''}\n`);
+    for (const p of r.peers) {
+      // H20: modo da ligação e o que ele declarou (done, blocked…) no último turno.
+      const link = p.link === 'lead' ? '\tyou lead' : p.link === 'follow' ? '\tleads you' : '';
+      const declared = p.declared ? `\tsaid ${p.declared}` : '';
+      io.stdout(`${p.address}\t${p.state}\t${p.preset}${p.role ? `\t${p.role}` : ''}${link}${declared}\n`);
+    }
     return ExitCode.OK;
   },
 
@@ -530,6 +536,23 @@ const COMMANDS: Record<string, Command> = {
     else if (r.reply) io.stdout(r.reply.text.endsWith('\n') ? r.reply.text : `${r.reply.text}\n`);
     io.stderr(`[regente] ${note}\n`);
     return code;
+  },
+
+  async orders(client, args, io) {
+    const { values } = parse(args, { ...JSON_OPT, all: { type: 'boolean' }, limit: { type: 'string' } });
+    const limit = typeof values['limit'] === 'string' ? Number(values['limit']) : 30;
+    const r = await client.call('orders', { all: values['all'] === true, limit });
+    if (values['json']) {
+      printJson(io, r);
+      return ExitCode.OK;
+    }
+    if (r.orders.length === 0) io.stdout(values['all'] ? 'you have not asked anyone yet\n' : 'no orders to agents you lead (use --all for every ask you sent)\n');
+    for (const o of r.orders) {
+      io.stdout(`${o.id}\t${o.to}\t${o.progress}\t${o.text.replace(/\s+/g, ' ')}\n`);
+      if (o.note) io.stdout(`  note: ${o.note}\n`);
+      if (o.reply) io.stdout(`  reply: ${o.reply.replace(/\s+/g, ' ')}\n`);
+    }
+    return ExitCode.OK;
   },
 
   async inbox(client, args, io) {

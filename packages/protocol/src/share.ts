@@ -83,6 +83,7 @@ export const SHARE_EDIT_METHODS = new Set([
   ...SHARE_VIEW_METHODS,
   'connection.add',
   'connection.remove',
+  'connection.mode',
   'layout.set',
   'note.add',
   'note.update',

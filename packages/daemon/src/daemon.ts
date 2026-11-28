@@ -13,7 +13,7 @@ import {
   type AgentProfile,
 } from '@regente/adapters';
 import { SkillLibrary, type GitHubEndpoints } from './skills/library.ts';
-import { REGENTE_SYSTEM_PROMPT, androidConnectedNotice, androidGuide, browserConnectedNotice, browserGuide, writeClaudePlugin } from '@regente/skills';
+import { REGENTE_SYSTEM_PROMPT, androidConnectedNotice, androidGuide, browserConnectedNotice, browserGuide, linkModeNotice, writeClaudePlugin } from '@regente/skills';
 import {
   DEFAULT_CAPABILITIES,
   REGENTE_VERSION,
@@ -51,6 +51,7 @@ import {
   writeCanvas,
   writeWorkspaceIndex,
   type SavedNode,
+  type SavedLink,
   type SavedRect,
   type SavedViewport,
 } from '@regente/storage';
@@ -208,7 +209,7 @@ export const COMPACT_FOCUS = '/compact Mantenha decisões, tarefas abertas, comb
  * Item apagado pela UI e guardado para desfazer (H17): tudo para recriar com o mesmo id, mais o
  * lugar e as ligações que tinha.
  */
-type TrashEntry = { id: string; layout: SavedRect | undefined; links: Array<[string, string]> } & (
+type TrashEntry = { id: string; layout: SavedRect | undefined; links: SavedLink[] } & (
   | { kind: 'node'; input: UiParamsOf<'node.add'>; restore: { id: string; sessionId?: string; skills?: string[] } }
   | { kind: 'note'; note: UiNote }
   | { kind: 'portal'; portal: UiPortal }
@@ -487,6 +488,49 @@ export class Daemon {
     return this.directory.connections();
   }
 
+  /** Líder da ligação entre dois agentes (H20), ou `null` (conversa livre). Arrow: vai como callback. */
+  linkLead = (a: string, b: string): string | null => this.directory.lead(a, b);
+
+  /**
+   * Modo da ligação entre dois agentes (H20): `lead` manda e o outro obedece; `null` volta à conversa
+   * livre. Os dois ficam sabendo no próximo turno (e por mensagem de sistema na hora, se ociosos).
+   */
+  setLinkLead(a: string, b: string, lead: string | null): Array<[string, string]> {
+    if (!this.#nodes.has(a) || !this.#nodes.has(b)) throw new Error('o modo vale só entre dois agentes');
+    if (!this.directory.connected(a, b)) throw new Error('os dois não estão ligados');
+    if (lead !== null && lead !== a && lead !== b) throw new Error('quem manda tem de ser um dos dois');
+    if (this.directory.setLead(a, b, lead)) {
+      this.#announceLinkMode(a, b, lead);
+      this.#emitConnections();
+      this.#scheduleSave();
+    }
+    return this.directory.connections();
+  }
+
+  /** A ligação como é gravada: `[a, b]` ou `[a, b, { lead }]`. */
+  #savedLink(a: string, b: string): SavedLink {
+    const lead = this.directory.lead(a, b);
+    return lead ? [a, b, { lead }] : [a, b];
+  }
+
+  #linksOf(id: string): SavedLink[] {
+    return this.directory
+      .connections()
+      .filter(([a, b]) => a === id || b === id)
+      .map(([a, b]) => this.#savedLink(a, b));
+  }
+
+  /** Religa (desfazer, reinício): a ligação e o modo dela. */
+  #relink([a, b, mode]: SavedLink): void {
+    try {
+      if (!this.#wsOf(a) || !this.#wsOf(b)) return;
+      if (!this.directory.connected(a, b)) this.connect(a, b);
+      if (mode && this.#nodes.has(a) && this.#nodes.has(b)) this.setLinkLead(a, b, mode.lead);
+    } catch {
+      // a outra ponta sumiu
+    }
+  }
+
   onConnectionsChanged(listener: (connections: Array<[string, string]>) => void): () => void {
     this.#connectionListeners.add(listener);
     return () => this.#connectionListeners.delete(listener);
@@ -612,12 +656,33 @@ export class Daemon {
    */
   #portalNotice(node: string, event: string): string | null {
     if (event !== 'UserPromptSubmit' && event !== 'SessionStart') return null;
+    const link = this.#linkNotices.get(node);
+    this.#linkNotices.delete(node);
     const fresh = this.portals.all().filter((p) => this.directory.connected(node, p.id) && !this.#announced.has(`${node}|${p.id}`));
-    if (fresh.length === 0) return null;
     for (const p of fresh) this.#announced.add(`${node}|${p.id}`);
     const androids = fresh.filter((p) => p.device === 'android').map((p) => p.title);
     const browsers = fresh.filter((p) => p.device !== 'android').map((p) => p.title);
-    return [androids.length ? androidConnectedNotice(androids) : '', browsers.length ? browserConnectedNotice(browsers) : ''].filter(Boolean).join('\n');
+    const out = [link ? [...link.values()].join('\n') : '', androids.length ? androidConnectedNotice(androids) : '', browsers.length ? browserConnectedNotice(browsers) : ''].filter(Boolean).join('\n');
+    return out || null;
+  }
+
+  /** Avisos de modo de ligação ainda não entregues (H20): nó → (outro nó → texto). */
+  #linkNotices = new Map<string, Map<string, string>>();
+
+  /** Os dois agentes ficam sabendo do modo novo no próximo prompt (contexto do hook). */
+  #announceLinkMode(a: string, b: string, lead: string | null): void {
+    const name = (id: string) => this.#nodes.get(id)?.ref.name ?? id;
+    const set = (node: string, other: string, text: string) => {
+      const m = this.#linkNotices.get(node) ?? new Map<string, string>();
+      m.set(other, text);
+      this.#linkNotices.set(node, m);
+    };
+    for (const [me, other] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      set(me, other, linkModeNotice(lead === null ? 'peer' : lead === me ? 'lead' : 'follow', name(other)));
+    }
   }
 
   /**
@@ -901,7 +966,10 @@ export class Daemon {
     const connections = this.directory
       .connections()
       .filter(([a, b]) => refs.has(a) && refs.has(b))
-      .map(([a, b]) => [refs.get(a)!, refs.get(b)!] as [string, string]);
+      .map(([a, b]): TemplateFile['connections'][number] => {
+        const lead = this.directory.lead(a, b);
+        return lead ? [refs.get(a)!, refs.get(b)!, { lead: refs.get(lead)! }] : [refs.get(a)!, refs.get(b)!];
+      });
     return {
       kind: TEMPLATE_KIND,
       v: TEMPLATE_VERSION,
@@ -957,9 +1025,12 @@ export class Daemon {
       ids.set(f.ref, a.id);
       if (f.layout) this.#layout.set(a.id, f.layout);
     }
-    for (const [a, b] of t.connections) {
+    for (const [a, b, mode] of t.connections) {
       const [x, y] = [ids.get(a), ids.get(b)];
-      if (x && y && x !== y) this.directory.connect(x, y);
+      if (!x || !y || x === y) continue;
+      this.directory.connect(x, y);
+      const lead = mode && ids.get(mode.lead);
+      if (lead) this.directory.setLead(x, y, lead);
     }
     this.#emitConnections();
     if (t.drawings.length) this.#drawings.set(ws.id, t.drawings);
@@ -1063,7 +1134,11 @@ export class Daemon {
       if (layout) this.#layout.set(f.id, layout);
     }
     const known = (id: string) => this.#wsOf(id) === ws;
-    for (const [a, b] of canvas.connections) if (known(a) && known(b)) this.directory.connect(a, b);
+    for (const [a, b, mode] of canvas.connections) {
+      if (!known(a) || !known(b)) continue;
+      this.directory.connect(a, b);
+      if (mode) this.directory.setLead(a, b, mode.lead);
+    }
     if (canvas.viewport) this.#viewports.set(ws, canvas.viewport);
     if (canvas.drawings.length) this.#drawings.set(ws, canvas.drawings);
     return warnings;
@@ -1130,7 +1205,10 @@ export class Daemon {
       schemaVersion: CANVAS_SCHEMA_VERSION,
       id: ws,
       nodes,
-      connections: this.directory.connections().filter(([a, b]) => saved.has(a) && saved.has(b)),
+      connections: this.directory
+        .connections()
+        .filter(([a, b]) => saved.has(a) && saved.has(b))
+        .map(([a, b]) => this.#savedLink(a, b)),
       viewport: this.#viewports.get(ws) ?? null,
       notes,
       drawings: this.#drawings.get(ws) ?? [],
@@ -1441,7 +1519,7 @@ export class Daemon {
    * o anexo e as imagens ficam no disco até a lixeira esquecer deles). Falso se o id não existe.
    */
   async trashItem(id: string): Promise<boolean> {
-    const base = { id, layout: this.#layout.get(id), links: this.directory.connections().filter(([a, b]) => a === id || b === id) };
+    const base = { id, layout: this.#layout.get(id), links: this.#linksOf(id) };
     let entry: TrashEntry | null = null;
     const info = this.#nodes.get(id);
     if (info) {
@@ -1504,15 +1582,7 @@ export class Daemon {
       rects[e.id] = e.layout;
     }
     if (Object.keys(rects).length) for (const l of this.#layoutListeners) l(rects, null);
-    for (const e of back) {
-      for (const [a, b] of e.links) {
-        try {
-          if (this.#wsOf(a) && this.#wsOf(b) && !this.directory.connected(a, b)) this.connect(a, b);
-        } catch {
-          // a outra ponta sumiu
-        }
-      }
-    }
+    for (const e of back) for (const l of e.links) this.#relink(l);
     this.#scheduleSave();
     return back.map((e) => e.id);
   }
@@ -1628,20 +1698,14 @@ export class Daemon {
     const input = { ws: info.ref.ws, preset: info.preset, name: info.ref.name, ...(info.cwd && { cwd: info.cwd }), ...(info.model && { model: info.model }) };
     const restore = this.#restoreOf(info);
     const layout = this.#layout.get(node);
-    const links = this.directory.connections().filter(([a, b]) => a === node || b === node);
+    const links = this.#linksOf(node);
     await this.removeNode(node, { keepAgentDir: true });
     const back = this.addFromPreset(input, restore);
     if (layout) {
       this.#layout.set(node, layout);
       for (const l of this.#layoutListeners) l({ [node]: layout }, null);
     }
-    for (const [a, b] of links) {
-      try {
-        if (this.#wsOf(a) && this.#wsOf(b) && !this.directory.connected(a, b)) this.connect(a, b);
-      } catch {
-        // a outra ponta sumiu
-      }
-    }
+    for (const l of links) this.#relink(l);
     this.#scheduleSave();
     return back;
   }

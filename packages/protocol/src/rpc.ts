@@ -58,6 +58,10 @@ export const PeerInfo = z.strictObject({
   preset: z.string(),
   state: NodeState,
   role: z.string().nullable(),
+  /** H20: `lead`: você manda nele; `follow`: ele manda em você. Sem o campo: conversa livre. */
+  link: z.enum(['lead', 'follow']).optional(),
+  /** H20: o que ele declarou com `regente status` no turno atual ou no último (`done`, `blocked`…). */
+  declared: SelfStatus.optional(),
 });
 export type PeerInfo = z.infer<typeof PeerInfo>;
 
@@ -82,6 +86,20 @@ export const ReplyInfo = z.strictObject({
   inferred: z.boolean(),
 });
 export type ReplyInfo = z.infer<typeof ReplyInfo>;
+
+/** H20: uma ordem (ask) do líder e em que pé está. */
+export const OrderInfo = z.strictObject({
+  id: MessageId,
+  to: z.string(),
+  node: NodeId,
+  text: z.string(),
+  sent_at: z.string(),
+  /** queued/delivered/working/replied/done/blocked, ou o fim da mensagem (expired, failed…). */
+  progress: z.enum(['queued', 'delivered', 'working', 'replied', 'done', 'blocked', 'expired', 'failed', 'cancelled', 'rejected']),
+  reply: z.string().nullable(),
+  note: z.string().nullable(),
+});
+export type OrderInfo = z.infer<typeof OrderInfo>;
 
 const Empty = z.strictObject({});
 
@@ -213,6 +231,17 @@ export const METHODS = {
   'inbox.wait': {
     params: z.strictObject({ timeout_ms: TimeoutMs }),
     result: z.strictObject({ message: Envelope }),
+  },
+  /**
+   * H20: as perguntas (ordens) que você mandou e em que pé estão. Por padrão, só as para quem você
+   * lidera; `all`: todas as suas.
+   */
+  orders: {
+    params: z.strictObject({
+      all: z.boolean().default(false),
+      limit: z.number().int().min(1).max(200).default(30),
+    }),
+    result: z.strictObject({ orders: z.array(OrderInfo) }),
   },
   'status.set': {
     params: z.strictObject({ status: SelfStatus, note: z.string().max(500).optional() }),

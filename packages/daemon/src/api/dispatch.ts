@@ -10,6 +10,8 @@ import {
   type NodeState,
   type NoteInfo,
   type ParsedParamsOf,
+  type Envelope,
+  type OrderInfo,
   type PeerInfo,
   type PortalCommand,
   type PortalInfo,
@@ -113,6 +115,43 @@ type Caller = { principal: Principal; sender: Sender; info: NodeInfo | undefined
 
 type Handler<M extends MethodName> = (ctx: ApiContext, caller: Caller, params: ParsedParamsOf<M>) => Promise<ResultOf<M>> | ResultOf<M>;
 
+/** H20: o modo da ligação visto por quem pergunta. */
+function linkOf(ctx: ApiContext, me: Sender, other: string): { link?: 'lead' | 'follow' } {
+  if (me.kind !== 'node') return {};
+  const lead = ctx.directory.lead?.(me.node, other) ?? null;
+  return lead === null ? {} : { link: lead === me.node ? 'lead' : 'follow' };
+}
+
+const clip = (t: string, n: number) => (t.length > n ? `${t.slice(0, n)}…` : t);
+
+/** Em que pé está uma ordem: a resposta, o que o seguidor declarou depois de recebê-la e o estado dele. */
+function orderInfo(ctx: ApiContext, m: Envelope): OrderInfo {
+  const to = m.to as { node: string; name: string };
+  const reply = ctx.bus.replyTo(m.id);
+  const rt = ctx.node(to.node)?.runtime;
+  const deliveredAt = Date.parse(m.status_history.find((h) => h.s === 'delivered')?.at ?? '') || null;
+  const declared = rt?.status.declared;
+  const after = declared && deliveredAt !== null && declared.at >= deliveredAt ? declared : null;
+  let progress: OrderInfo['progress'];
+  if (m.status === 'queued' || m.status === 'delivering') progress = 'queued';
+  else if (m.status !== 'delivered' && m.status !== 'replied') progress = m.status;
+  else if (after?.status === 'done') progress = 'done';
+  else if (after?.status === 'blocked') progress = 'blocked';
+  else if (reply) progress = 'replied';
+  else if (rt?.status.state === 'busy') progress = 'working';
+  else progress = 'delivered';
+  return {
+    id: m.id,
+    to: to.name,
+    node: to.node,
+    text: clip(m.body.text, 200),
+    sent_at: m.created_at,
+    progress,
+    reply: reply ? clip(reply.body.text, 400) : null,
+    note: after?.note ?? null,
+  };
+}
+
 const HANDLERS: { [M in MethodName]: Handler<M> } = {
   whoami: (_ctx, c) => ({ you: c.sender, capabilities: [...c.capabilities] }),
 
@@ -129,6 +168,8 @@ const HANDLERS: { [M in MethodName]: Handler<M> } = {
         preset: info?.preset ?? 'unknown',
         state: stateOf(info, d.alive),
         role: info?.role ?? null,
+        ...linkOf(ctx, c.sender, d.ref.node),
+        ...(info?.runtime?.status.declared && { declared: info.runtime.status.declared.status }),
       };
     }),
   }),
@@ -168,6 +209,17 @@ const HANDLERS: { [M in MethodName]: Handler<M> } = {
     const r = await ctx.bus.wait(p.id, p.timeout_ms, c.sender);
     if (r.timedOut) throw new RpcFailure(RpcErrorCode.TIMEOUT, `sem resposta em ${p.timeout_ms} ms; a mensagem segue viva`, { id: r.id, status: r.status });
     return { id: r.id, status: r.status, reply: r.reply };
+  },
+
+  orders: (ctx, c, p) => {
+    if (c.sender.kind !== 'node') return { orders: [] };
+    const me = c.sender.node;
+    const asks = ctx.bus
+      .all()
+      .filter((m) => m.kind === 'ask' && m.from.kind === 'node' && m.from.node === me && m.to.kind === 'node')
+      .filter((m) => p.all || ctx.directory.lead?.(me, (m.to as { node: string }).node) === me)
+      .slice(-p.limit);
+    return { orders: asks.map((m) => orderInfo(ctx, m)) };
   },
 
   'inbox.list': (ctx, c, p) => ({ messages: ctx.bus.inbox(reader(c), { unreadOnly: p.unread_only, limit: p.limit }) }),

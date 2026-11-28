@@ -522,7 +522,15 @@ class GuestConnection {
         this.#mine(b);
         const list = method === 'connection.add' ? d.connect(a, b) : d.disconnect(a, b);
         this.#host.log(`${this.name} ${method === 'connection.add' ? 'ligou' : 'desligou'} ${a} e ${b}`);
-        return { connections: toUiConnections(list.filter(([x, y]) => d.wsOf(x) === this.ws && d.wsOf(y) === this.ws)) };
+        return { connections: toUiConnections(list.filter(([x, y]) => d.wsOf(x) === this.ws && d.wsOf(y) === this.ws), d.linkLead) };
+      }
+      case 'connection.mode': {
+        const { a, b, lead } = this.#parse(UiParams['connection.mode'], params);
+        this.#mine(a);
+        this.#mine(b);
+        const list = d.setLinkLead(a, b, lead);
+        this.#host.log(`${this.name} mudou o modo da ligação entre ${a} e ${b}`);
+        return { connections: toUiConnections(list.filter(([x, y]) => d.wsOf(x) === this.ws && d.wsOf(y) === this.ws), d.linkLead) };
       }
       case 'layout.set': {
         const { nodes } = this.#parse(UiParams['layout.set'], params);
@@ -639,7 +647,7 @@ class GuestConnection {
 
   #connections(): Array<{ a: string; b: string }> {
     const d = this.#d;
-    return toUiConnections(d.connections().filter(([a, b]) => d.wsOf(a) === this.ws && d.wsOf(b) === this.ws));
+    return toUiConnections(d.connections().filter(([a, b]) => d.wsOf(a) === this.ws && d.wsOf(b) === this.ws), d.linkLead);
   }
 
   #rects(ids: Iterable<string>): Record<string, SavedRect> {

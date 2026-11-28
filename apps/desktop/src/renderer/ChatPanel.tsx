@@ -21,7 +21,14 @@ export function ChatPanel({ open, filter, onFilter }: ChatPanelProps) {
   // Ligação com nota: o nome é o título (não há mensagens entre agente e nota; o painel serve para desligar).
   const nameOf = (id: string) => nodes.find((n) => n.id === id)?.name ?? notes.find((n) => n.id === id)?.title ?? portals.find((p) => p.id === id)?.title ?? attachments.find((a) => a.id === id)?.name;
   const pair = filter && nameOf(filter.a) && nameOf(filter.b) ? ([nameOf(filter.a)!, nameOf(filter.b)!] as const) : null;
-  const linked = !!filter && connections.some((c) => (c.a === filter.a && c.b === filter.b) || (c.a === filter.b && c.b === filter.a));
+  const link = filter ? connections.find((c) => (c.a === filter.a && c.b === filter.b) || (c.a === filter.b && c.b === filter.a)) : undefined;
+  const linked = !!link;
+  // H20: o modo só existe entre dois agentes.
+  const agents = !!filter && nodes.some((n) => n.id === filter.a) && nodes.some((n) => n.id === filter.b);
+  const setMode = (lead: string | null) => {
+    if (!filter) return;
+    session.request('connection.mode', { a: filter.a, b: filter.b, lead }).catch((e: Error) => session.say(`não consegui mudar o modo: ${e.message}`));
+  };
   const messages = pair ? between(all, pair[0], pair[1]) : all;
 
   const unlink = () => {
@@ -67,7 +74,7 @@ export function ChatPanel({ open, filter, onFilter }: ChatPanelProps) {
       {pair && (
         <div id="pair-filter" className="pair">
           <span className="pair-names">
-            {pair[0]} ↔ {pair[1]}
+            {link?.lead ? (link.lead === filter!.a ? `${pair[0]} → ${pair[1]}` : `${pair[1]} → ${pair[0]}`) : `${pair[0]} ↔ ${pair[1]}`}
           </span>
           {linked ? (
             <button type="button" id="unlink" title="Desligar: eles deixam de poder conversar" onClick={unlink}>
@@ -75,6 +82,24 @@ export function ChatPanel({ open, filter, onFilter }: ChatPanelProps) {
             </button>
           ) : (
             <span className="pair-off">desligados</span>
+          )}
+          {linked && agents && filter && (
+            <select
+              id="link-mode"
+              className="link-mode"
+              aria-label="Modo da ligação"
+              title="Conversa livre: os dois conversam. Um manda: o outro obedece, responde e só pergunta para tirar dúvida."
+              value={link?.lead ?? ''}
+              onChange={(e) => setMode(e.target.value || null)}
+            >
+              <option value="">Conversa livre</option>
+              <option value={filter.a}>
+                {nameOf(filter.a)} manda em {nameOf(filter.b)}
+              </option>
+              <option value={filter.b}>
+                {nameOf(filter.b)} manda em {nameOf(filter.a)}
+              </option>
+            </select>
           )}
           <button type="button" className="icon-btn" title="Mostrar todas as conversas" aria-label="Mostrar todas" onClick={() => onFilter(null)}>
             <Icon name="close" size={14} />

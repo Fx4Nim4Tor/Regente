@@ -7,6 +7,7 @@ export {
   SKILL_BODY,
   SKILL_DESCRIPTION,
   SKILL_NAME,
+  linkModeNotice,
   skillMarkdown,
   writeClaudePlugin,
 } from './regente-skill.ts';

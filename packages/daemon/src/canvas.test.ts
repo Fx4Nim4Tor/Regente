@@ -454,3 +454,50 @@ describe('imagens nas notas (D4)', () => {
     expect(existsSync(paths[1]!)).toBe(false);
   });
 });
+
+describe('ligação "um manda e o outro obedece" (H20)', () => {
+  it('volta ao reabrir, ao desfazer e no modelo; o arquivo antigo ([a, b]) continua valendo', async () => {
+    root = mkdtempSync(join(tmpdir(), 'regente-lead-'));
+    const first = await open();
+    const lider = first.daemon.addFromPreset({ preset: 'fake', name: 'Líder' }).ref;
+    const dev = first.daemon.addFromPreset({ preset: 'fake', name: 'Dev' }).ref;
+    const rev = first.daemon.addFromPreset({ preset: 'fake', name: 'Revisor' }).ref;
+    first.daemon.connect(lider.node, dev.node);
+    first.daemon.connect(lider.node, rev.node);
+    expect(() => first.daemon.setLinkLead(dev.node, rev.node, dev.node)).toThrow(/não estão ligados/);
+    expect(() => first.daemon.setLinkLead(lider.node, dev.node, rev.node)).toThrow(/um dos dois/);
+    first.daemon.setLinkLead(lider.node, dev.node, lider.node);
+    expect(first.daemon.linkLead(dev.node, lider.node)).toBe(lider.node);
+
+    // Modelo: a ligação leva quem manda (por referência).
+    const t = first.daemon.exportWorkspace(ws);
+    const leadLink = t.connections.find((c) => c.length === 3)!;
+    expect(leadLink[2]).toEqual({ lead: t.agents.find((a) => a.name === 'Líder')!.ref });
+    await close(first.daemon);
+
+    const saved = readCanvas(root, ws).canvas!;
+    const [x, y] = [lider.node, dev.node].sort();
+    expect(saved.connections).toContainEqual([x, y, { lead: lider.node }]);
+    expect(saved.connections).toContainEqual([lider.node, rev.node].sort());
+
+    const second = await open();
+    const d = second.daemon;
+    expect(d.linkLead(lider.node, dev.node)).toBe(lider.node);
+    expect(d.linkLead(lider.node, rev.node)).toBeNull();
+    // O seguidor não manda aviso ao líder; pergunta pode.
+    const devRef = d.node(dev.node)!.ref;
+    expect(() => d.bus.send({ kind: 'say', from: devRef, to: 'Líder', text: 'faça' })).toThrow(/você segue Líder/);
+    expect(d.bus.send({ kind: 'ask', from: devRef, to: 'Líder', text: 'qual pasta?' }).kind).toBe('ask');
+
+    // Apagar o Dev e desfazer: a ligação volta com o mesmo modo.
+    expect(await d.trashItem(dev.node)).toBe(true);
+    expect(d.restoreItems([dev.node])).toEqual([dev.node]);
+    expect(d.linkLead(lider.node, dev.node)).toBe(lider.node);
+
+    // Importar o modelo cria a ligação com o líder novo.
+    const { workspace } = d.importWorkspace(t, { folder: root });
+    const mine = d.nodes().filter((n) => n.ref.ws === workspace.id);
+    const [nl, nd] = ['Líder', 'Dev'].map((name) => mine.find((n) => n.ref.name === name)!.ref.node);
+    expect(d.linkLead(nl!, nd!)).toBe(nl);
+  });
+});

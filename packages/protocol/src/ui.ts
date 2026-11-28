@@ -253,6 +253,8 @@ export const UiParams = {
   /** Liga/desliga dois nós (sem direção). Com conexões obrigatórias, só ligados conversam. */
   'connection.add': z.strictObject({ a: LayoutTarget, b: LayoutTarget }),
   'connection.remove': z.strictObject({ a: LayoutTarget, b: LayoutTarget }),
+  /** H20: modo da ligação entre dois agentes. `lead`: quem manda (um dos dois); `null`: conversa livre. */
+  'connection.mode': z.strictObject({ a: NodeId, b: NodeId, lead: NodeId.nullable() }),
   /** Posição/tamanho dos nós e enquadramento, quando param de mudar; o daemon guarda para reabrir. */
   'layout.set': z.strictObject({
     nodes: z.array(z.strictObject({ node: LayoutTarget, x: z.number().finite(), y: z.number().finite(), w: z.number().finite().positive(), h: z.number().finite().positive() })).max(1000),
@@ -463,6 +465,8 @@ export interface UiHelloResult {
 export interface UiConnection {
   a: string;
   b: string;
+  /** H20: "um manda e o outro obedece"; o id de quem manda. Sem ele: conversa livre. */
+  lead?: string;
 }
 
 export interface UiRect {

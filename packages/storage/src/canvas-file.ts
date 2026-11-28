@@ -81,13 +81,19 @@ export const SavedFolder = z.strictObject({
 export type SavedFolder = z.infer<typeof SavedFolder>;
 
 const Linkable = z.union([NodeId, NoteId, PortalId, AttachmentId, FolderId]);
+/**
+ * Uma ligação: `[a, b]` (conversa livre) ou `[a, b, { lead }]` (H20: um manda e o outro obedece;
+ * `lead` é um dos dois). Arquivos antigos só têm a primeira forma.
+ */
+export const SavedLink = z.union([z.tuple([Linkable, Linkable]), z.tuple([Linkable, Linkable, z.strictObject({ lead: NodeId })])]);
+export type SavedLink = z.infer<typeof SavedLink>;
 
 export const CanvasFile = z.strictObject({
   schemaVersion: z.literal(CANVAS_SCHEMA_VERSION),
   id: z.string(),
   nodes: z.array(SavedNode).max(500),
   /** Ligações entre agentes e entre agente e nota (L6). */
-  connections: z.array(z.tuple([Linkable, Linkable])).max(5000),
+  connections: z.array(SavedLink).max(5000),
   viewport: SavedViewport.nullable(),
   // L6; arquivos gravados antes não têm estes campos.
   notes: z.array(SavedNote).max(500).default([]),

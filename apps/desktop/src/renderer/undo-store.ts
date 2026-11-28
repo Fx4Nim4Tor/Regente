@@ -13,7 +13,8 @@ export type Rect = { x: number; y: number; w: number; h: number };
 
 export type UndoStep =
   | { kind: 'move'; rects: Record<string, Rect>; drawings?: UiDrawing[] }
-  | { kind: 'delete'; ids: string[]; rects: Record<string, Rect>; drawings?: UiDrawing[]; links: Array<[string, string]> };
+  | { kind: 'delete'; ids: string[]; rects: Record<string, Rect>; drawings?: UiDrawing[]; /** H20: o terceiro item é quem mandava na ligação. */
+    links: UndoLink[] };
 
 const MAX = 50;
 const stacks = new Map<string, UndoStep[]>();
@@ -60,7 +61,9 @@ export function noteRemoval(id: string): void {
 }
 
 /** Desenhos ou ligações apagados no mesmo gesto. */
-export function noteRemovedExtras(ws: string, extras: { drawings?: UiDrawing[]; links?: Array<[string, string]> }): void {
+export type UndoLink = [string, string] | [string, string, string];
+
+export function noteRemovedExtras(ws: string, extras: { drawings?: UiDrawing[]; links?: UndoLink[] }): void {
   const step = current(ws);
   if (extras.drawings && !step.drawings) step.drawings = extras.drawings;
   if (extras.links) step.links.push(...extras.links);

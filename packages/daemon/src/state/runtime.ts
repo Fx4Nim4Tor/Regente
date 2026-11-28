@@ -55,6 +55,11 @@ export interface NodeStatus {
   /** Mensagem sendo colada agora. */
   delivering: string | null;
   exitCode: number | null;
+  /**
+   * H20: o que o agente declarou (`regente status done|blocked|review`) no turno atual ou no último;
+   * vale até ele começar outro turno. `done` some no estado (vira ocioso), mas fica aqui.
+   */
+  declared: { status: SelfStatus; note: string | null; at: number } | null;
 }
 
 export interface RuntimeOptions {
@@ -131,6 +136,7 @@ export class NodeRuntime {
       humanDraft: false,
       delivering: null,
       exitCode: null,
+      declared: null,
     };
     void this.#session.whenExited().then((e) => this.#onExit(e.exitCode));
   }
@@ -164,6 +170,7 @@ export class NodeRuntime {
 
   /** `regente status <s> [nota]` declarado pelo agente. */
   selfStatus(status: SelfStatus, note?: string): void {
+    this.#update({ declared: { status, note: note ?? null, at: this.#clock.now() } });
     this.#apply({ kind: 'self', status }, note ?? null);
   }
 
@@ -423,7 +430,9 @@ export class NodeRuntime {
     const now = this.#clock.now();
     if (to === 'idle') this.#onTurnEnd(now);
     if (to !== 'waiting_input' && this.#dialog) this.#dialog = null;
-    this.#update({ state: to, since: now, reason });
+    // Turno novo: o que ele tinha declarado (pronto, bloqueado) era do anterior.
+    const fresh = to === 'busy' && from !== 'waiting_input' ? { declared: null } : {};
+    this.#update({ state: to, since: now, reason, ...fresh });
   }
 
   /** Fim de turno: zera o contexto de `hops` e agenda a resposta inferida se faltar `reply`. */

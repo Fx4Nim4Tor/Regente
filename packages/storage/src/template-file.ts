@@ -72,7 +72,8 @@ export const TemplateFile = z.strictObject({
   portals: z.array(TemplatePortal).max(200).default([]),
   /** C5; modelos antigos não têm. */
   attachments: z.array(TemplateAttachment).max(100).default([]),
-  connections: z.array(z.tuple([Ref, Ref])).max(5000),
+  /** H20: o terceiro item (`{ lead }`) marca a ligação "um manda e o outro obedece". */
+  connections: z.array(z.union([z.tuple([Ref, Ref]), z.tuple([Ref, Ref, z.strictObject({ lead: Ref })])])).max(5000),
   drawings: z.array(UiDrawing).max(MAX_DRAWINGS),
   viewport: SavedViewport.nullable(),
 });
@@ -97,6 +98,6 @@ export function parseTemplate(text: string): TemplateFile {
   const all = [...parsed.data.agents, ...parsed.data.notes, ...parsed.data.portals, ...parsed.data.attachments].map((x) => x.ref);
   const refs = new Set(all);
   if (refs.size !== all.length) throw new Error('modelo inválido: referência repetida');
-  for (const [a, b] of parsed.data.connections) if (!refs.has(a) || !refs.has(b)) throw new Error('modelo inválido: ligação para item inexistente');
+  for (const [a, b, m] of parsed.data.connections) if (!refs.has(a) || !refs.has(b) || (m && m.lead !== a && m.lead !== b)) throw new Error('modelo inválido: ligação para item inexistente');
   return parsed.data;
 }
