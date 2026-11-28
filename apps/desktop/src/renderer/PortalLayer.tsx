@@ -303,7 +303,11 @@ export function PortalView({ flow, x, y, zoom, stack, onFocus }: Props) {
   // escalado por CSS só durante o gesto. Celular antigo: moldura de tamanho fixo, escalada por CSS.
   const hostStyle: CSSProperties = mobile
     ? { width: dw + 16, height: dh + 16, transform: `scale(${fit * zoom}) translate(-50%, -50%)` }
-    : { width: w * rz, height: h * rz, transform: zoom === rz ? '' : `scale(${zoom / rz})` };
+    : // Print (H16): em tamanho real e sem escala do CSS (embaixo da imagem que cobre o portal, cortado
+      // pela caixa): com escala, o Chromium desenhava a página na resolução encolhida e o print borrava.
+      hold
+      ? { width: w, height: h }
+      : { width: w * rz, height: h * rz, transform: zoom === rz ? '' : `scale(${zoom / rz})` };
 
   const webview = createElement('webview', {
     ref: view,

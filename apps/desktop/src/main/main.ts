@@ -454,7 +454,7 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('regente:capture-sharp', async (e, x: unknown, y: unknown, width: unknown, height: unknown, scale: unknown) => {
       if (!fromApp(e) || !win) return null;
       const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
-      const clip = { x: n(x), y: n(y), width: n(width), height: n(height), scale: Math.min(8, Math.max(1, n(scale))) };
+      const clip = { x: n(x), y: n(y), width: n(width), height: n(height), scale: Math.min(10, Math.max(1, n(scale))) };
       if (Object.values(clip).some(Number.isNaN) || clip.width < 1 || clip.height < 1 || clip.width > 10_000 || clip.height > 10_000) return null;
       const wc = win.webContents;
       if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');

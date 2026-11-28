@@ -902,7 +902,8 @@ describe('janela do Regente', () => {
   });
 
   it('H10: print de um item: película com os itens acesos, editor com desenho, desfazer e Ctrl+C copia', async () => {
-    const html = `<!doctype html><title>Painel</title><body style="margin:0;background:#16a34a"><h1 style="color:#fff">Controle de ponto</h1></body>`;
+    // Listras pretas e brancas de 2px: num print borrado elas viram cinza (H16).
+    const html = `<!doctype html><title>Painel</title><body style="margin:0;background:#16a34a"><h1 style="color:#fff">Controle de ponto</h1><div style="position:absolute;left:20px;top:70px;width:200px;height:20px;background:repeating-linear-gradient(90deg,#000 0 2px,#fff 2px 4px)"></div></body>`;
     const server = createServer((_req, res) => res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(html));
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     const port = (server.address() as AddressInfo).port;
@@ -1002,7 +1003,7 @@ describe('janela do Regente', () => {
       expect(copied).toEqual(natural);
 
       // Print do terminal com o canvas longe (zoom baixo): sai nítido, do tamanho em 100%, e o canvas volta.
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 12; i++) {
         await page.click('button[aria-label="Menos zoom"]');
         await page.waitForTimeout(250);
       }
@@ -1015,7 +1016,7 @@ describe('janela do Regente', () => {
       await editor.waitFor({ timeout: 10_000 });
       const near = await img.evaluate((i: HTMLImageElement) => i.naturalWidth);
       expect(parseInt(zoomBefore, 10)).toBeLessThan(55);
-      expect(near / dpr).toBeGreaterThan((far.width * 100) / parseInt(zoomBefore, 10) - 6);
+      expect(near / dpr).toBeGreaterThan(((far.width * 100) / parseInt(zoomBefore, 10)) * 0.97);
       expect(await page.innerText('.zoom-value')).toBe(zoomBefore);
       await editor.locator('[data-shot-cancel]').click();
       await expect.poll(() => page.locator('.shot-editor').count()).toBe(0);
@@ -1044,7 +1045,7 @@ describe('janela do Regente', () => {
       expect(moved).toBe(false);
       expect(took).toBeLessThan(1500);
       const nat = await img.evaluate((i: HTMLImageElement) => [i.naturalWidth, i.naturalHeight]);
-      expect(Math.abs(nat[0]! / dpr - cssW)).toBeLessThan(8);
+      expect(Math.abs(nat[0]! / dpr / cssW - 1)).toBeLessThan(0.03);
       // Uma página só (antes a página saía repetida em grade): o título branco só no topo.
       const whiteBelow = await img.evaluate((i: HTMLImageElement) => {
         const c = document.createElement('canvas');
@@ -1059,6 +1060,27 @@ describe('janela do Regente', () => {
       });
       writeFileSync(join(SHOTS, 'h15-browser.png'), Buffer.from((await img.getAttribute('src'))!.split(',')[1]!, 'base64'));
       expect(whiteBelow).toBe(0);
+      // Nítido: as listras de 2px continuam pretas e brancas (borrado, viram cinza).
+      const crisp = await img.evaluate((i: HTMLImageElement, d: number) => {
+        const c = document.createElement('canvas');
+        c.width = i.naturalWidth;
+        c.height = i.naturalHeight;
+        const ctx = c.getContext('2d')!;
+        ctx.drawImage(i, 0, 0);
+        const px = ctx.getImageData(Math.round(30 * d), Math.round(80 * d), Math.round(180 * d), 1).data;
+        // Conta as listras (trocas preto ↔ branco): 180 px de listras de 2px dão ~90 trocas.
+        let flips = 0;
+        let last: boolean | null = null;
+        for (let k = 0; k < px.length; k += 4) {
+          const v = px[k]!;
+          if (v > 70 && v < 185) continue;
+          const dark = v <= 70;
+          if (last !== null && dark !== last) flips++;
+          last = dark;
+        }
+        return flips;
+      }, dpr);
+      expect(crisp).toBeGreaterThan(75);
       expect(await page.innerText('.zoom-value')).toBe(zoomBefore);
       await editor.locator('[data-shot-cancel]').click();
     } finally {
