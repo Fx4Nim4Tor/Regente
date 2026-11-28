@@ -46,8 +46,14 @@ const cdp = (wc: WebContents, method: string, params: Record<string, unknown> = 
 
 /** Última trava aplicada, para não mexer na página quando nada mudou. */
 const applied = new WeakMap<WebContents, string>();
+/** Se o último pedido foi com a escala ligeiramente mudada (para forçar). */
+const nudge = new WeakMap<WebContents, boolean>();
 
-const apply = async (wc: WebContents, v: PortalView) => {
+/**
+ * `force`: a página perdeu a trava, mas o Chromium ainda guarda o último pedido e ignora um igual;
+ * a escala vai um tiquinho diferente (invisível) para ele aplicar de novo.
+ */
+const apply = async (wc: WebContents, v: PortalView, force = false) => {
   const d = screen.getPrimaryDisplay().size;
   const key = `${v.width}|${v.height}|${v.scale}|${d.width}x${d.height}`;
   // O Chromium reaplica o zoom guardado por site ao trocar de página: zerar sempre que preciso.
@@ -56,14 +62,15 @@ const apply = async (wc: WebContents, v: PortalView) => {
     log(`wc${wc.id} zoom do Chromium era ${factor}: volta a 1`);
     wc.setZoomFactor(1);
   } else if (applied.get(wc) === key) return;
-  log(`wc${wc.id} aplica ${v.width}x${v.height} escala ${v.scale.toFixed(3)}`);
+  log(`wc${wc.id} aplica ${v.width}x${v.height} escala ${v.scale.toFixed(3)}${force ? ' (forçado)' : ''}`);
+  nudge.set(wc, force ? !nudge.get(wc) : false);
   agentSized.delete(wc); // o tamanho que um agente tinha posto deixa de valer
   await cdp(wc, 'Emulation.setDeviceMetricsOverride', {
     width: v.width,
     height: v.height,
     deviceScaleFactor: 0,
     mobile: false,
-    scale: v.scale,
+    scale: nudge.get(wc) ? v.scale * (1 + 1e-6) : v.scale,
     screenWidth: d.width,
     screenHeight: d.height,
   });
@@ -93,7 +100,10 @@ export async function setPortalView(wc: WebContents, v: PortalView | null): Prom
   views.set(wc, clean);
   watch(wc);
   await apply(wc, clean);
+  // A trava às vezes se perde logo depois de o webview mudar de tamanho: confere cedo.
+  for (const ms of SOON_MS) setTimeout(() => void check(wc).catch(() => {}), ms);
 }
+const SOON_MS = [150, 500];
 
 /** Volta ao layout preso do portal depois que um agente usou outro tamanho (`viewport reset`). */
 export async function restorePortalView(wc: WebContents): Promise<boolean> {
@@ -128,6 +138,18 @@ const CHECK_MS = 1000;
  * só voltava no próximo zoom, porque a trava "aplicada" ficava guardada.
  */
 async function check(wc: WebContents): Promise<void> {
+  // Uma conferência por vez (duas forçando juntas desfariam a escala mudada uma da outra).
+  if (checking.has(wc)) return;
+  checking.add(wc);
+  try {
+    await checkNow(wc);
+  } finally {
+    checking.delete(wc);
+  }
+}
+const checking = new WeakSet<WebContents>();
+
+async function checkNow(wc: WebContents): Promise<void> {
   const v = views.get(wc);
   if (!v || agentSized.has(wc) || wc.isDestroyed() || !applied.has(wc)) return;
   const r = (await Promise.race([
@@ -153,11 +175,13 @@ async function check(wc: WebContents): Promise<void> {
     log(`wc${wc.id} janela: ${ui}`);
     log(`wc${wc.id} página vê [inner WxH, visual WxH, escala visual, dpr, outer WxH] = ${seen}; trava ${want}; zoom do Chromium ${wc.getZoomFactor()}`);
   }
-  const size = seen.split(' ').slice(0, 2).join('x');
-  if (seen.startsWith('erro') || size === `${v.width}x${v.height}` || views.get(wc) !== v) return;
-  log(`wc${wc.id} trava perdida (página ${size}): reaplica`);
+  if (seen.startsWith('erro') || views.get(wc) !== v) return;
+  // Com a tela a 125% o tamanho da página arredonda (1961 vira 1962): tolera 2 px.
+  const [iw = 0, ih = 0] = seen.split(' ').map(Number);
+  if (Math.abs(iw - v.width) <= 2 && Math.abs(ih - v.height) <= 2) return;
+  log(`wc${wc.id} trava perdida (página ${iw}x${ih}): reaplica`);
   applied.delete(wc);
-  await apply(wc, v);
+  await apply(wc, v, true);
 }
 
 const lastSeen = new WeakMap<WebContents, string>();
@@ -180,14 +204,7 @@ function watch(wc: WebContents): void {
   wc.on('did-navigate', again);
   wc.on('did-navigate-in-page', again);
   wc.on('did-finish-load', again);
-  let busy = false;
-  const timer = setInterval(() => {
-    if (busy) return;
-    busy = true;
-    void check(wc)
-      .catch(() => {})
-      .finally(() => (busy = false));
-  }, CHECK_MS);
+  const timer = setInterval(() => void check(wc).catch(() => {}), CHECK_MS);
   wc.once('destroyed', () => clearInterval(timer));
   wc.debugger.on('detach', (_e, reason) => log(`wc${wc.id} debugger desligado: ${reason}`));
 }
