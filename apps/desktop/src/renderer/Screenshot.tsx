@@ -159,37 +159,57 @@ const sizeOf = (src: string) =>
 
 /** Espera o terminal refazer a fonte depois do zoom assentar (150 ms) e a tela desenhar. */
 const SETTLE_MS = 450;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Os navegadores na tela já redesenharam no zoom atual (H3/H5)? Espera até `maxMs`. */
+async function portalsSettled(maxMs: number): Promise<void> {
+  const t0 = Date.now();
+  while (Date.now() - t0 < maxMs) {
+    const boxes = [...document.querySelectorAll<HTMLElement>('.portal-box:not(.offstage)')];
+    if (boxes.every((b) => b.dataset['settledZoom'] === b.dataset['zoom'] && !b.querySelector('.portal-cover'))) return;
+    await sleep(50);
+  }
+}
 
 /**
- * Pedaço da janela (terminal, nota, anexo, pasta) nítido em qualquer distância: o canvas vai até
- * o item em 100% (ou o maior zoom em que ele cabe), tira o print e volta para onde estava.
+ * Item nítido em qualquer distância: o canvas vai até ele em 100% (ou o maior zoom em que ele
+ * cabe), `grab` tira o print e o canvas volta para onde estava. Tudo por baixo de uma imagem
+ * congelada da janela (H13): a aproximação não aparece.
  */
-async function closeUp(t: Target, rf: ReactFlowInstance): Promise<string | null> {
+async function closeUp<T>(t: Target, rf: ReactFlowInstance, grab: () => Promise<T>): Promise<T> {
   const node = rf.getNode(t.id);
   const canvas = document.querySelector('.canvas')?.getBoundingClientRect();
   const before = rf.getViewport();
-  let moved = false;
-  if (node && canvas) {
-    const w = node.width ?? node.measured?.width ?? 0;
-    const h = node.height ?? node.measured?.height ?? 0;
-    // Espaço livre: tira a barra do topo e uma folga.
-    const zoom = Math.max(before.zoom, Math.min(1, (canvas.width - 80) / Math.max(1, w), (canvas.height - 160) / Math.max(1, h)));
-    if (Math.abs(zoom - before.zoom) > 0.001 || !onScreen(t.id, t.kind, canvas)) {
-      const x = canvas.width / 2 - (node.position.x + w / 2) * zoom;
-      const y = 40 + canvas.height / 2 - (node.position.y + h / 2) * zoom;
-      await rf.setViewport({ x, y, zoom });
-      moved = true;
-      await new Promise((r) => setTimeout(r, SETTLE_MS));
+  if (!node || !canvas) return grab();
+  const w = node.width ?? node.measured?.width ?? 0;
+  const h = node.height ?? node.measured?.height ?? 0;
+  // Espaço livre: tira a barra do topo e uma folga.
+  const zoom = Math.max(before.zoom, Math.min(1, (canvas.width - 80) / Math.max(1, w), (canvas.height - 160) / Math.max(1, h)));
+  if (Math.abs(zoom - before.zoom) < 0.001 && onScreen(t.id, t.kind, canvas)) return grab();
+  const frozen = await window.regente.freeze(true).catch(() => false);
+  try {
+    await rf.setViewport({ x: canvas.width / 2 - (node.position.x + w / 2) * zoom, y: 40 + canvas.height / 2 - (node.position.y + h / 2) * zoom, zoom });
+    await sleep(SETTLE_MS);
+    await portalsSettled(2000);
+    await frames(2);
+    return await grab();
+  } finally {
+    await rf.setViewport(before);
+    if (frozen) {
+      // Volta tudo ao zoom de antes (terminais e navegadores) antes de descongelar.
+      await sleep(SETTLE_MS);
+      await portalsSettled(2000);
       await frames(2);
+      await window.regente.freeze(false).catch(() => false);
     }
   }
-  try {
-    const r = contentOf(t.id, t.kind)?.getBoundingClientRect();
-    if (!r) return null;
-    return await window.regente.captureRegion(Math.max(0, r.left), Math.max(0, r.top), Math.min(r.width, innerWidth - Math.max(0, r.left)), Math.min(r.height, innerHeight - Math.max(0, r.top)));
-  } finally {
-    if (moved) await rf.setViewport(before);
-  }
+}
+
+/** Pedaço da janela onde está o conteúdo do item (terminal, nota, anexo, pasta). */
+async function grabRegion(t: Target): Promise<string | null> {
+  const r = contentOf(t.id, t.kind)?.getBoundingClientRect();
+  if (!r) return null;
+  return window.regente.captureRegion(Math.max(0, r.left), Math.max(0, r.top), Math.min(r.width, innerWidth - Math.max(0, r.left)), Math.min(r.height, innerHeight - Math.max(0, r.top)));
 }
 
 /** O conteúdo do item está inteiro na tela? */
@@ -210,11 +230,12 @@ async function capture(t: Target, rf: ReactFlowInstance): Promise<Shot | null> {
       const full = avd ? await window.regente.android.run(avd, 'screenshot', 'full').catch(() => null) : null;
       src = typeof full === 'string' && full ? `data:image/png;base64,${full}` : android.toDataURL('image/png');
     } else {
+      // A página desenha na escala do zoom: de longe ela é pequena. Em 100% sai nítida.
       const wv = document.querySelector(`.portal-box[data-portal-view="${CSS.escape(t.id)}"] webview`) as unknown as { getWebContentsId(): number } | null;
-      if (wv) src = `data:image/png;base64,${await window.regente.capturePortal(wv.getWebContentsId())}`;
+      if (wv) src = await closeUp(t, rf, async () => `data:image/png;base64,${await window.regente.capturePortal(wv.getWebContentsId())}`);
     }
   }
-  if (!src) src = await closeUp(t, rf);
+  if (!src) src = await closeUp(t, rf, () => grabRegion(t));
   if (!src) return null;
   const { width, height } = await sizeOf(src);
   return { src, width, height, name: t.name };

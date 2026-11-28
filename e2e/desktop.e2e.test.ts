@@ -982,6 +982,26 @@ describe('janela do Regente', () => {
       expect(await page.innerText('.zoom-value')).toBe(zoomBefore);
       await editor.locator('[data-shot-cancel]').click();
       await expect.poll(() => page.locator('.shot-editor').count()).toBe(0);
+
+      // Print do navegador de longe: a página em 100% (nítida), não no tamanho pequeno do zoom.
+      const cssW = Number(await page.evaluate(() => (document.querySelector('.portal-box webview') as unknown as { executeJavaScript(c: string): Promise<unknown> }).executeJavaScript('innerWidth')));
+      await page.click('button[aria-label="Print de um item"]');
+      let covered = false;
+      const watching = (async () => {
+        for (let i = 0; i < 80 && !covered; i++) {
+          covered = (await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => w.isVisible() && !!w.getParentWindow()))) || covered;
+          await new Promise((r) => setTimeout(r, 40));
+        }
+      })();
+      await page.locator('.shot-target[data-kind="portal"]').click();
+      await editor.waitFor({ timeout: 15_000 });
+      await watching;
+      expect(covered).toBe(true);
+      expect(Math.abs((await img.evaluate((i: HTMLImageElement) => i.naturalWidth)) / dpr - cssW)).toBeLessThan(4);
+      expect(await page.innerText('.zoom-value')).toBe(zoomBefore);
+      // A tela congelada (janela por cima durante a aproximação) já saiu.
+      expect(await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
+      await editor.locator('[data-shot-cancel]').click();
     } finally {
       server.close();
     }

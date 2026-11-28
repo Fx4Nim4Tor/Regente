@@ -6,7 +6,7 @@
  * não abre janelas e não recebe permissões do Chromium. Os dados do Chromium
  * ficam em `<raiz>/electron`, junto com o resto do Regente.
  */
-import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, delimiter, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -457,6 +457,57 @@ if (!app.requestSingleInstanceLock()) {
       const rect = { x: n(x), y: n(y), width: n(width), height: n(height) };
       if (Object.values(rect).some(Number.isNaN) || rect.width < 1 || rect.height < 1 || rect.width > 10_000 || rect.height > 10_000) return null;
       return (await win.webContents.capturePage(rect)).toDataURL();
+    });
+    /*
+     * Tela congelada (H13): uma janela filha, por cima, mostrando a imagem atual da janela, enquanto
+     * o canvas aproxima um item para o print e volta. A captura lê só a janela de baixo, então a
+     * aproximação acontece sem você ver. Os botões nativos da janela (canto direito) ficam de fora.
+     */
+    let frozen: BrowserWindow | null = null;
+    ipcMain.handle('regente:freeze', async (e, on: unknown) => {
+      if (!fromApp(e) || !win) return false;
+      if (!on) {
+        frozen?.destroy();
+        frozen = null;
+        return true;
+      }
+      if (frozen) return true;
+      const img = await win.webContents.capturePage();
+      const dir = join(app.getPath('temp'), 'regente-freeze');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'tela.png'), img.toPNG());
+      writeFileSync(join(dir, 'tela.html'), '<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden;background:#000}img{display:block;width:100vw;height:100vh}</style><img src="tela.png">');
+      const b = win.getContentBounds();
+      const cover = new BrowserWindow({
+        parent: win,
+        ...b,
+        frame: false,
+        resizable: false,
+        movable: false,
+        minimizable: false,
+        maximizable: false,
+        focusable: false,
+        skipTaskbar: true,
+        hasShadow: false,
+        show: false,
+        backgroundColor: OVERLAY.light.color,
+        webPreferences: { sandbox: true, contextIsolation: true, javascript: false },
+      });
+      frozen = cover;
+      await new Promise<void>((resolve) => {
+        cover.once('ready-to-show', () => resolve());
+        void cover.loadFile(join(dir, 'tela.html')).catch(() => resolve());
+      });
+      if (frozen !== cover || cover.isDestroyed()) return false;
+      if (process.platform === 'win32') {
+        cover.setShape([
+          { x: 0, y: TITLE_H, width: b.width, height: b.height - TITLE_H },
+          { x: 0, y: 0, width: Math.max(0, b.width - 140), height: TITLE_H },
+        ]);
+      }
+      cover.showInactive();
+      await new Promise((r) => setTimeout(r, 60));
+      return true;
     });
     // Layout da página preso no tamanho do nó; o zoom do workspace só muda a escala (H3).
     ipcMain.handle('regente:portal-view', async (e, id: unknown, width: unknown, height: unknown, scale: unknown) => {
