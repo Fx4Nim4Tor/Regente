@@ -21,7 +21,7 @@ import { createElement, useEffect, useLayoutEffect, useRef, useState, type CSSPr
 import { PORTAL_DEVICES, normalizeWebUrl as normalizeUrl, type PortalCommand, type PortalDevice } from '@regente/protocol';
 import type { Stacking } from './canvas-layout.ts';
 import { PORTAL_BODY_INSET, PORTAL_H, PORTAL_W, type PortalFlowNode } from './PortalNode.tsx';
-import { registerView, setPortalUi, usePortalUi, wirePortalEvents, type WebviewEl } from './portal-store.ts';
+import { registerSharpShot, registerView, setPortalUi, usePortalUi, wirePortalEvents, type WebviewEl } from './portal-store.ts';
 import { session } from './session.ts';
 
 const PARTITION = 'persist:regente-portal';
@@ -45,7 +45,11 @@ export function PortalView({ flow, x, y, zoom, stack, onFocus }: Props) {
   const id = p.id;
   const view = useRef<WebviewEl | null>(null);
   const ready = useRef(false);
-  const [rz, setRz] = useState(zoom); // zoom assentado do workspace: a escala com que a página é desenhada
+  const [settled, setRz] = useState(zoom); // zoom assentado do workspace: a escala com que a página é desenhada
+  // Print (H15): por um instante a página desenha em 100% (webview no tamanho do layout, encolhido por CSS).
+  const [hold, setHold] = useState(false);
+  const rz = hold ? 1 : settled;
+  const held = useRef<(() => void) | null>(null);
   const boxEl = useRef<HTMLDivElement>(null);
   // Cópia da tela por cima do portal enquanto a escala nova assenta (H5).
   const [cover, setCover] = useState<string | null>(null);
@@ -186,7 +190,7 @@ export function PortalView({ flow, x, y, zoom, stack, onFocus }: Props) {
   // antes de trocar, a imagem que já está na tela (certa) é copiada da janela e fica por cima até a
   // página confirmar que desenhou na escala nova.
   useEffect(() => {
-    if (zoom === rz) return undefined;
+    if (zoom === settled || hold) return undefined;
     let gone = false;
     const t = setTimeout(async () => {
       const box = boxEl.current;
@@ -211,7 +215,7 @@ export function PortalView({ flow, x, y, zoom, stack, onFocus }: Props) {
       gone = true;
       clearTimeout(t);
     };
-  }, [zoom, rz, mobile, flow.hidden]);
+  }, [zoom, settled, hold, mobile, flow.hidden]);
   // Zoom assentado ou nó redimensionado: escala e layout preso, antes da pintura. O layout só muda
   // quando o nó muda de tamanho (como uma janela); o zoom, nunca. Quando a página confirma que já
   // desenhou na escala nova, a cópia sai (dois quadros depois, para a tela já ter a página nova).
@@ -219,6 +223,12 @@ export function PortalView({ flow, x, y, zoom, stack, onFocus }: Props) {
     let alive = true;
     void applyView(rz).finally(() => {
       if (alive) requestAnimationFrame(() => requestAnimationFrame(() => alive && setCover(null)));
+      // O print esperava a página desenhar em 100%.
+      if (alive && held.current) {
+        const go = held.current;
+        held.current = null;
+        requestAnimationFrame(() => requestAnimationFrame(go));
+      }
     });
     return () => {
       alive = false;
@@ -230,6 +240,26 @@ export function PortalView({ flow, x, y, zoom, stack, onFocus }: Props) {
     const t = setTimeout(() => setCover(null), 1500);
     return () => clearTimeout(t);
   }, [cover]);
+
+  // Print em tamanho real (H15): segura em 100%, tira o print do webview e solta.
+  useEffect(() => {
+    registerSharpShot(id, async () => {
+      const v = view.current;
+      if (!v || !ready.current || now.current.mobile) throw new Error('sem página');
+      // Já em 100%: o webview já tem o tamanho do layout.
+      if (now.current.rz === 1) return window.regente.capturePortal(v.getWebContentsId());
+      await new Promise<void>((resolve) => {
+        held.current = resolve;
+        setHold(true);
+      });
+      try {
+        return await window.regente.capturePortal(v.getWebContentsId());
+      } finally {
+        setHold(false);
+      }
+    });
+    return () => registerSharpShot(id, null);
+  }, [id]);
 
   // Comandos dos agentes (regente browser … e regente portal …). A camada fica sempre montada,
   // mesmo com o workspace do portal fechado, então valem sempre.

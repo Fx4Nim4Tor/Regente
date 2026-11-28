@@ -217,11 +217,48 @@ describe('janela do Regente', () => {
     await expect.poll(rows).toBeGreaterThan(before);
     const grown = await rows();
 
+    // Proporção do texto dentro da caixa (largura da palavra "ready" ÷ largura do terminal).
+    const ratio = () =>
+      term(page, 'Dev').evaluate((box) => {
+        const span = [...box.querySelectorAll('.xterm-rows span, .xterm-rows > div')].find((e) => e.textContent?.trim() === 'ready');
+        const r = (span ?? box).getBoundingClientRect();
+        return r.width / box.getBoundingClientRect().width;
+      });
+    const near = await ratio();
+
     // Moldura e terminal continuam alinhados, e o zoom não muda o tamanho do terminal.
-    await page.click('button[aria-label="Menos zoom"]');
-    await page.click('button[aria-label="Menos zoom"]');
+    for (let i = 0; i < 3; i++) {
+      await page.click('button[aria-label="Menos zoom"]');
+      await page.waitForTimeout(250);
+    }
     await page.waitForTimeout(500);
     expect(await rows()).toBe(grown);
+    // Como uma imagem: o texto encolhe junto com a caixa, sem mudar de proporção (H15).
+    expect(Math.abs((await ratio()) / near - 1)).toBeLessThan(0.01);
+    // O mouse acha a letra certa com o terminal encolhido: duplo clique em "ready" seleciona só ela.
+    const word = await term(page, 'Dev').evaluate((box) => {
+      const rowsEl = box.querySelector('.xterm-rows')!;
+      const walker = document.createTreeWalker(rowsEl, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const i = n.textContent!.indexOf('ready');
+        if (i < 0) continue;
+        const range = document.createRange();
+        range.setStart(n, i);
+        range.setEnd(n, i + 5);
+        const r = range.getBoundingClientRect();
+        return { x: r.x, y: r.y, w: r.width, h: r.height };
+      }
+      return null;
+    });
+    expect(word).not.toBeNull();
+    await page.mouse.dblclick(word!.x + word!.w / 2, word!.y + word!.h / 2);
+    const sel = await term(page, 'Dev').evaluate((box) => {
+      const divs = [...box.querySelectorAll('.xterm-selection div')].map((d) => d.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+      return divs.length ? { x: Math.min(...divs.map((r) => r.x)), w: Math.max(...divs.map((r) => r.right)) - Math.min(...divs.map((r) => r.x)) } : null;
+    });
+    expect(sel).not.toBeNull();
+    expect(Math.abs(sel!.x - word!.x)).toBeLessThan(3);
+    expect(Math.abs(sel!.w - word!.w)).toBeLessThan(4);
     const body = (await dev.locator('.panel-body').boundingBox())!;
     const box = (await term(page, 'Dev').boundingBox())!;
     expect(Math.abs(body.x - box.x)).toBeLessThan(2);
@@ -1008,6 +1045,20 @@ describe('janela do Regente', () => {
       expect(took).toBeLessThan(1500);
       const nat = await img.evaluate((i: HTMLImageElement) => [i.naturalWidth, i.naturalHeight]);
       expect(Math.abs(nat[0]! / dpr - cssW)).toBeLessThan(8);
+      // Uma página só (antes a página saía repetida em grade): o título branco só no topo.
+      const whiteBelow = await img.evaluate((i: HTMLImageElement) => {
+        const c = document.createElement('canvas');
+        c.width = i.naturalWidth;
+        c.height = i.naturalHeight;
+        const ctx = c.getContext('2d')!;
+        ctx.drawImage(i, 0, 0);
+        const d = ctx.getImageData(0, Math.floor(i.naturalHeight * 0.3), i.naturalWidth, Math.floor(i.naturalHeight * 0.65)).data;
+        let n = 0;
+        for (let k = 0; k < d.length; k += 4) if (d[k]! > 200 && d[k + 1]! > 200 && d[k + 2]! > 200) n++;
+        return n;
+      });
+      writeFileSync(join(SHOTS, 'h15-browser.png'), Buffer.from((await img.getAttribute('src'))!.split(',')[1]!, 'base64'));
+      expect(whiteBelow).toBe(0);
       expect(await page.innerText('.zoom-value')).toBe(zoomBefore);
       await editor.locator('[data-shot-cancel]').click();
     } finally {

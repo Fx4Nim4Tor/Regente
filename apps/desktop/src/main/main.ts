@@ -17,7 +17,7 @@ import { DaemonSupervisor } from './daemon-process.ts';
 import { AndroidManager, type AndroidInput } from './android.ts';
 import { BrowserManager } from './browser/manager.ts';
 import { PortalDownloads, fileIn, listDownloads } from './browser/downloads.ts';
-import { capturePortalSharp, forgetPortalView, setPortalView } from './browser/portal-view.ts';
+import { forgetPortalView, setPortalView } from './browser/portal-view.ts';
 
 const OUT = __dirname;
 
@@ -449,13 +449,8 @@ if (!app.requestSingleInstanceLock()) {
       if (!wc) throw new Error('portal não encontrado');
       return (await wc.capturePage()).toPNG().toString('base64');
     });
-    // Print nítido (H14): a página em 100% e um pedaço da janela numa escala maior, os dois pelo
-    // DevTools, sem mexer no que aparece na tela (nem zoom, nem cobertura).
-    ipcMain.handle('regente:portal-capture-sharp', async (e, id: unknown) => {
-      const wc = portalContents(e, id);
-      if (!wc) throw new Error('portal não encontrado');
-      return capturePortalSharp(wc);
-    });
+    // Print nítido (H14): um pedaço da janela numa escala maior, pelo DevTools, sem mexer no que
+    // aparece na tela. (A página do navegador sai inteira pelo próprio portal, H15.)
     ipcMain.handle('regente:capture-sharp', async (e, x: unknown, y: unknown, width: unknown, height: unknown, scale: unknown) => {
       if (!fromApp(e) || !win) return null;
       const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);

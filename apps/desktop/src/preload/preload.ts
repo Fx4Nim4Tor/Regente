@@ -22,7 +22,6 @@ contextBridge.exposeInMainWorld('regente', {
   setPortalDevice: (id: number, device: string, landscape: boolean, reload = false): Promise<boolean> => ipcRenderer.invoke('regente:portal-device', id, device, landscape, reload),
   /** Pedaço da janela como imagem (data: URL), para cobrir um portal enquanto o zoom assenta (H5). */
   /** Print nítido (H14): página do navegador em 100% e pedaço da janela numa escala maior. */
-  capturePortalSharp: (id: number): Promise<string> => ipcRenderer.invoke('regente:portal-capture-sharp', id),
   captureSharp: (x: number, y: number, width: number, height: number, scale: number): Promise<string | null> => ipcRenderer.invoke('regente:capture-sharp', x, y, width, height, scale),
   captureRegion: (x: number, y: number, width: number, height: number): Promise<string | null> => ipcRenderer.invoke('regente:capture-region', x, y, width, height),
   /** Portal (H3): layout preso no tamanho do nó, desenhado na escala do zoom do workspace. */

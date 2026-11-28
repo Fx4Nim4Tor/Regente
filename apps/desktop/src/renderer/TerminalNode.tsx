@@ -234,7 +234,15 @@ const RESIZE_DEBOUNCE_MS = 120;
  * 100 ms por quadro). Durante o gesto o terminal só é escalado por CSS; quando o zoom para,
  * a fonte é trocada uma vez e a escala volta a 1 (e com ela a seleção exata do mouse).
  */
-const ZOOM_SETTLE_MS = 150;
+/** Último ponto do mouse (antes do xterm tratar o evento): a âncora do retângulo da tela dele. */
+const pointer = { x: 0, y: 0 };
+if (typeof window !== 'undefined') {
+  const track = (e: MouseEvent) => {
+    pointer.x = e.clientX;
+    pointer.y = e.clientY;
+  };
+  for (const type of ['mousedown', 'mousemove', 'mouseup', 'click', 'dblclick', 'contextmenu', 'wheel', 'pointerdown', 'pointermove', 'pointerup']) window.addEventListener(type, track as EventListener, true);
+}
 
 interface TermViewProps {
   flow: TermFlowNode;
@@ -250,7 +258,6 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
   const live = useRef<Live | null>(null);
   const [over, setOver] = useState(false);
   const [theme] = useTheme();
-  const [rz, setRz] = useState(zoom); // zoom em que a fonte do xterm está desenhada
   const node = flow.data.node;
   const id = node.id;
   const remote = !!flow.data.remote;
@@ -258,8 +265,8 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
   const w = flow.width ?? NODE_W;
   const bodyH = (flow.height ?? NODE_H) - HEAD_H - FOOT_H;
   // Valores atuais para o código imperativo do xterm, que vive mais que um render.
-  const now = useRef({ zoom, rz, theme, w, bodyH, exited: node.state === 'exited', remote, canType });
-  now.current = { zoom, rz, theme, w, bodyH, exited: node.state === 'exited', remote, canType };
+  const now = useRef({ zoom, theme, w, bodyH, exited: node.state === 'exited', remote, canType });
+  now.current = { zoom, theme, w, bodyH, exited: node.state === 'exited', remote, canType };
   /** Tamanho do terminal de origem, num terminal remoto (a tela dele não cabe em outro tamanho). */
   const dims = useRef<{ cols: number; rows: number } | null>(null);
 
@@ -280,28 +287,40 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
     term.unicode.activeVersion = '11';
 
     // Mesmos valores que o render escreve (ver `hostStyle`), para o React não ficar fora de sincronia.
-    const place = (z: number, scale: number) => {
-      el.style.setProperty('--z', String(z));
-      el.style.width = `${now.current.w * z}px`;
-      el.style.height = `${now.current.bodyH * z}px`;
+    const place = (scale: number) => {
+      el.style.width = `${now.current.w}px`;
+      el.style.height = `${now.current.bodyH}px`;
       el.style.transform = scale === 1 ? '' : `scale(${scale})`;
     };
     const sendSize = () => {
       if (!now.current.exited && !now.current.remote) session.resize(id, term.cols, term.rows);
     };
     let timer: ReturnType<typeof setTimeout> | null = null;
-    // Mede com fonte e caixa em escala 1 e volta ao zoom atual, tudo antes da próxima pintura;
-    // assim cols × rows dependem só do tamanho do nó, nunca do zoom.
+    // Mede em escala 1 e volta ao zoom atual, tudo antes da próxima pintura; assim cols × rows
+    // dependem só do tamanho do nó, nunca do zoom.
     const fitAtScale1 = () => {
-      const { rz: r, zoom: z } = now.current;
-      place(1, 1);
-      term.options.fontSize = FONT;
+      place(1);
       if (dims.current) term.resize(dims.current.cols, dims.current.rows);
       else fit.fit();
-      place(r, z / r);
-      term.options.fontSize = fontAt(r);
+      place(now.current.zoom);
     };
     term.open(el);
+    // O terminal desenha sempre em 100% e encolhe inteiro com o zoom, como uma imagem (H15): a fonte
+    // nunca muda, então a proporção do texto na caixa é sempre a mesma. (Fonte na escala do zoom
+    // arredondava cada letra e o texto ficava mais largo ou estreito que a caixa.)
+    // O xterm acha a letra sob o mouse por (clientX - retângulo.left) ÷ largura da letra, sem saber da
+    // escala; o retângulo da tela dele passa a vir na escala 1, ancorado no ponto do mouse.
+    const screenEl = el.querySelector('.xterm-screen') as HTMLElement | null;
+    if (screenEl) {
+      const real = Element.prototype.getBoundingClientRect;
+      screenEl.getBoundingClientRect = function (this: HTMLElement) {
+        const r = real.call(this);
+        const s = now.current.zoom;
+        if (Math.abs(s - 1) < 1e-6) return r;
+        const { x: px, y: py } = pointer;
+        return new DOMRect(px - (px - r.left) / s, py - (py - r.top) / s, r.width / s, r.height / s);
+      };
+    }
     fitAtScale1();
     sendSize();
     live.current = {
@@ -358,16 +377,6 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
     live.current?.measure();
   }, [w, bodyH]);
 
-  // Zoom parou: fonte nova uma vez só (antes de pintar, junto com a volta da escala a 1).
-  useEffect(() => {
-    if (zoom === rz) return;
-    const t = setTimeout(() => setRz(zoom), ZOOM_SETTLE_MS);
-    return () => clearTimeout(t);
-  }, [zoom, rz]);
-
-  useLayoutEffect(() => {
-    if (live.current) live.current.term.options.fontSize = fontAt(rz);
-  }, [rz]);
 
   useEffect(() => {
     if (live.current) live.current.term.options.theme = xtermTheme(theme);
@@ -388,10 +397,10 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
     ...(flow.hidden && { visibility: 'hidden' }),
   };
   const hostStyle: CSSProperties & Record<'--z', number> = {
-    '--z': rz,
-    width: w * rz,
-    height: bodyH * rz,
-    transform: zoom === rz ? '' : `scale(${zoom / rz})`,
+    '--z': 1,
+    width: w,
+    height: bodyH,
+    transform: zoom === 1 ? '' : `scale(${zoom})`,
   };
   return (
     <div
@@ -437,7 +446,6 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
   );
 }
 
-const fontAt = (zoom: number) => Math.max(3, FONT * zoom);
 
 /** Terminais montados, para o compositor escrever neles. */
 const terminals = new Map<string, Terminal>();

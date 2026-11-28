@@ -3092,6 +3092,12 @@ button.danger-solid:hover:not(:disabled) {
   color: var(--accent);
 }
 
+.shot-cover {
+  position: fixed;
+  z-index: 89;
+  pointer-events: none;
+}
+
 .shot-editor {
   position: fixed;
   inset: 0;

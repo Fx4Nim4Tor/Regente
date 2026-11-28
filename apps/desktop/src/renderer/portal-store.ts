@@ -52,6 +52,20 @@ export function registerView(id: string, el: WebviewEl | null): void {
   else views.delete(id);
 }
 
+/**
+ * Print da página em tamanho real (H15): cada navegador registra como tirar; o print chama pelo id.
+ * Por um instante a página desenha em 100% (o webview no tamanho do layout, encolhido por CSS),
+ * como durante um gesto de zoom, e o print sai inteiro e nítido.
+ */
+const sharpShots = new Map<string, () => Promise<string>>();
+export function registerSharpShot(id: string, fn: (() => Promise<string>) | null): void {
+  if (fn) sharpShots.set(id, fn);
+  else sharpShots.delete(id);
+}
+export function sharpShot(id: string): Promise<string> | null {
+  return sharpShots.get(id)?.() ?? null;
+}
+
 export function viewOf(id: string): WebviewEl | undefined {
   return views.get(id);
 }

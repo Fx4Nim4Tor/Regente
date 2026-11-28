@@ -13,6 +13,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as Reac
 import { useReactFlow, useViewport, type ReactFlowInstance } from '@xyflow/react';
 import { thinPoints } from '../shared/drawing.ts';
 import { onStage } from './canvas-layout.ts';
+import { sharpShot } from './portal-store.ts';
 import { Icon, type IconName } from './Icon.tsx';
 import { session } from './session.ts';
 import { MARKER_ALPHA, markFont, markPath, paintMarks, pickMark, type Mark, type MarkKind } from './shot-marks.ts';
@@ -174,6 +175,20 @@ async function grabRegion(t: Target, zoom: number): Promise<string | null> {
   return (await window.regente.captureSharp(x, y, w, h, scale).catch(() => null)) ?? window.regente.captureRegion(x, y, w, h);
 }
 
+/** Uma imagem do pedaço da janela, por cima dele, até ser tirada (some na próxima pintura dela). */
+async function coverWith(r: DOMRect): Promise<HTMLImageElement | null> {
+  const src = await window.regente.captureRegion(r.left, r.top, r.width, r.height).catch(() => null);
+  if (!src) return null;
+  const img = new Image();
+  img.src = src;
+  await img.decode().catch(() => {});
+  img.className = 'shot-cover';
+  Object.assign(img.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+  document.body.appendChild(img);
+  await frames(2);
+  return img;
+}
+
 /** Tira o print (a película já saiu da tela). */
 async function capture(t: Target, rf: ReactFlowInstance): Promise<Shot | null> {
   await frames(2);
@@ -190,8 +205,18 @@ async function capture(t: Target, rf: ReactFlowInstance): Promise<Shot | null> {
       const wv = document.querySelector(`.portal-box[data-portal-view="${CSS.escape(t.id)}"] webview`) as unknown as { getWebContentsId(): number } | null;
       if (wv) {
         const id = wv.getWebContentsId();
-        const b64 = await window.regente.capturePortalSharp(id).catch(() => window.regente.capturePortal(id));
-        src = `data:image/png;base64,${b64}`;
+        // Enquanto a página desenha em 100% para o print, uma imagem dela cobre o portal (não pisca).
+        const box = document.querySelector(`.portal-box[data-portal-view="${CSS.escape(t.id)}"]`)?.getBoundingClientRect();
+        const cover = box ? await coverWith(box) : null;
+        try {
+          const b64 = await (sharpShot(t.id) ?? Promise.reject(new Error('sem navegador'))).catch(() => window.regente.capturePortal(id));
+          src = `data:image/png;base64,${b64}`;
+        } finally {
+          if (cover) {
+            await frames(2);
+            cover.remove();
+          }
+        }
       }
     }
   }
