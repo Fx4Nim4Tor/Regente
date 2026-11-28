@@ -501,3 +501,41 @@ describe('ligação "um manda e o outro obedece" (H20)', () => {
     expect(d.linkLead(nl!, nd!)).toBe(nl);
   });
 });
+
+describe('automações (H21)', () => {
+  it('liga só a agentes, manda pelo barramento com o nome dela, volta ao reabrir e ao desfazer', async () => {
+    root = mkdtempSync(join(tmpdir(), 'regente-auto-'));
+    const first = await open();
+    const d = first.daemon;
+    const dev = d.addFromPreset({ preset: 'fake', name: 'Dev' }).ref;
+    const rev = d.addFromPreset({ preset: 'fake', name: 'Revisor' }).ref;
+    const note = d.addNote({ x: 0, y: 0, title: 'Plano' });
+    const a = d.addAutomation({ x: 50, y: 60 });
+    expect(() => d.connect(a.id, note.id)).toThrow(/só a agentes/);
+    d.connect(a.id, dev.node);
+    d.connect(a.id, rev.node);
+    d.automations.update(a.id, { name: 'Revisão', trigger: { kind: 'turn-end', from: dev.node }, to: rev.node, text: 'Revise: {resposta}', enabled: true });
+
+    d.automations.turnEnded(dev.node, 'login pronto');
+    const m = d.bus.all().at(-1)!;
+    expect(m).toMatchObject({ kind: 'ask', to: { node: rev.node }, from: { kind: 'human', via: 'Revisão' } });
+    expect(m.body.text).toBe('Revise: login pronto');
+    // Sem ligação, o Revisor não recebe mais.
+    d.disconnect(a.id, rev.node);
+    expect(d.automations.run(a.id).runs.at(-1)).toMatchObject({ ok: false, note: 'Revisor não está ligado ao bloco' });
+    d.connect(a.id, rev.node);
+    await close(d);
+
+    const second = await open();
+    const e = second.daemon;
+    expect(e.automations.get(a.id)).toMatchObject({ name: 'Revisão', enabled: true, to: rev.node, rounds: 0, runs: [] });
+    expect(e.layout().nodes[a.id]).toMatchObject({ x: 50, y: 60 });
+    expect(e.connections()).toHaveLength(2);
+    expect(await e.trashItem(a.id)).toBe(true);
+    expect(e.automations.has(a.id)).toBe(false);
+    expect(e.connections()).toHaveLength(0);
+    expect(e.restoreItems([a.id])).toEqual([a.id]);
+    expect(e.automations.get(a.id)?.name).toBe('Revisão');
+    expect(e.connections()).toHaveLength(2);
+  });
+});

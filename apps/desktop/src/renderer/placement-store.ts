@@ -92,6 +92,17 @@ export function attachFiles(paths: readonly string[], at: { x: number; y: number
   });
 }
 
+/** H21: lugar do próximo bloco de automação deste workspace. */
+const pendingAutomations = new Map<string, FlowRect>();
+export function expectAutomation(ws: string, r: FlowRect): void {
+  pendingAutomations.set(ws, r);
+}
+export function takeAutomation(ws: string): FlowRect | undefined {
+  const r = pendingAutomations.get(ws);
+  pendingAutomations.delete(ws);
+  return r;
+}
+
 export function takeNote(ws: string): FlowRect | undefined {
   const r = pendingNotes.get(ws);
   pendingNotes.delete(ws);

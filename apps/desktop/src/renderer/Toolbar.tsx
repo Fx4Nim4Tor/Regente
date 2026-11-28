@@ -26,7 +26,7 @@ export function Toolbar() {
   }, []);
 
   // Terminal e nota: primeiro escolher o lugar no canvas (C2); o formulário do terminal abre ali.
-  const toggle = (t: 'place-terminal' | 'place-note' | 'place-portal' | 'place-attachment' | 'place-android') => {
+  const toggle = (t: 'place-terminal' | 'place-note' | 'place-portal' | 'place-attachment' | 'place-android' | 'place-automation') => {
     setTerminalPlacement(null);
     setTool(current === t ? 'select' : t);
   };
@@ -54,6 +54,7 @@ export function Toolbar() {
         {tool('pencil', 'Desenhar', { active: drawing, onClick: () => setTool(drawing ? 'select' : 'pen') })}
         {tool('globe', 'Novo navegador (portal)', { onClick: () => toggle('place-portal'), active: current === 'place-portal' })}
         {tool('phone', 'Celular Android (simulador)', { onClick: () => toggle('place-android'), active: current === 'place-android' })}
+        {tool('bolt', 'Nova automação (loop, um agente de olho no outro)', { onClick: () => toggle('place-automation'), active: current === 'place-automation' })}
         {tool('camera', 'Print de um item', { onClick: () => setTool(current === 'shot' ? 'select' : 'shot'), active: current === 'shot' })}
       </div>
       {drawing && (

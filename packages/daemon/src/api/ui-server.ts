@@ -86,7 +86,8 @@ export function toUiMessage(m: Envelope): UiMessage {
     kind: m.kind,
     thread: m.thread,
     corr: m.corr,
-    from: m.from.name,
+    // H21: mandada por uma automação: o nome dela, não o seu.
+    from: m.from.kind === 'human' && m.from.via ? `Automação ${m.from.via}` : m.from.name,
     to: m.to.name,
     text,
     status: m.status,
@@ -468,6 +469,7 @@ class UiConnection {
           portals: [...d.portals.all(), ...r.portals()],
           attachments: [...d.attachments.all(), ...r.attachments()],
           folders: d.folders.all(),
+          automations: d.automations.all(),
           drawings: { ...d.drawings(), ...r.drawings() },
           workspaces: this.#workspaces(),
           active: this.#active(),
@@ -512,6 +514,9 @@ class UiConnection {
           d.portalBroker.addSink((req, portal, command) => this.#notify({ method: 'portal.command', params: { req, portal, command } })),
           d.folders.onChange((e) =>
             this.#notify(e.type === 'folder' ? { method: 'folder', params: { folder: e.folder } } : { method: 'folder.removed', params: { id: e.id } }),
+          ),
+          d.automations.onChange((e) =>
+            this.#notify(e.type === 'automation' ? { method: 'automation', params: { automation: e.automation } } : { method: 'automation.removed', params: { id: e.id } }),
           ),
           d.attachments.onChange((e) =>
             this.#notify(
@@ -693,6 +698,24 @@ class UiConnection {
         }
       case 'folder.remove':
         return { ok: await d.trashItem((params as UiParamsOf<'folder.remove'>).folder) };
+      // Automações (H21).
+      case 'automation.add':
+        return d.addAutomation(params as UiParamsOf<'automation.add'>);
+      case 'automation.update':
+      case 'automation.run':
+      case 'automation.reset': {
+        const { automation } = params as { automation: string };
+        if (!d.automations.has(automation)) throw new UiFailure(RpcErrorCode.NOT_FOUND, `automação inexistente: ${automation}`);
+        try {
+          if (method === 'automation.update') return d.automations.update(automation, (params as UiParamsOf<'automation.update'>).patch);
+          if (method === 'automation.run') return d.automations.run(automation);
+          return d.automations.reset(automation);
+        } catch (e) {
+          throw new UiFailure(RpcErrorCode.REJECTED, (e as Error).message);
+        }
+      }
+      case 'automation.remove':
+        return { ok: await d.trashItem((params as UiParamsOf<'automation.remove'>).automation) };
       // Desfazer (H17): volta itens apagados pela UI, com o mesmo id, lugar e ligações.
       case 'trash.restore':
         return { restored: d.restoreItems((params as UiParamsOf<'trash.restore'>).ids) };

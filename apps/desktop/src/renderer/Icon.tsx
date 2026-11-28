@@ -58,6 +58,8 @@ const PATHS = {
   shield: 'M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6zM9 12l2 2 4-4',
   star: 'M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z',
   download: 'M12 4v11M7 10.5l5 5 5-5M5 20h14',
+  bolt: 'M13 3L5 13.5h6L10 21l8-10.5h-6z',
+  play: 'M8 5.5v13l10.5-6.5z',
 } as const;
 
 export type IconName = keyof typeof PATHS;

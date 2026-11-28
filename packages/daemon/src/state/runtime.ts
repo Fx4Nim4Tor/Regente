@@ -150,6 +150,16 @@ export class NodeRuntime {
     return () => this.#listeners.delete(listener);
   }
 
+  /**
+   * H21: o agente terminou uma resposta (ocupado → ocioso). `text`: a última resposta dele (hook
+   * `Stop`) ou, sem hooks, o fim da tela.
+   */
+  onTurnEnd(listener: (text: string | null) => void): () => void {
+    this.#turnListeners.add(listener);
+    return () => this.#turnListeners.delete(listener);
+  }
+  #turnListeners = new Set<(text: string | null) => void>();
+
   // ───────────────────────────── sinais de fora
 
   /** `regente hook <evento>` chegou do agente. */
@@ -428,7 +438,7 @@ export class NodeRuntime {
     const from = this.#status.state;
     if (from === to) return;
     const now = this.#clock.now();
-    if (to === 'idle') this.#onTurnEnd(now);
+    if (to === 'idle') this.#onTurnEnd(now, from);
     if (to !== 'waiting_input' && this.#dialog) this.#dialog = null;
     // Turno novo: o que ele tinha declarado (pronto, bloqueado) era do anterior.
     const fresh = to === 'busy' && from !== 'waiting_input' ? { declared: null } : {};
@@ -436,7 +446,17 @@ export class NodeRuntime {
   }
 
   /** Fim de turno: zera o contexto de `hops` e agenda a resposta inferida se faltar `reply`. */
-  #onTurnEnd(now: number): void {
+  #onTurnEnd(now: number, from: NodeState): void {
+    if (from === 'busy' && this.#turnListeners.size) {
+      const text = this.#lastAssistant ?? checkScreen(this.#session.mirror, { lines: 20, secrets: this.#secrets() });
+      for (const l of this.#turnListeners) {
+        try {
+          l(text || null);
+        } catch {
+          // quem escuta não derruba o agente
+        }
+      }
+    }
     const processing = this.#bus.processingOf(this.node);
     this.#bus.nodeIdle(this.node);
     if (processing?.kind === 'ask' && !this.#bus.replyTo(processing.id)) {

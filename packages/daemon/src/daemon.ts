@@ -27,6 +27,7 @@ import {
   type UiPortal,
   type UiAttachment,
   type UiFolder,
+  type UiAutomation,
   type UiDrawing,
   type NodeUsage,
   type NoteImage,
@@ -67,6 +68,7 @@ import { NoteStore } from './notes.ts';
 import { PortalBroker, PortalStore, type PortalReply } from './portals.ts';
 import { AttachmentStore } from './attachments.ts';
 import { FolderStore } from './folders.ts';
+import { AutomationStore } from './automations.ts';
 import { PtyManager, type PtySpawner, type SpawnSpec } from './pty/manager.ts';
 import type { PtySession } from './pty/session.ts';
 import { ShareHost } from './share/host.ts';
@@ -134,6 +136,9 @@ const PORTAL_USER_LINGER_MS = 5000;
 const FOLDER_SIZE = { w: 300, h: 260 } as const;
 const NOTE_W = 280;
 const NOTE_H = 240;
+/** Bloco de automação (H21). */
+const AUTOMATION_W = 300;
+const AUTOMATION_H = 190;
 
 /** Um tipo de nó que a UI pode criar. */
 export interface ExtraPreset {
@@ -215,11 +220,12 @@ type TrashEntry = { id: string; layout: SavedRect | undefined; links: SavedLink[
   | { kind: 'portal'; portal: UiPortal }
   | { kind: 'attachment'; attachment: UiAttachment }
   | { kind: 'folder'; folder: UiFolder }
+  | { kind: 'automation'; automation: UiAutomation }
 );
 /** Quantos itens apagados dá para desfazer (os mais antigos saem de vez). */
 const TRASH_MAX = 30;
 /** Ordem de volta: o navegador antes da pasta dele. */
-const TRASH_ORDER = { portal: 0, folder: 1, note: 2, attachment: 3, node: 4 } as const;
+const TRASH_ORDER = { portal: 0, folder: 1, note: 2, attachment: 3, node: 4, automation: 5 } as const;
 
 export class Daemon {
   readonly root: string;
@@ -234,6 +240,8 @@ export class Daemon {
   readonly attachments: AttachmentStore;
   /** Pastas de downloads dos navegadores (H8). */
   readonly folders = new FolderStore();
+  /** Automações do canvas (H21). */
+  readonly automations: AutomationStore;
   readonly tokens = new TokenRegistry();
   readonly manager: PtyManager;
   /** Compartilhar workspaces seus (C6). */
@@ -290,6 +298,28 @@ export class Daemon {
     this.attachments = new AttachmentStore(opts.root, () => this.#active);
     this.shareHost = new ShareHost(this);
     this.remotes = new RemoteShares(this);
+    this.automations = new AutomationStore({
+      now: () => Date.now(),
+      linked: (id) => this.directory.connections().flatMap(([a, b]) => (a === id ? [b] : b === id ? [a] : [])).filter((n) => this.#nodes.has(n)),
+      nodeName: (n) => this.#nodes.get(n)?.ref.name ?? null,
+      alive: (n) => {
+        const info = this.#nodes.get(n);
+        return !!info?.runtime && info.runtime.status.state !== 'exited';
+      },
+      send: (a, to, text, ask) => {
+        // Vai como o humano (fala com qualquer agente), com o nome da automação no cabeçalho.
+        this.bus.send({ kind: ask ? 'ask' : 'say', from: { kind: 'human', name: this.humanName, via: a.name }, to, text });
+      },
+    });
+    this.automations.onChange((e) => {
+      if (e.type === 'removed') {
+        const gone = this.directory.connections().filter(([a, b]) => a === e.id || b === e.id);
+        for (const [a, b] of gone) this.directory.disconnect(a, b);
+        if (gone.length) this.#emitConnections();
+        this.#layout.delete(e.id);
+      }
+      this.#scheduleSave();
+    });
     this.folders.onChange((e) => {
       if (e.type === 'removed') {
         const gone = this.directory.connections().filter(([a, b]) => a === e.id || b === e.id);
@@ -462,7 +492,9 @@ export class Daemon {
    */
   connect(a: string, b: string): Array<[string, string]> {
     if (a === b) throw new Error('um nó não se conecta a si mesmo');
-    for (const id of [a, b]) if (!this.#nodes.has(id) && !this.notes.has(id) && !this.portals.has(id) && !this.attachments.has(id) && !this.folders.has(id)) throw new Error(`nó inexistente: ${id}`);
+    for (const id of [a, b]) if (!this.#nodes.has(id) && !this.notes.has(id) && !this.portals.has(id) && !this.attachments.has(id) && !this.folders.has(id) && !this.automations.has(id)) throw new Error(`nó inexistente: ${id}`);
+    // H21: o bloco de automação liga a agentes, não a notas, navegadores ou outros blocos.
+    if ([a, b].some((id) => this.automations.has(id)) && ![a, b].some((id) => this.#nodes.has(id))) throw new Error('a automação liga só a agentes');
     if (this.#wsOf(a) !== this.#wsOf(b)) throw new Error('só dá para ligar itens do mesmo workspace');
     if (!this.directory.connected(a, b)) {
       this.directory.connect(a, b);
@@ -627,6 +659,15 @@ export class Daemon {
     return note;
   }
 
+  /** Automação nova no ponto dado (pedido da UI, H21): desligada, para configurar. */
+  addAutomation(input: { ws?: string | undefined; x: number; y: number }): UiAutomation {
+    const ws = this.#workspace(input.ws).id;
+    const a = this.automations.add(ws);
+    this.#layout.set(a.id, { x: input.x, y: input.y, w: AUTOMATION_W, h: AUTOMATION_H });
+    this.#scheduleSave();
+    return a;
+  }
+
   /** Portal novo no retângulo dado (pedido da UI, C4). */
   addPortal(input: UiParamsOf<'portal.add'>): UiPortal {
     const ws = this.#workspace(input.ws).id;
@@ -782,7 +823,7 @@ export class Daemon {
   setLayout(nodes: ReadonlyArray<{ node: string } & SavedRect>, viewport: SavedViewport | null, ws?: string, origin?: unknown): void {
     const changed: Record<string, SavedRect> = {};
     for (const n of nodes) {
-      if (!this.#nodes.has(n.node) && !this.notes.has(n.node) && !this.portals.has(n.node) && !this.attachments.has(n.node) && !this.folders.has(n.node)) continue;
+      if (!this.#nodes.has(n.node) && !this.notes.has(n.node) && !this.portals.has(n.node) && !this.attachments.has(n.node) && !this.folders.has(n.node) && !this.automations.has(n.node)) continue;
       const old = this.#layout.get(n.node);
       if (old && old.x === n.x && old.y === n.y && old.w === n.w && old.h === n.h) continue;
       const r = { x: n.x, y: n.y, w: n.w, h: n.h };
@@ -902,6 +943,10 @@ export class Daemon {
     for (const f of this.folders.of(ws)) {
       ids.add(f.id);
       this.folders.remove(f.id);
+    }
+    for (const a of this.automations.of(ws)) {
+      ids.add(a.id);
+      this.automations.remove(a.id);
     }
     for (const [a, b] of this.directory.connections()) if (ids.has(a) || ids.has(b)) this.directory.disconnect(a, b);
     this.#emitConnections();
@@ -1073,7 +1118,7 @@ export class Daemon {
 
   /** Workspace de um nó ou nota. */
   #wsOf(id: string): string | undefined {
-    return this.#nodes.get(id)?.ref.ws ?? this.notes.get(id)?.ws ?? this.portals.get(id)?.ws ?? this.attachments.get(id)?.ws ?? this.folders.get(id)?.ws;
+    return this.#nodes.get(id)?.ref.ws ?? this.notes.get(id)?.ws ?? this.portals.get(id)?.ws ?? this.attachments.get(id)?.ws ?? this.folders.get(id)?.ws ?? this.automations.get(id)?.ws;
   }
 
   #workspacesChanged(): void {
@@ -1132,6 +1177,10 @@ export class Daemon {
       const { layout, ...rest } = f;
       this.folders.restore({ ...rest, ws });
       if (layout) this.#layout.set(f.id, layout);
+    }
+    for (const a of canvas.automations) {
+      this.automations.restore(a, ws);
+      if (a.layout) this.#layout.set(a.id, a.layout);
     }
     const known = (id: string) => this.#wsOf(id) === ws;
     for (const [a, b, mode] of canvas.connections) {
@@ -1197,11 +1246,16 @@ export class Daemon {
       const layout = this.#layout.get(f.id);
       return { ...f, ...(layout && { layout }) };
     });
-    const saved = new Set([...nodes.map((n) => n.id), ...notes.map((n) => n.id), ...portals.map((p) => p.id), ...attachments.map((a) => a.id), ...folders.map((f) => f.id)]);
+    const automations = this.automations.of(ws).map((a) => {
+      const layout = this.#layout.get(a.id);
+      return { ...this.automations.saved(a), ...(layout && { layout }) };
+    });
+    const saved = new Set([...nodes.map((n) => n.id), ...notes.map((n) => n.id), ...portals.map((p) => p.id), ...attachments.map((a) => a.id), ...folders.map((f) => f.id), ...automations.map((a) => a.id)]);
     writeCanvas(this.root, ws, {
       portals,
       attachments,
       folders,
+      automations,
       schemaVersion: CANVAS_SCHEMA_VERSION,
       id: ws,
       nodes,
@@ -1249,6 +1303,8 @@ export class Daemon {
       ...(spec.cwd && { cwd: spec.cwd }),
     };
     this.#nodes.set(ref.node, info);
+    // H21: fim de resposta dispara as automações ligadas a ele.
+    runtime.onTurnEnd((text) => this.automations.turnEnded(ref.node, text));
     this.#scheduleSave();
     void session.whenExited().then(() => {
       this.directory.setAlive(ref.node, false);
@@ -1544,6 +1600,9 @@ export class Daemon {
     } else if (this.folders.get(id)) {
       entry = { ...base, kind: 'folder', folder: this.folders.get(id)! };
       this.folders.remove(id);
+    } else if (this.automations.get(id)) {
+      entry = { ...base, kind: 'automation', automation: this.automations.get(id)! };
+      this.automations.remove(id);
     } else return false;
     if (entry) {
       this.#trash.delete(id);
@@ -1567,7 +1626,8 @@ export class Daemon {
         else if (e.kind === 'note') this.notes.revive(e.note);
         else if (e.kind === 'portal') this.portals.revive(e.portal);
         else if (e.kind === 'attachment') this.attachments.revive(e.attachment);
-        else this.folders.revive(e.folder);
+        else if (e.kind === 'folder') this.folders.revive(e.folder);
+        else this.automations.revive(e.automation);
       } catch (err) {
         console.error(`regented: não consegui desfazer ${e.id}:`, err);
         continue;
@@ -1779,6 +1839,7 @@ export class Daemon {
     if (this.#bus && now - this.#lastBusTick >= 1000) {
       this.#lastBusTick = now;
       this.#bus.tick();
+      this.automations.tick();
     }
   }
 }

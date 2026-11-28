@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MessageKind, MessageStatus, ReplyStatus } from './envelope.ts';
-import { AttachmentId, FolderId, MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, PortalId, ThreadId, WorkspaceId } from './ids.ts';
+import { AttachmentId, AutomationId, FolderId, MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, PortalId, ThreadId, WorkspaceId } from './ids.ts';
 import type { PortalCommand } from './rpc.ts';
 import { ShareRole, type PresenceView, type ShareStatus } from './share.ts';
 import { NodeState } from './states.ts';
@@ -199,7 +199,61 @@ export const UiFolder = z.strictObject({
 });
 export type UiFolder = z.infer<typeof UiFolder>;
 
-const LayoutTarget = z.union([NodeId, NoteId, PortalId, AttachmentId, FolderId]);
+/**
+ * Automação (H21): um bloco do canvas ligado a agentes. Quando o gatilho acontece, manda um texto a
+ * um agente ligado a ele. Repete (loop) até a resposta ter um texto de parada ou acabar as rodadas.
+ */
+export const AutomationTrigger = z.discriminatedUnion('kind', [
+  /** Um agente ligado terminou uma resposta (`from` null: qualquer um ligado, menos o destino). */
+  z.strictObject({ kind: z.literal('turn-end'), from: NodeId.nullable(), contains: z.string().max(200).optional() }),
+  /** De tantos em tantos minutos. */
+  z.strictObject({ kind: z.literal('every'), minutes: z.number().int().min(1).max(24 * 60) }),
+  /** Só quando você clica em Executar. */
+  z.strictObject({ kind: z.literal('manual') }),
+]);
+export type AutomationTrigger = z.infer<typeof AutomationTrigger>;
+
+export const AutomationConfig = z.strictObject({
+  name: NodeName,
+  enabled: z.boolean(),
+  trigger: AutomationTrigger,
+  /** Quem recebe; `null` enquanto não foi escolhido. */
+  to: NodeId.nullable(),
+  /** O texto mandado; `{resposta}`, `{agente}` e `{rodada}` são trocados na hora. */
+  text: z.string().max(8000),
+  /** Pergunta (espera a resposta) ou aviso. */
+  ask: z.boolean(),
+  /** Para de repetir quando a resposta de quem disparou tem este texto (ex.: APROVADO). */
+  stopWhen: z.string().max(200).optional(),
+  maxRounds: z.number().int().min(1).max(100),
+  /** Intervalo mínimo entre dois disparos, em segundos. */
+  cooldownSec: z.number().int().min(0).max(3600),
+});
+export type AutomationConfig = z.infer<typeof AutomationConfig>;
+
+/** Uma execução, para mostrar no bloco. */
+export interface AutomationRun {
+  at: number;
+  /** Quem disparou (nome) ou `null` (relógio, botão). */
+  from: string | null;
+  to: string | null;
+  ok: boolean;
+  note: string;
+}
+
+export interface UiAutomation extends AutomationConfig {
+  id: string;
+  ws: string;
+  /** Rodadas desde que foi ligada (ou reiniciada). */
+  rounds: number;
+  /** Por que parou sozinha (rodadas, texto de parada, erros); `null` se não parou. */
+  stopped: string | null;
+  /** Próximo disparo do relógio (gatilho `every`). */
+  nextAt: number | null;
+  runs: AutomationRun[];
+}
+
+const LayoutTarget = z.union([NodeId, NoteId, PortalId, AttachmentId, FolderId, AutomationId]);
 
 export const UiParams = {
   'ui.hello': z.strictObject({ token: UI_TOKEN }),
@@ -331,6 +385,14 @@ export const UiParams = {
   }),
   /** Tira a pasta do canvas (os arquivos ficam no disco). */
   'folder.remove': z.strictObject({ folder: FolderId }),
+  /** H21: automação nova no ponto dado (desligada, a configurar). */
+  'automation.add': z.strictObject({ ws: WorkspaceId.optional(), x: z.number().finite(), y: z.number().finite() }),
+  'automation.update': z.strictObject({ automation: AutomationId, patch: AutomationConfig.partial() }),
+  'automation.remove': z.strictObject({ automation: AutomationId }),
+  /** Executa agora (o botão; vale para qualquer gatilho). */
+  'automation.run': z.strictObject({ automation: AutomationId }),
+  /** Zera as rodadas e tira o "parou". */
+  'automation.reset': z.strictObject({ automation: AutomationId }),
   /** Desfazer (H17): volta itens apagados pela UI (agente, nota, navegador, anexo, pasta). */
   'trash.restore': z.strictObject({ ids: z.array(LayoutTarget).min(1).max(200) }),
   /** Compartilhar (C6): convite novo para o workspace (abre o servidor na primeira vez). */
@@ -497,6 +559,8 @@ export interface UiSubscribeResult {
   portals: UiPortal[];
   attachments: UiAttachment[];
   folders: UiFolder[];
+  /** H21; daemons antigos não mandam. */
+  automations?: UiAutomation[];
   /** Desenhos por workspace. */
   drawings: Record<string, UiDrawing[]>;
   workspaces: UiWorkspace[];
@@ -528,6 +592,8 @@ export type UiNotification =
   | { method: 'attachment.removed'; params: { id: string } }
   | { method: 'folder'; params: { folder: UiFolder } }
   | { method: 'folder.removed'; params: { id: string } }
+  | { method: 'automation'; params: { automation: UiAutomation } }
+  | { method: 'automation.removed'; params: { id: string } }
   /**
    * Pedido de um agente para um portal: a janela executa e responde com `portal.result`.
    * `screenshot` responde com o PNG em base64.

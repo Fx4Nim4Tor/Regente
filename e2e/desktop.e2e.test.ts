@@ -413,6 +413,70 @@ describe('janela do Regente', () => {
     await again.locator('.react-flow__edge.link.lead').waitFor({ state: 'attached', timeout: 30_000 });
   });
 
+  it('H21: bloco de automação: quando o Dev termina, a resposta vai ao Revisor; para no máximo de rodadas', async () => {
+    const page = await launch();
+    await addNode(page, 'Dev', 'fakeagent');
+    await addNode(page, 'Revisor', 'fakeagent');
+    await expect.poll(() => panel(page, 'Revisor').getAttribute('data-state'), { timeout: 20_000 }).toBe('idle');
+    await expect.poll(() => panel(page, 'Dev').getAttribute('data-state'), { timeout: 20_000 }).toBe('idle');
+
+    // Bloco novo pela barra, num canto livre.
+    const box = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+    await page.click('button[aria-label^="Nova automação"]');
+    await page.locator('.place-capture').click({ position: { x: 120, y: box.h - 300 } });
+    const block = page.locator('.automation');
+    await block.waitFor();
+    await settle(page);
+
+    // Liga o bloco aos dois agentes (da bolinha direita do bloco até o terminal).
+    const linkTo = async (name: string) => {
+      const edges = await page.locator('.react-flow__edge.link').count();
+      const h = (await block.locator('xpath=..').locator('.react-flow__handle-right').boundingBox())!;
+      const t = (await term(page, name).boundingBox())!;
+      await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 12 });
+      await page.waitForTimeout(120);
+      await page.mouse.up();
+      await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(edges + 1);
+    };
+    await linkTo('Dev');
+    await linkTo('Revisor');
+
+    // Configura: quando o Dev terminar → pergunta ao Revisor; no máximo 1 rodada.
+    await block.locator('button[aria-label^="Configurar"]').click();
+    await block.locator('select[aria-label="Quem dispara"]').selectOption({ label: 'Dev' });
+    await block.locator('select[aria-label="Quem recebe"]').selectOption({ label: 'Revisor' });
+    await block.locator('textarea[aria-label="Texto mandado"]').fill('Revise isto: {resposta}');
+    await block.locator('input[aria-label="Máximo de rodadas"]').fill('1');
+    await block.locator('input[aria-label="Máximo de rodadas"]').blur();
+    await block.locator('input[aria-label^="Ligar a automação"]').click();
+    await expect.poll(() => block.locator('input[aria-label^="Ligar a automação"]').isChecked()).toBe(true);
+    await block.locator('button[aria-label^="Configurar"]').click();
+    await expect.poll(() => block.locator('.automation-rule').innerText()).toBe('Quando Dev terminar → pergunta a Revisor');
+    await expect.poll(() => block.locator('.automation-status').innerText()).toContain('rodada 0 de 1');
+
+    // O Dev responde a uma pergunta sua; o fim da resposta dele dispara a automação.
+    await openChat(page);
+    await page.selectOption('#compose-to', 'Dev');
+    await page.fill('#compose-text', 'faça o login');
+    await page.click('#compose-ask');
+    await page.click('#toggle-chat');
+    await expect.poll(() => term(page, 'Revisor').locator('.xterm-rows').innerText(), { timeout: 20_000 }).toContain('from=automation:');
+    expect(await term(page, 'Revisor').locator('.xterm-rows').innerText()).toContain('Revise isto:');
+    await expect.poll(() => block.locator('.automation-status').innerText()).toContain('rodada 1 de 1');
+    expect(await block.locator('.automation-runs li').first().innerText()).toContain('Dev → Revisor');
+
+    // Outra resposta do Dev: já deu a rodada máxima, para.
+    await openChat(page);
+    await page.selectOption('#compose-to', 'Dev');
+    await page.fill('#compose-text', 'e o logout');
+    await page.click('#compose-ask');
+    await page.click('#toggle-chat');
+    await expect.poll(() => block.locator('.automation-status').innerText(), { timeout: 20_000 }).toContain('parou depois de 1 rodada');
+    await shot(page, 'h21-automacao');
+  });
+
   it('canvas: ligar dois agentes, ver as mensagens da ligação e desligar', async () => {
     const page = await launch();
     await addNode(page, 'Líder', 'fakeagent');

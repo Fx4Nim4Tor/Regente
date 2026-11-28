@@ -36,8 +36,12 @@ export function sanitizeForPty(text: string, options: SanitizeOptions): string {
 }
 
 function senderLabel(m: Envelope): string {
-  return m.from.kind === 'human' ? USER_SENDER_LABEL : m.from.name;
+  if (m.from.kind === 'human') return m.from.via ? `${AUTOMATION_SENDER_PREFIX}${m.from.via}` : USER_SENDER_LABEL;
+  return m.from.name;
 }
+
+/** H21: no cabeçalho, `from=automation:<nome>` é uma automação que o humano montou. */
+export const AUTOMATION_SENDER_PREFIX = 'automation:';
 
 /** Cabeçalho da mensagem, sem corpo. Nomes já são validados (sem `]`, `=`, controles). */
 export function renderHeader(m: Envelope): string {

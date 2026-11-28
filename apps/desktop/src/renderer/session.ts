@@ -7,13 +7,13 @@
  * se ligar; sem isso a primeira tela do agente se perderia.
  */
 import { useSyncExternalStore } from 'react';
-import type { PortalCommand, PresenceView, ShareStatus, UiAttachment, UiConnection, UiFolder, UiDrawing, UiHelloResult, UiLayout, UiRect, UiNode, UiNote, UiNotification, UiPortal, UiPreset, UiSubscribeResult, UiWorkspace } from '@regente/protocol';
+import type { PortalCommand, PresenceView, ShareStatus, UiAttachment, UiAutomation, UiConnection, UiFolder, UiDrawing, UiHelloResult, UiLayout, UiRect, UiNode, UiNote, UiNotification, UiPortal, UiPreset, UiSubscribeResult, UiWorkspace } from '@regente/protocol';
 import { UiClient, type ClientStatus, type Connection, type SocketLike } from '../shared/client.ts';
 import { noteRemoval } from './undo-store.ts';
 import { MessageLog, type MessageView } from '../shared/model.ts';
 
 /** Método de remoção → campo do id (o que o Ctrl+Z pode trazer de volta, H17). */
-const REMOVALS: Record<string, string> = { 'node.remove': 'node', 'note.remove': 'note', 'portal.remove': 'portal', 'attachment.remove': 'attachment', 'folder.remove': 'folder' };
+const REMOVALS: Record<string, string> = { 'node.remove': 'node', 'note.remove': 'note', 'portal.remove': 'portal', 'attachment.remove': 'attachment', 'folder.remove': 'folder', 'automation.remove': 'automation' };
 
 /** RAM, núcleos e vídeo de um aparelho Android (F1). */
 export interface AndroidPerf {
@@ -137,6 +137,8 @@ export interface SessionState {
   attachments: UiAttachment[];
   /** Pastas de downloads dos navegadores (H8). */
   folders: UiFolder[];
+  /** H21. */
+  automations: UiAutomation[];
   /** Desenhos por workspace, como vieram na assinatura (depois, só a janela os muda). */
   drawings: Record<string, UiDrawing[]>;
   workspaces: UiWorkspace[];
@@ -180,6 +182,7 @@ class Session {
     portals: [],
     attachments: [],
     folders: [],
+    automations: [],
     drawings: {},
     workspaces: [],
     active: null,
@@ -315,6 +318,7 @@ class Session {
       portals: state.portals,
       attachments: state.attachments,
       folders: state.folders ?? [],
+      automations: state.automations ?? [],
       drawings: state.drawings,
       workspaces: state.workspaces,
       active: state.active,
@@ -386,6 +390,15 @@ class Session {
       }
       case 'folder.removed':
         this.#set({ folders: this.#state.folders.filter((x) => x.id !== n.params.id) });
+        break;
+      case 'automation': {
+        const a = n.params.automation;
+        const has = this.#state.automations.some((x) => x.id === a.id);
+        this.#set({ automations: has ? this.#state.automations.map((x) => (x.id === a.id ? a : x)) : [...this.#state.automations, a] });
+        break;
+      }
+      case 'automation.removed':
+        this.#set({ automations: this.#state.automations.filter((x) => x.id !== n.params.id) });
         break;
       case 'portal.command':
         void this.#runPortal(n.params.req, n.params.portal, n.params.command);

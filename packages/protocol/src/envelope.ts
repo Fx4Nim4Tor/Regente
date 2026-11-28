@@ -48,6 +48,8 @@ export type NodeRef = z.infer<typeof NodeRef>;
 export const HumanRef = z.strictObject({
   kind: z.literal('human'),
   name: NodeName,
+  /** H21: mandado por uma automação sua (o nome dela), não digitado agora. */
+  via: NodeName.optional(),
 });
 export type HumanRef = z.infer<typeof HumanRef>;
 
