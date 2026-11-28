@@ -17,12 +17,13 @@ import { execFileSync } from 'node:child_process';
 import { createPrivateKey, sign } from 'node:crypto';
 import { readFileSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const DIST = join(ROOT, 'dist', `Regente-${process.platform}-${process.arch}`);
+// Montado à parte: o Regente que você usa (`dist/Regente-…`) não é tocado e se atualiza sozinho.
+const DIST = join(ROOT, 'dist', 'release', `Regente-${process.platform}-${process.arch}`);
 const SECRETS = join(homedir(), '.regente-release');
 const API = 'https://vercel.com/api/blob';
 const PUBLIC = 'https://ek7yseqxwt8fg6qz.public.blob.vercel-storage.com';
@@ -48,7 +49,7 @@ const token = (/BLOB_READ_WRITE_TOKEN\s*=\s*"?([^"\r\n]+)/.exec(readFileSync(joi
 if (!token.startsWith('vercel_blob_rw_')) throw new Error(`token do Blob ausente em ${join(SECRETS, 'env')}`);
 const key = createPrivateKey(readFileSync(join(SECRETS, 'update-key.pem')));
 
-if (!args.has('--no-build')) execFileSync(process.execPath, [join(ROOT, 'scripts', 'package-desktop.ts')], { stdio: 'inherit' });
+if (!args.has('--no-build')) execFileSync(process.execPath, [join(ROOT, 'scripts', 'package-desktop.ts'), '--out', DIST], { stdio: 'inherit' });
 const manifest = JSON.parse(readFileSync(join(DIST, 'resources', 'manifest.json'), 'utf8')) as Manifest;
 if (manifest.dirty && !args.has('--allow-dirty')) throw new Error('há mudanças não gravadas no git: grave (commit) antes de publicar');
 
@@ -119,11 +120,11 @@ console.warn(`arquivos: ${unique.size} (${mb(sent)} novos enviados)`);
 
 // 2. Instalação completa (.zip), para baixar noutra máquina.
 const zipName = `Regente-${manifest.platform}.zip`;
-const zip = join(ROOT, 'dist', zipName);
+const zip = join(ROOT, 'dist', 'release', zipName);
 rmSync(zip, { force: true });
 // O tar do Windows (bsdtar) faz .zip; no Git Bash o `tar` do PATH é o GNU, que não faz.
 const TAR = process.platform === 'win32' ? join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
-execFileSync(TAR, ['-a', '-c', '-f', zip, '--exclude', 'Regente.lnk', '-C', join(ROOT, 'dist'), `Regente-${process.platform}-${process.arch}`], { stdio: 'inherit' });
+execFileSync(TAR, ['-a', '-c', '-f', zip, '--exclude', 'Regente.lnk', '-C', dirname(DIST), basename(DIST)], { stdio: 'inherit' });
 process.stderr.write(`enviando ${zipName} (${mb(statSync(zip).size)})… `);
 await put(zipName, readFileSync(zip), 'application/zip', 300);
 process.stderr.write('ok\n');

@@ -23,7 +23,9 @@ const APP = join(ROOT, 'apps', 'desktop');
 const WIN = process.platform === 'win32';
 const EXE = WIN ? '.exe' : '';
 const NAME = 'Regente';
-const DEST = join(ROOT, 'dist', `${NAME}-${process.platform}-${process.arch}`);
+// `--out <pasta>`: outra pasta (o publicador monta à parte, sem mexer no Regente que você usa).
+const outAt = process.argv.indexOf('--out');
+const DEST = outAt > 0 && process.argv[outAt + 1] ? process.argv[outAt + 1]! : join(ROOT, 'dist', `${NAME}-${process.platform}-${process.arch}`);
 
 // 1. Bundles do app e CLI atualizados.
 execFileSync(process.execPath, [join(ROOT, 'scripts', 'build-cli.ts')], { stdio: 'inherit' });
