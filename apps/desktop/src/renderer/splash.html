@@ -74,6 +74,12 @@
         background: var(--accent);
         animation: slide 1.1s ease-in-out infinite;
       }
+      /* H23: com o tamanho do download, a barra mostra quanto falta. */
+      .bar.known::after {
+        animation: none;
+        width: var(--done, 0%);
+        transition: width 0.2s ease-out;
+      }
       #status {
         min-height: 18px;
         color: var(--muted);
@@ -104,6 +110,12 @@
     <script>
       window.setStatus = (text) => {
         document.getElementById('status').textContent = text;
+      };
+      // H23: fração do download (0 a 1), ou null para voltar à barra que anda sozinha.
+      window.setProgress = (f) => {
+        const bar = document.querySelector('.bar');
+        bar.classList.toggle('known', typeof f === 'number');
+        if (typeof f === 'number') bar.style.setProperty('--done', Math.round(Math.max(0, Math.min(1, f)) * 100) + '%');
       };
     </script>
   </body>

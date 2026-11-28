@@ -12,6 +12,7 @@
  * (nome do produto, descrição), e um atalho `Regente.lnk` fica ao lado do executável.
  */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -82,6 +83,29 @@ if (WIN) {
   ].join('; ');
   execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { stdio: 'inherit' });
 }
+
+// 6. Lista dos arquivos com o SHA-256 de cada um (H23): o atualizador compara com a versão
+// publicada e baixa só o que mudou. A versão é o número de commits do repositório (sempre
+// cresce no main); ela fica só aqui, fora dos executáveis, para um arquivo que não mudou sair
+// idêntico de um build para o outro. O atalho aponta para a pasta desta máquina: fica de fora.
+const build = Number(execFileSync('git', ['rev-list', '--count', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim());
+const commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
+const dirty = execFileSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf8' }).trim() !== '';
+const files: Array<{ path: string; sha256: string; size: number }> = [];
+const walk = (dir: string, rel: string) => {
+  for (const e of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const r = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isDirectory()) walk(join(dir, e.name), r);
+    else if (r !== `${NAME}.lnk` && r !== 'resources/manifest.json') {
+      const data = readFileSync(join(dir, e.name));
+      files.push({ path: r, sha256: createHash('sha256').update(data).digest('hex'), size: data.length });
+    }
+  }
+};
+walk(DEST, '');
+const manifest = { app: 'regente', platform: `${process.platform}-${process.arch}`, build, version: `1.0.${build}`, commit, dirty, builtAt: new Date().toISOString(), files };
+writeFileSync(join(resources, 'manifest.json'), JSON.stringify(manifest, null, 1) + '\n');
+console.warn(`versão ${manifest.version} (${commit}${dirty ? ', com mudanças não gravadas' : ''}), ${files.length} arquivos`);
 
 const size = (dir: string): number => readdirSync(dir, { withFileTypes: true }).reduce((s, e) => s + (e.isDirectory() ? size(join(dir, e.name)) : statSync(join(dir, e.name)).size), 0);
 console.warn(`ok: ${join(DEST, NAME + EXE)} (${Math.round(size(DEST) / 1024 / 1024)} MB)`);

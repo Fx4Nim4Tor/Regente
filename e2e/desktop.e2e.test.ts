@@ -1085,6 +1085,77 @@ describe('janela do Regente', () => {
     }
   });
 
+  it('H23: versão nova publicada: baixa só o que mudou, fecha, o ajudante troca e registra; arquivo corrompido: abre normal', async () => {
+    const { createHash, generateKeyPairSync, sign } = await import('node:crypto');
+    const { gzipSync } = await import('node:zlib');
+    const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+    root = mkdtempSync(join(tmpdir(), 'regente-e2e-'));
+    // "Instalação" de mentira: dois arquivos e a lista da versão 1.
+    const install = join(root, 'instalacao');
+    const put = (rel: string, data: Buffer) => {
+      mkdirSync(join(install, rel, '..'), { recursive: true });
+      writeFileSync(join(install, rel), data);
+    };
+    const old = { a: Buffer.from('a da versão 1'), b: Buffer.from('b igual nas duas') };
+    put('resources/app/a.js', old.a);
+    put('resources/app/b.js', old.b);
+    const entry = (path: string, data: Buffer) => ({ path, sha256: sha(data), size: data.length });
+    const base = { app: 'regente', platform: `${process.platform}-${process.arch}` };
+    writeFileSync(join(install, 'resources', 'manifest.json'), JSON.stringify({ ...base, build: 1, version: '1.0.1', files: [entry('resources/app/a.js', old.a), entry('resources/app/b.js', old.b)] }));
+    // Versão 2 publicada: a.js mudou, c.js é novo; b.js igual (não deve descer).
+    const neu = { a: Buffer.from('a da versão 2'), c: Buffer.from('c novo') };
+    const v2 = { ...base, build: 2, version: '1.0.2', files: [entry('resources/app/a.js', neu.a), entry('resources/app/b.js', old.b), entry('resources/app/c.js', neu.c)] };
+    const body = JSON.stringify(v2);
+    const latest = JSON.stringify({ manifest: body, sig: sign(null, Buffer.from(body), privateKey).toString('base64') });
+    let corrupt = true;
+    const asked: string[] = [];
+    const server = createServer((req, res) => {
+      asked.push(req.url ?? '');
+      if (req.url?.startsWith('/latest.json')) return res.end(latest);
+      const data = req.url === `/files/${sha(neu.a)}.gz` ? (corrupt ? Buffer.from('outra coisa') : neu.a) : req.url === `/files/${sha(neu.c)}.gz` ? neu.c : null;
+      if (!data) return res.writeHead(404).end();
+      res.end(gzipSync(data));
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const env = {
+      ...process.env,
+      REGENTE_HOME: root,
+      REGENTE_DEV: '1',
+      REGENTE_TEST_UPDATE_DIR: install,
+      REGENTE_UPDATE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+      REGENTE_TEST_UPDATE_KEY: publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
+      REGENTE_CLI_PATH: join(REPO, 'dist', 'cli', process.platform === 'win32' ? 'regente.exe' : 'regente'),
+      REGENTE_TEST_UPDATE_RELAUNCH: process.platform === 'win32' ? 'C:\\Windows\\System32\\where.exe' : '/bin/true',
+    } as Record<string, string>;
+    delete env['ELECTRON_RUN_AS_NODE'];
+    const log = join(root, 'run', 'update.log');
+    try {
+      // 1. Arquivo corrompido no download: não troca nada e abre a versão atual.
+      app = await electron.launch({ executablePath: ELECTRON, args: [APP], env });
+      const page = await mainWindow(app);
+      await page.locator('#conn[data-status="open"]').waitFor({ timeout: 30_000 });
+      expect(readFileSync(join(install, 'resources', 'app', 'a.js'), 'utf8')).toBe('a da versão 1');
+      expect(readFileSync(log, 'utf8')).toMatch(/corrompido/);
+      await app.close();
+      app = undefined;
+
+      // 2. Tudo certo: baixa só a.js e c.js, fecha sozinho, o ajudante troca e abre de novo.
+      corrupt = false;
+      asked.length = 0;
+      const second = await electron.launch({ executablePath: ELECTRON, args: [APP], env });
+      const exited = new Promise<void>((r) => second.process().once('exit', () => r()));
+      await Promise.race([exited, new Promise((_, rej) => setTimeout(() => rej(new Error('o app não fechou para atualizar')), 30_000))]);
+      await expect.poll(() => (existsSync(log) ? readFileSync(log, 'utf8') : ''), { timeout: 20_000 }).toMatch(/atualizado: 3 arquivos/);
+      expect(readFileSync(join(install, 'resources', 'app', 'a.js'), 'utf8')).toBe('a da versão 2');
+      expect(readFileSync(join(install, 'resources', 'app', 'c.js'), 'utf8')).toBe('c novo');
+      expect(JSON.parse(readFileSync(join(install, 'resources', 'manifest.json'), 'utf8'))).toMatchObject({ build: 2, version: '1.0.2' });
+      expect(asked.filter((u) => u.startsWith('/files/'))).toEqual([`/files/${sha(neu.a)}.gz`, `/files/${sha(neu.c)}.gz`]);
+    } finally {
+      server.close();
+    }
+  });
+
   it('H17: tela de abertura com o ícone grande e o passo atual; some quando o canvas está pronto', async () => {
     await launch(false, { REGENTE_TEST_SPLASH_MS: '4000' });
     const splash = app!.windows().find((p) => p.url().includes('splash.html'));

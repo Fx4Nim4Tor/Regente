@@ -6,13 +6,15 @@
  * não abre janelas e não recebe permissões do Chromium. Os dados do Chromium
  * ficam em `<raiz>/electron`, junto com o resto do Regente.
  */
-import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync as writeFileSyncFs } from 'node:fs';
+import { spawn as spawnProcess } from 'node:child_process';
 import { readFile, stat, writeFile } from 'node:fs/promises';
-import { basename, delimiter, isAbsolute, join } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BrowserWindow, ClipboardItem, Menu, app, clipboard, dialog, ipcMain, nativeImage, net, protocol, session, shell, webContents, type IpcMainInvokeEvent } from 'electron';
 import { AttachmentId, PORTAL_DEVICES, WorkspaceId, type PortalDevice } from '@regente/protocol';
-import { TEMPLATE_MAX_BYTES, regenteHome } from '@regente/storage';
+import { TEMPLATE_MAX_BYTES, daemonInfoFile, regenteHome } from '@regente/storage';
+import { UPDATE_BASE, UPDATE_PUBLIC_KEY, changedFiles, downloadFiles, fetchRelease, isNewer, readLocalManifest, writeSwapPlan } from './update.ts';
 import { DaemonSupervisor } from './daemon-process.ts';
 import { AndroidManager, type AndroidInput } from './android.ts';
 import { BrowserManager } from './browser/manager.ts';
@@ -194,9 +196,17 @@ function createSplash(): void {
   });
   splash.once('ready-to-show', () => splash?.show());
   splash.on('closed', () => (splash = null));
-  void splash.loadFile(join(OUT, 'renderer', 'splash.html'));
+  splashLoaded = splash.loadFile(join(OUT, 'renderer', 'splash.html')).catch(() => {});
   (globalThis as { regenteSplash?: { shown: number; closed: number | null } }).regenteSplash = { shown: Date.now(), closed: null };
   setTimeout(showMain, SPLASH_MAX_MS);
+}
+
+/** Tela de abertura carregada (para mostrar passos e progresso desde o começo). */
+let splashLoaded: Promise<void> = Promise.resolve();
+
+/** Fração do download na barra da tela de abertura (H23); `null`: barra que anda sozinha. */
+function splashProgress(f: number | null): void {
+  if (splash && !splash.isDestroyed()) void splash.webContents.executeJavaScript(`window.setProgress && window.setProgress(${JSON.stringify(f)})`).catch(() => {});
 }
 
 /** Passo atual na tela de abertura. */
@@ -206,11 +216,108 @@ function splashStatus(text: string): void {
 
 /** O canvas está pronto: mostra a janela principal e fecha a tela de abertura. */
 function showMain(): void {
+  // Atualizando (H23): a tela de abertura fica até o download acabar.
+  if (updating) return;
   if (win && !win.isDestroyed() && !win.isVisible()) win.show();
   if (splash && !splash.isDestroyed()) {
     splash.destroy();
     const s = (globalThis as { regenteSplash?: { closed: number | null } }).regenteSplash;
     if (s) s.closed = Date.now();
+  }
+}
+
+/** Baixando uma atualização (H23). */
+let updating = false;
+/** Quanto esperar a resposta do armazenamento antes de abrir sem atualizar. */
+const UPDATE_CHECK_MS = 3000;
+
+/**
+ * Atualização automática (H23), antes de abrir o canvas (o daemon ainda não subiu). Só no app
+ * empacotado; em testes, `REGENTE_TEST_UPDATE_DIR` faz uma pasta qualquer de "instalação".
+ * Devolve `true` quando a versão nova foi baixada e o app vai fechar para o ajudante trocar os
+ * arquivos e abrir de novo. Qualquer falha: abre a versão atual.
+ */
+async function updateBeforeStart(): Promise<boolean> {
+  const dev = process.env['REGENTE_DEV'] === '1';
+  const testDir = dev ? process.env['REGENTE_TEST_UPDATE_DIR'] : undefined;
+  if ((!app.isPackaged && !testDir) || process.env['REGENTE_NO_UPDATE'] === '1') return false;
+  const installDir = testDir ?? dirname(process.execPath);
+  const local = readLocalManifest(join(installDir, 'resources', 'manifest.json'));
+  if (!local) return false;
+  const base = (dev && process.env['REGENTE_UPDATE_URL']) || UPDATE_BASE;
+  const key = (dev && process.env['REGENTE_TEST_UPDATE_KEY']) || UPDATE_PUBLIC_KEY;
+  const log = (line: string) => {
+    try {
+      mkdirSync(join(regenteHome(), 'run'), { recursive: true });
+      appendFileSync(join(regenteHome(), 'run', 'update.log'), `${new Date().toISOString()} ${line}\n`);
+    } catch {
+      // sem registro
+    }
+  };
+  await splashLoaded;
+  splashStatus('Procurando atualização…');
+  const remote = await fetchRelease(base, UPDATE_CHECK_MS, key);
+  if (!remote || !isNewer(local, remote)) return false;
+  // Um daemon de antes ainda aberto (fora deste app) segura os arquivos: pergunta antes de fechar.
+  try {
+    const info = JSON.parse(readFileSync(daemonInfoFile(regenteHome()), 'utf8')) as { pid?: number };
+    if (info.pid && info.pid !== process.pid) {
+      process.kill(info.pid, 0);
+      const r = dialog.showMessageBoxSync({
+        type: 'question',
+        buttons: ['Atualizar agora', 'Depois'],
+        defaultId: 0,
+        cancelId: 1,
+        title: 'Regente',
+        message: `Há uma versão nova do Regente (${remote.version}).`,
+        detail: 'Os agentes abertos vão reiniciar (a conversa do Claude e do Codex continua de onde parou).',
+      });
+      if (r !== 0) return false;
+      process.kill(info.pid);
+    }
+  } catch {
+    // sem daemon vivo
+  }
+  updating = true;
+  const staging = join(regenteHome(), 'update', String(remote.build));
+  try {
+    const changed = changedFiles(local, remote);
+    log(`versão ${local.version} → ${remote.version}: ${changed.length} arquivos`);
+    rmSync(staging, { recursive: true, force: true });
+    mkdirSync(staging, { recursive: true });
+    splashStatus(`Atualizando para a versão ${remote.version}…`);
+    await downloadFiles(base, changed, join(staging, 'files'), (done, total) => {
+      splashProgress(total ? done / total : 1);
+      if (total > 2_000_000) splashStatus(`Atualizando para a versão ${remote.version}… ${Math.round(done / 1_000_000)} de ${Math.round(total / 1_000_000)} MB`);
+    });
+    // A lista nova entra por último: só vale se tudo foi trocado.
+    mkdirSync(join(staging, 'files', 'resources'), { recursive: true });
+    writeFileSyncFs(join(staging, 'files', 'resources', 'manifest.json'), JSON.stringify(remote, null, 1) + '\n');
+    // O ajudante é uma cópia da CLI (o original pode estar entre os trocados).
+    const cli = join(installDir, 'resources', 'cli', `regente${EXE}`);
+    const helper = join(staging, `regente-update${EXE}`);
+    copyFileSync(existsSync(cli) ? cli : (dev && process.env['REGENTE_CLI_PATH']) || cli, helper);
+    const plan = writeSwapPlan({
+      pid: process.pid,
+      installDir,
+      staging: join(staging, 'files'),
+      files: [...changed.map((f) => f.path), 'resources/manifest.json'],
+      backup: join(staging, 'backup'),
+      relaunch: (dev && process.env['REGENTE_TEST_UPDATE_RELAUNCH']) || process.execPath,
+      log: join(regenteHome(), 'run', 'update.log'),
+    });
+    spawnProcess(helper, ['self-update', plan], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    splashStatus('Reiniciando…');
+    splashProgress(1);
+    log('baixado; reiniciando para trocar os arquivos');
+    setTimeout(() => app.exit(0), 300);
+    return true;
+  } catch (e) {
+    log(`não consegui atualizar: ${(e as Error).message}`);
+    updating = false;
+    splashProgress(null);
+    splashStatus('Não deu para atualizar agora; abrindo esta versão…');
+    return false;
   }
 }
 
@@ -619,10 +726,14 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.on('regente:ready', (e) => {
       if (fromApp(e)) setTimeout(showMain, holdSplash);
     });
-    createWindow();
-    createSplash();
-    splashStatus('Iniciando o Regente…');
-    win?.webContents.once('did-finish-load', () => splashStatus('Abrindo os workspaces…'));
+    void (async () => {
+      createSplash();
+      // H23: versão nova primeiro (antes de subir o daemon e o canvas).
+      if (await updateBeforeStart()) return;
+      createWindow();
+      splashStatus('Iniciando o Regente…');
+      win?.webContents.once('did-finish-load', () => splashStatus('Abrindo os workspaces…'));
+    })();
   });
 
   app.on('window-all-closed', () => app.quit());

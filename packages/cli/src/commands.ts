@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import {
   ExitCode,
@@ -17,6 +17,7 @@ import {
 } from '@regente/protocol';
 import { codexNotifyPayload } from '@regente/adapters';
 import { daemonInfoFile, regenteHome } from '@regente/storage';
+import { selfUpdate } from './self-update.ts';
 import { CliError, RpcClient, resolveIdentity, type Env, type Identity } from './client.ts';
 
 /**
@@ -676,6 +677,19 @@ async function hook(args: string[], io: CliIO): Promise<ExitCode> {
   return ExitCode.OK;
 }
 
+/**
+ * Versão do Regente empacotado (H23): a lista de arquivos ao lado (`resources/manifest.json`, com
+ * a CLI em `resources/cli`). Fora do pacote, `null`.
+ */
+function releaseVersion(): string | null {
+  try {
+    const m = JSON.parse(readFileSync(join(dirname(process.execPath), '..', 'manifest.json'), 'utf8')) as { app?: string; version?: string };
+    return m.app === 'regente' && typeof m.version === 'string' ? m.version : null;
+  } catch {
+    return null;
+  }
+}
+
 function findOnPath(env: Env): string | null {
   const dirs = (env['PATH'] ?? env['Path'] ?? '').split(delimiter).filter(Boolean);
   const names = process.platform === 'win32' ? ['regente.exe', 'regente.cmd', 'regente.ps1'] : ['regente'];
@@ -740,9 +754,11 @@ export async function run(argv: string[], io: CliIO): Promise<ExitCode> {
       return cmd ? ExitCode.OK : ExitCode.USAGE;
     }
     if (cmd === '--version' || cmd === '-v' || cmd === 'version') {
-      io.stdout(`regente ${REGENTE_VERSION} (protocolo v${PROTOCOL_VERSION})\n`);
+      io.stdout(`regente ${releaseVersion() ?? REGENTE_VERSION} (protocolo v${PROTOCOL_VERSION})\n`);
       return ExitCode.OK;
     }
+    // H23, interno: o ajudante da atualização (o app roda uma cópia desta CLI com o plano).
+    if (cmd === 'self-update') return args[0] ? ((await selfUpdate(args[0])) as ExitCode) : ExitCode.USAGE;
     if (cmd === 'hook') return await hook(args, io);
     if (cmd === 'debug') return await debug(args, io);
     const command = COMMANDS[cmd];
