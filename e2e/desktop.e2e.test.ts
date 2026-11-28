@@ -889,6 +889,11 @@ describe('janela do Regente', () => {
       await page.click('button[aria-label="Print de um item"]');
       await page.locator('.shot-picker').waitFor();
       await expect.poll(() => page.locator('.shot-target').count()).toBe(2);
+      // Luz fixa e suave (sem animação de piscar).
+      expect(await page.locator('.shot-target').first().evaluate((e) => getComputedStyle(e).animationName)).toBe('none');
+      await page.locator('.shot-target[data-kind="portal"]').hover();
+      await page.waitForTimeout(250);
+      await shot(page, 'h10-picker');
       await page.keyboard.press('Escape');
       await expect.poll(() => page.locator('.shot-picker').count()).toBe(0);
 

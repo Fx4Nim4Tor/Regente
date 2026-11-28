@@ -9,6 +9,7 @@
 import { spawn } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
+import { dirname } from 'node:path';
 
 export const ADB_PORT = 5037;
 
@@ -95,7 +96,8 @@ export class Adb {
     } catch {
       // Servidor ainda não está rodando: o próprio adb o sobe.
       this.#started ??= new Promise<void>((resolve) => {
-        const p = spawn(this.#adbPath, ['-P', String(this.#port), 'start-server'], { stdio: 'ignore', windowsHide: true });
+        // O servidor do adb fica ligado: na pasta dele, não na do app (que ele travaria).
+        const p = spawn(this.#adbPath, ['-P', String(this.#port), 'start-server'], { stdio: 'ignore', windowsHide: true, cwd: dirname(this.#adbPath) });
         p.on('exit', () => resolve());
         p.on('error', () => resolve());
       });

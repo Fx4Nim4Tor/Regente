@@ -563,7 +563,8 @@ export class AndroidManager {
       const proc = spawn(
         join(this.#sdk, 'emulator', `emulator${EXE}`),
         ['-avd', avd, '-port', String(port), '-grpc', String(grpcPort), '-no-window', '-no-audio', '-no-boot-anim', ...perfArgs(perf), ...(cold ? ['-no-snapshot-load'] : [])],
-        { stdio: ['ignore', out, out], windowsHide: true },
+        // Pasta do SDK: herdando a do app, o emulador (que segue ligado um tempo) travava a pasta do Regente.
+        { stdio: ['ignore', out, out], windowsHide: true, cwd: this.#sdk },
       );
       if (typeof out === 'number') closeSync(out);
       this.#log(`${avd}: ligando com ${perf.ramMb} MB, ${perf.cores} núcleos, vídeo ${perf.gpu}${cold ? ', do zero' : ''}`);

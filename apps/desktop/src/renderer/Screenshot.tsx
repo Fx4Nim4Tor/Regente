@@ -204,8 +204,12 @@ async function capture(t: Target, rf: ReactFlowInstance): Promise<Shot | null> {
   let src: string | null = null;
   if (t.kind === 'portal') {
     const android = document.querySelector(`.react-flow__node[data-id="${CSS.escape(t.id)}"] canvas.android-screen`) as HTMLCanvasElement | null;
-    if (android && android.style.visibility !== 'hidden') src = android.toDataURL('image/png');
-    else {
+    if (android && android.style.visibility !== 'hidden') {
+      // Do aparelho, no tamanho real: o quadro do nó vem do tamanho em que ele aparece (pequeno de longe).
+      const avd = (rf.getNode(t.id)?.data as { portal?: { avd?: string } } | undefined)?.portal?.avd;
+      const full = avd ? await window.regente.android.run(avd, 'screenshot', 'full').catch(() => null) : null;
+      src = typeof full === 'string' && full ? `data:image/png;base64,${full}` : android.toDataURL('image/png');
+    } else {
       const wv = document.querySelector(`.portal-box[data-portal-view="${CSS.escape(t.id)}"] webview`) as unknown as { getWebContentsId(): number } | null;
       if (wv) src = `data:image/png;base64,${await window.regente.capturePortal(wv.getWebContentsId())}`;
     }

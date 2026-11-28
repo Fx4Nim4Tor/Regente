@@ -3033,40 +3033,32 @@ button.danger-solid:hover:not(:disabled) {
   fill: rgba(15, 18, 24, 0.58);
 }
 
-/* Cada item aceso: borda azul clara piscando; parada e mais forte sob o mouse. */
+/*
+ * Cada item aceso: uma luz clarinha e suave em volta, fixa (sem piscar). Sob o mouse ela só
+ * fica um pouco mais forte, com uma transição curta.
+ */
 .shot-target {
   position: absolute;
   padding: 0;
-  border: 2px solid #8ccfff;
-  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 8px;
   background: transparent;
   cursor: pointer;
-  animation: shot-blink 1.1s ease-in-out infinite;
-}
-
-@keyframes shot-blink {
-  0%,
-  100% {
-    border-color: #a8dbff;
-    box-shadow:
-      0 0 0 2px rgba(56, 152, 255, 0.55),
-      0 0 22px 6px rgba(56, 152, 255, 0.65);
-  }
-  50% {
-    border-color: rgba(168, 219, 255, 0.2);
-    box-shadow:
-      0 0 0 0 rgba(56, 152, 255, 0),
-      0 0 6px 0 rgba(56, 152, 255, 0.15);
-  }
+  box-shadow:
+    0 0 0 1px rgba(180, 215, 255, 0.25),
+    0 0 18px 2px rgba(170, 205, 255, 0.28);
+  transition:
+    box-shadow 180ms ease,
+    border-color 180ms ease,
+    background-color 180ms ease;
 }
 
 .shot-target.hot {
-  animation: none;
-  border-color: #d6eeff;
-  background: rgba(56, 152, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.04);
   box-shadow:
-    0 0 0 3px rgba(56, 152, 255, 0.75),
-    0 0 30px 8px rgba(56, 152, 255, 0.75);
+    0 0 0 1px rgba(190, 222, 255, 0.5),
+    0 0 26px 4px rgba(170, 205, 255, 0.45);
 }
 
 .shot-hint {
