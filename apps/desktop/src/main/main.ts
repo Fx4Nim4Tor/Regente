@@ -17,7 +17,7 @@ import { DaemonSupervisor } from './daemon-process.ts';
 import { AndroidManager, type AndroidInput } from './android.ts';
 import { BrowserManager } from './browser/manager.ts';
 import { PortalDownloads, fileIn, listDownloads } from './browser/downloads.ts';
-import { forgetPortalView, setPortalView } from './browser/portal-view.ts';
+import { forgetPortalView, setPortalView, setPortalViewLog } from './browser/portal-view.ts';
 
 const OUT = __dirname;
 
@@ -30,6 +30,14 @@ const android = new AndroidManager(join(OUT, 'regente-agent.dex'), (line) => {
     // sem registro
   }
 }, join(regenteHome(), 'android'));
+setPortalViewLog((line) => {
+  try {
+    mkdirSync(join(regenteHome(), 'run'), { recursive: true });
+    appendFileSync(join(regenteHome(), 'run', 'portal-view.log'), `${new Date().toISOString()} ${line}\n`);
+  } catch {
+    // sem registro
+  }
+});
 /** Navegadores dos portais para os agentes (F3); registro em `<raiz>/run/browser.log`. */
 const browsers = new BrowserManager((line) => {
   try {

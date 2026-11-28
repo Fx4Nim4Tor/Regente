@@ -33,6 +33,12 @@ export interface PortalView {
 
 const views = new WeakMap<WebContents, PortalView>();
 
+/** Registro de diagnóstico (`<raiz>/run/portal-view.log`): trava aplicada e o que a página vê. */
+let log: (line: string) => void = () => {};
+export function setPortalViewLog(fn: (line: string) => void): void {
+  log = fn;
+}
+
 const cdp = (wc: WebContents, method: string, params: Record<string, unknown> = {}): Promise<unknown> => {
   if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
   return wc.debugger.sendCommand(method, params);
@@ -45,8 +51,12 @@ const apply = async (wc: WebContents, v: PortalView) => {
   const d = screen.getPrimaryDisplay().size;
   const key = `${v.width}|${v.height}|${v.scale}|${d.width}x${d.height}`;
   // O Chromium reaplica o zoom guardado por site ao trocar de página: zerar sempre que preciso.
-  if (Math.abs(wc.getZoomFactor() - 1) > 1e-6) wc.setZoomFactor(1);
-  else if (applied.get(wc) === key) return;
+  const factor = wc.getZoomFactor();
+  if (Math.abs(factor - 1) > 1e-6) {
+    log(`wc${wc.id} zoom do Chromium era ${factor}: volta a 1`);
+    wc.setZoomFactor(1);
+  } else if (applied.get(wc) === key) return;
+  log(`wc${wc.id} aplica ${v.width}x${v.height} escala ${v.scale.toFixed(3)}`);
   agentSized.delete(wc); // o tamanho que um agente tinha posto deixa de valer
   await cdp(wc, 'Emulation.setDeviceMetricsOverride', {
     width: v.width,
@@ -121,15 +131,36 @@ async function check(wc: WebContents): Promise<void> {
   const v = views.get(wc);
   if (!v || agentSized.has(wc) || wc.isDestroyed() || !applied.has(wc)) return;
   const r = (await Promise.race([
-    cdp(wc, 'Runtime.evaluate', { expression: 'innerWidth + "x" + innerHeight', returnByValue: true }).catch(() => null),
-    new Promise((res) => setTimeout(res, 500, null)),
-  ])) as { result?: { value?: unknown } } | null;
-  const size = r?.result?.value;
-  if (typeof size !== 'string' || size === `${v.width}x${v.height}` || views.get(wc) !== v) return;
+    cdp(wc, 'Runtime.evaluate', {
+      expression: '[innerWidth, innerHeight, Math.round(visualViewport.width), Math.round(visualViewport.height), visualViewport.scale, devicePixelRatio, outerWidth, outerHeight].join(" ")',
+      returnByValue: true,
+    }).catch((e: Error) => ({ error: e.message })),
+    new Promise((res) => setTimeout(res, 500, { error: 'sem resposta em 500 ms' })),
+  ])) as { result?: { value?: unknown }; error?: string };
+  const seen = typeof r.result?.value === 'string' ? r.result.value : `erro: ${r.error ?? '?'}`;
+  const want = `${v.width}x${v.height} escala ${v.scale.toFixed(3)}`;
+  if (lastSeen.get(wc) !== `${seen}|${want}`) {
+    lastSeen.set(wc, `${seen}|${want}`);
+    // O lado da janela: zoom, zoom assentado, tamanho do webview e se há cópia cobrindo.
+    const host = wc.hostWebContents;
+    const ui = host
+      ? await host
+          .executeJavaScript(
+            `[...document.querySelectorAll('.portal-box')].map((b) => { const w = b.querySelector('webview'); const r = w ? w.getBoundingClientRect() : null; return (w && w.getWebContentsId && w.getWebContentsId() === ${wc.id} ? '*' : '') + 'zoom=' + (+b.dataset.zoom).toFixed(3) + ' assentado=' + (+b.dataset.settledZoom).toFixed(3) + ' webview=' + (r ? Math.round(r.width) + 'x' + Math.round(r.height) : '-') + ' capa=' + !!b.querySelector('.portal-cover') + ' host=' + (b.firstElementChild ? b.firstElementChild.getAttribute('style') : ''); }).join(' | ')`,
+          )
+          .catch((e: Error) => `erro: ${e.message}`)
+      : '-';
+    log(`wc${wc.id} janela: ${ui}`);
+    log(`wc${wc.id} página vê [inner WxH, visual WxH, escala visual, dpr, outer WxH] = ${seen}; trava ${want}; zoom do Chromium ${wc.getZoomFactor()}`);
+  }
+  const size = seen.split(' ').slice(0, 2).join('x');
+  if (seen.startsWith('erro') || size === `${v.width}x${v.height}` || views.get(wc) !== v) return;
+  log(`wc${wc.id} trava perdida (página ${size}): reaplica`);
   applied.delete(wc);
   await apply(wc, v);
 }
 
+const lastSeen = new WeakMap<WebContents, string>();
 const watched = new WeakSet<WebContents>();
 
 /**
@@ -158,4 +189,5 @@ function watch(wc: WebContents): void {
       .finally(() => (busy = false));
   }, CHECK_MS);
   wc.once('destroyed', () => clearInterval(timer));
+  wc.debugger.on('detach', (_e, reason) => log(`wc${wc.id} debugger desligado: ${reason}`));
 }
