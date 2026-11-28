@@ -9,13 +9,13 @@
  * está no app, em `apps/desktop/src/main/update.ts`). Os dois ficam fora do repositório.
  *
  * Sobe só os arquivos que ainda não estão lá (`files/<sha256>.gz`), depois o `.zip` completo
- * (primeira instalação noutra máquina), a página de download e por último o `latest.json` assinado:
+ * (primeira instalação noutra máquina; o link vai direto nele) e por último o `latest.json` assinado:
  * quem abrir o Regente enquanto isto roda continua vendo a versão anterior inteira. No fim, apaga
  * os arquivos que nem esta nem a versão anterior usam.
  */
 import { execFileSync } from 'node:child_process';
 import { createPrivateKey, sign } from 'node:crypto';
-import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { readFileSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -121,26 +121,20 @@ console.warn(`arquivos: ${unique.size} (${mb(sent)} novos enviados)`);
 const zipName = `Regente-${manifest.platform}.zip`;
 const zip = join(ROOT, 'dist', zipName);
 rmSync(zip, { force: true });
-execFileSync('tar', ['-a', '-c', '-f', zip, '--exclude', 'Regente.lnk', '-C', join(ROOT, 'dist'), `Regente-${process.platform}-${process.arch}`], { stdio: 'inherit' });
+// O tar do Windows (bsdtar) faz .zip; no Git Bash o `tar` do PATH é o GNU, que não faz.
+const TAR = process.platform === 'win32' ? join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
+execFileSync(TAR, ['-a', '-c', '-f', zip, '--exclude', 'Regente.lnk', '-C', join(ROOT, 'dist'), `Regente-${process.platform}-${process.arch}`], { stdio: 'inherit' });
 process.stderr.write(`enviando ${zipName} (${mb(statSync(zip).size)})… `);
 await put(zipName, readFileSync(zip), 'application/zip', 300);
 process.stderr.write('ok\n');
 
-// 3. Página de download.
-const html = `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Regente</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;font:16px system-ui,sans-serif;background:#f5f5f2;color:#1f2328}main{text-align:center;max-width:460px;padding:24px}h1{margin:0 0 6px}p{color:#6b7078}a.btn{display:inline-block;margin-top:14px;padding:12px 22px;border-radius:10px;background:#2f6df6;color:#fff;text-decoration:none;font-weight:600}small{display:block;margin-top:18px;color:#6b7078}</style>
-<main><h1>Regente</h1><p>Versão ${manifest.version} para Windows. Descompacte e abra o <b>Regente.exe</b>; as próximas versões chegam sozinhas ao abrir.</p>
-<a class="btn" href="${PUBLIC}/${zipName}">Baixar o Regente (${mb(statSync(zip).size)})</a>
-<small>Na primeira vez o Windows pode avisar "aplicativo não reconhecido": clique em Mais informações e Executar assim mesmo. Os agentes precisam do Claude Code (e do Codex) instalados.</small></main></html>`;
-await put('index.html', html, 'text/html; charset=utf-8', 300);
-
-// 4. A versão em si, assinada (por último).
+// 3. A versão em si, assinada (por último).
 const body = JSON.stringify(manifest);
 const sig = sign(null, Buffer.from(body, 'utf8'), key).toString('base64');
 await put('latest.json', JSON.stringify({ manifest: body, sig }), 'application/json', 60);
 console.warn(`publicada a versão ${manifest.version} (${manifest.commit})`);
 
-// 5. Limpeza: só ficam os arquivos desta versão e da anterior.
+// 4. Limpeza: só ficam os arquivos desta versão e da anterior.
 const keep = new Set([...manifest.files, ...(previous?.files ?? [])].map((f) => `files/${f.sha256}.gz`));
 const stale = (await list('files/')).filter((b) => !keep.has(b.pathname));
 if (stale.length) {
@@ -148,5 +142,5 @@ if (stale.length) {
   console.warn(`apagados ${stale.length} arquivos de versões antigas`);
 }
 rmSync(zip, { force: true });
-console.warn(`página de download: ${PUBLIC}/index.html`);
-if (!existsSync(DIST)) process.exitCode = 1;
+// O Blob não exibe páginas HTML (manda como download): o link de download é o do próprio .zip.
+console.warn(`download para outra máquina: ${PUBLIC}/${zipName}`);
