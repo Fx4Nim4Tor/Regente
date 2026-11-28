@@ -12,7 +12,7 @@
 import type { WebContents } from 'electron';
 import { normalizeWebUrl as normalizeUrl } from '@regente/protocol';
 import type { Browser } from './commands.ts';
-import { restorePortalView } from './portal-view.ts';
+import { agentSizedPortalView, restorePortalView } from './portal-view.ts';
 import { snapshotInPage, type PageSnapshot } from './snapshot.ts';
 
 export interface ConsoleEntry {
@@ -382,7 +382,10 @@ export class BrowserPage implements Browser {
     // `reset`: volta ao tamanho preso do portal (H3), se houver; senão solta a emulação.
     if (!size) {
       if (!(await restorePortalView(this.wc))) await this.send('Emulation.clearDeviceMetricsOverride');
-    } else await this.send('Emulation.setDeviceMetricsOverride', { width: size.width, height: size.height, deviceScaleFactor: 0, mobile: size.width < 700 });
+    } else {
+      agentSizedPortalView(this.wc);
+      await this.send('Emulation.setDeviceMetricsOverride', { width: size.width, height: size.height, deviceScaleFactor: 0, mobile: size.width < 700 });
+    }
   }
 
   async click(x: number, y: number, count = 1, button: 'left' | 'right' = 'left'): Promise<void> {

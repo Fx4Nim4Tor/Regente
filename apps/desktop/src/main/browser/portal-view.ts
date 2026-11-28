@@ -47,6 +47,7 @@ const apply = async (wc: WebContents, v: PortalView) => {
   // O Chromium reaplica o zoom guardado por site ao trocar de página: zerar sempre que preciso.
   if (Math.abs(wc.getZoomFactor() - 1) > 1e-6) wc.setZoomFactor(1);
   else if (applied.get(wc) === key) return;
+  agentSized.delete(wc); // o tamanho que um agente tinha posto deixa de valer
   await cdp(wc, 'Emulation.setDeviceMetricsOverride', {
     width: v.width,
     height: v.height,
@@ -86,6 +87,7 @@ export async function setPortalView(wc: WebContents, v: PortalView | null): Prom
 
 /** Volta ao layout preso do portal depois que um agente usou outro tamanho (`viewport reset`). */
 export async function restorePortalView(wc: WebContents): Promise<boolean> {
+  agentSized.delete(wc);
   const v = views.get(wc);
   if (!v) return false;
   applied.delete(wc);
@@ -93,10 +95,39 @@ export async function restorePortalView(wc: WebContents): Promise<boolean> {
   return true;
 }
 
+/** Um agente pôs a página noutro tamanho (`regente browser viewport`): a conferência não desfaz. */
+export function agentSizedPortalView(wc: WebContents): void {
+  agentSized.add(wc);
+  applied.delete(wc);
+}
+const agentSized = new WeakSet<WebContents>();
+
 /** O modo celular troca a emulação inteira: o portal deixa de ter layout preso até voltar. */
 export function forgetPortalView(wc: WebContents): void {
   views.delete(wc);
   applied.delete(wc);
+}
+
+/** De quanto em quanto tempo a trava de cada portal é conferida na própria página. */
+const CHECK_MS = 1000;
+
+/**
+ * Confere na página se a trava ainda vale (largura e altura do layout = as do nó) e reaplica se não.
+ * A emulação do DevTools às vezes se perde sem aviso; sem ela a página caía no tamanho real do
+ * webview (minúsculo com o zoom afastado: layout de celular e tudo grande, com barras de rolagem) e
+ * só voltava no próximo zoom, porque a trava "aplicada" ficava guardada.
+ */
+async function check(wc: WebContents): Promise<void> {
+  const v = views.get(wc);
+  if (!v || agentSized.has(wc) || wc.isDestroyed() || !applied.has(wc)) return;
+  const r = (await Promise.race([
+    cdp(wc, 'Runtime.evaluate', { expression: 'innerWidth + "x" + innerHeight', returnByValue: true }).catch(() => null),
+    new Promise((res) => setTimeout(res, 500, null)),
+  ])) as { result?: { value?: unknown } } | null;
+  const size = r?.result?.value;
+  if (typeof size !== 'string' || size === `${v.width}x${v.height}` || views.get(wc) !== v) return;
+  applied.delete(wc);
+  await apply(wc, v);
 }
 
 const watched = new WeakSet<WebContents>();
@@ -104,15 +135,27 @@ const watched = new WeakSet<WebContents>();
 /**
  * Ao trocar de página o Chromium reaplica o zoom que guarda por site (versões anteriores do Regente
  * gravaram lá o zoom do workspace). Reaplicamos daqui mesmo, sem depender dos eventos do renderer.
+ * E a cada segundo a trava é conferida na página (`check`).
  */
 function watch(wc: WebContents): void {
   if (watched.has(wc)) return;
   watched.add(wc);
   const again = () => {
     const v = views.get(wc);
-    if (v) void apply(wc, v).catch(() => {});
+    if (!v || agentSized.has(wc)) return;
+    applied.delete(wc);
+    void apply(wc, v).catch(() => {});
   };
   wc.on('did-navigate', again);
   wc.on('did-navigate-in-page', again);
   wc.on('did-finish-load', again);
+  let busy = false;
+  const timer = setInterval(() => {
+    if (busy) return;
+    busy = true;
+    void check(wc)
+      .catch(() => {})
+      .finally(() => (busy = false));
+  }, CHECK_MS);
+  wc.once('destroyed', () => clearInterval(timer));
 }

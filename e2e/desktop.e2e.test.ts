@@ -1508,6 +1508,47 @@ describe('janela do Regente', () => {
     }
   });
 
+  it('H19: a página que perde o layout preso volta sozinha, sem precisar mexer no zoom', async () => {
+    const server = createServer((_req, res) => res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end('<!doctype html><title>Trava</title><p>oi</p>'));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const page = await launch();
+      const box = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+      await page.click('button[aria-label="Novo navegador (portal)"]');
+      await page.mouse.move(box.w / 2 - 300, 150);
+      await page.mouse.down();
+      await page.mouse.move(box.w / 2 + 300, 600, { steps: 6 });
+      await page.mouse.up();
+      const portal = page.locator('.portal');
+      await portal.waitFor();
+      await portal.locator('.portal-address input').fill(`127.0.0.1:${port}`);
+      await portal.locator('.portal-address input').press('Enter');
+      const wvSel = '.portal-box webview';
+      const inPortal = (js: string) => page.evaluate(([sel, code]) => (document.querySelector(sel!) as unknown as { executeJavaScript(c: string): Promise<unknown> }).executeJavaScript(code!), [wvSel, js]);
+      await expect.poll(() => inPortal('document.title').catch(() => ''), { timeout: 15_000 }).toBe('Trava');
+      // Zoom afastado: o webview fica bem menor que o layout preso da página.
+      await page.mouse.move(120, box.h - 120);
+      for (let i = 0; i < 6; i++) {
+        await page.mouse.wheel(0, 120);
+        await page.waitForTimeout(60);
+      }
+      await settle(page);
+      await page.waitForTimeout(700);
+      const locked = await inPortal('innerWidth');
+      const real = await page.evaluate((sel) => document.querySelector(sel)!.getBoundingClientRect().width, wvSel);
+      expect(Number(locked)).toBeGreaterThan(real * 1.5);
+      // A emulação some por fora (como no bug): a página cai no tamanho real do webview...
+      const id = await page.evaluate((sel) => (document.querySelector(sel) as unknown as { getWebContentsId(): number }).getWebContentsId(), wvSel);
+      await app!.evaluate(({ webContents }, wid) => webContents.fromId(wid)!.debugger.sendCommand('Emulation.clearDeviceMetricsOverride'), id);
+      expect(Number(await inPortal('innerWidth'))).toBeLessThan(Number(locked));
+      // ...e volta ao layout preso sozinha, sem zoom.
+      await expect.poll(() => inPortal('innerWidth'), { timeout: 3000 }).toBe(locked);
+    } finally {
+      server.close();
+    }
+  });
+
   it('G1: navegador fora do zoom do canvas: select no lugar, diálogo seu aparece, Ctrl+F, download avisado, agente com zoom', async () => {
     const html = `<!doctype html><title>Form</title>
       <select id="s" style="position:absolute;left:300px;top:200px;width:200px;height:30px"><option>Um</option><option>Dois</option><option>Tres</option></select>
