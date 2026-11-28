@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
-import { blobPath, changedFiles, downloadFiles, fetchRelease, isNewer, parseManifest, verifyRelease, type Manifest } from './update.ts';
+import { UPDATE_WATCH_MS, blobPath, changedFiles, downloadFiles, fetchRelease, isNewer, parseManifest, verifyRelease, watchUpdates, type Manifest } from './update.ts';
 
 const sha = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
@@ -80,5 +80,45 @@ describe('atualização (H23)', () => {
     expect(seen.at(-1)).toBeGreaterThan(0);
 
     await expect(downloadFiles(base, [{ path: 'b.txt', sha256: sha(b), size: b.length }], staging, () => {})).rejects.toThrow(/corrompido/);
+  });
+});
+
+describe('conferência periódica com o Regente aberto (H26)', () => {
+  it('a cada 6 h só confere; avisa uma vez por versão nova e não baixa nada', async () => {
+    let tick: (() => void) | null = null;
+    let every = 0;
+    let remote: Manifest | null = release(5, []);
+    let checks = 0;
+    const told: number[] = [];
+    const w = watchUpdates({
+      local: () => release(5, []),
+      check: async () => {
+        checks++;
+        return remote;
+      },
+      onNew: (r) => told.push(r.build),
+      timers: { set: (fn, ms) => ((tick = fn), (every = ms), 1), clear: () => (tick = null) },
+    });
+    expect(every).toBe(UPDATE_WATCH_MS);
+    expect(UPDATE_WATCH_MS).toBe(6 * 60 * 60_000);
+    // Mesma versão: nada.
+    expect(await w.now()).toBeNull();
+    // Saiu a 6: avisa uma vez só, mesmo conferindo de novo.
+    remote = release(6, [file('a.txt', 'novo')]);
+    expect((await w.now())?.build).toBe(6);
+    expect(await w.now()).toBeNull();
+    tick!();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(told).toEqual([6]);
+    // Saiu a 7: avisa de novo.
+    remote = release(7, []);
+    expect((await w.now())?.build).toBe(7);
+    expect(told).toEqual([6, 7]);
+    // Sem rede: nada.
+    remote = null;
+    expect(await w.now()).toBeNull();
+    expect(checks).toBe(6);
+    w.stop();
+    expect(tick).toBeNull();
   });
 });

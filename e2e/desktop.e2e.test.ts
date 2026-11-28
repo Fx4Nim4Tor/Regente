@@ -1168,6 +1168,79 @@ describe('janela do Regente', () => {
     }
   });
 
+  it('H26: fechar a janela deixa o Regente na bandeja (daemon vivo); Abrir mostra; versão nova só avisa; Sair encerra tudo', async () => {
+    const { createHash, generateKeyPairSync, sign } = await import('node:crypto');
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+    root = mkdtempSync(join(tmpdir(), 'regente-e2e-'));
+    const install = join(root, 'instalacao');
+    mkdirSync(join(install, 'resources', 'app'), { recursive: true });
+    const a = Buffer.from('a');
+    const files = [{ path: 'resources/app/a.js', sha256: createHash('sha256').update(a).digest('hex'), size: a.length }];
+    writeFileSync(join(install, 'resources', 'app', 'a.js'), a);
+    const base = { app: 'regente', platform: `${process.platform}-${process.arch}`, files };
+    writeFileSync(join(install, 'resources', 'manifest.json'), JSON.stringify({ ...base, build: 1, version: '1.0.1' }));
+    const latestOf = (build: number) => {
+      const body = JSON.stringify({ ...base, build, version: `1.0.${build}` });
+      return JSON.stringify({ manifest: body, sig: sign(null, Buffer.from(body), privateKey).toString('base64') });
+    };
+    let published = 1;
+    const asked: string[] = [];
+    const server = createServer((req, res) => {
+      asked.push(req.url ?? '');
+      if (req.url?.startsWith('/latest.json')) return res.end(latestOf(published));
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    try {
+      await launch(true, {
+        REGENTE_TEST_UPDATE_DIR: install,
+        REGENTE_UPDATE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+        REGENTE_TEST_UPDATE_KEY: publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
+      });
+      const r = root;
+      const tray = <T,>(fn: string, arg?: string) =>
+        app!.evaluate((_e, [f, x]) => (globalThis as unknown as Record<string, Record<string, (a?: string) => unknown>>)['regenteTray']![f!]!(x), [fn, arg] as const) as Promise<T>;
+      const visible = () => app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('index.html'))?.isVisible() ?? null);
+      const closeWindow = () => app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('index.html'))!.close());
+      await expect.poll(visible, { timeout: 25_000 }).toBe(true);
+      expect(await tray<string[]>('labels')).toEqual(['Abrir o Regente', '-', 'Sair (encerra os agentes)']);
+
+      // 1. O X esconde a janela: o app e o daemon seguem vivos; o aviso aparece só na primeira vez.
+      await closeWindow();
+      await expect.poll(visible).toBe(false);
+      expect(existsSync(daemonInfoFile(r))).toBe(true);
+      const pid = (JSON.parse(readFileSync(daemonInfoFile(r), 'utf8')) as { pid: number }).pid;
+      expect(() => process.kill(pid, 0)).not.toThrow();
+      expect(await tray<string[]>('notices')).toEqual(['O Regente continua aberto aqui']);
+
+      // 2. Abrir pelo ícone: a janela volta, com o canvas ligado.
+      expect(await tray<boolean>('click', 'Abrir o Regente')).toBe(true);
+      await expect.poll(visible).toBe(true);
+      const page = await mainWindow(app!);
+      await page.locator('#conn[data-status="open"]').waitFor();
+      await closeWindow();
+      await expect.poll(visible).toBe(false);
+      expect(await tray<string[]>('notices')).toHaveLength(1);
+
+      // 3. Saiu versão nova com o Regente aberto: só avisa (nada baixa, nada reinicia).
+      published = 2;
+      await app!.evaluate(() => (globalThis as { regenteCheckUpdate?: () => Promise<unknown> }).regenteCheckUpdate!());
+      expect(await tray<string[]>('labels')).toEqual(['Reiniciar e atualizar (versão 1.0.2)', '-', 'Abrir o Regente', '-', 'Sair (encerra os agentes)']);
+      expect(await tray<string[]>('notices')).toEqual(['O Regente continua aberto aqui', 'Versão nova do Regente (1.0.2)']);
+      expect(asked.filter((u) => u.startsWith('/files/'))).toEqual([]);
+      expect(readFileSync(join(install, 'resources', 'manifest.json'), 'utf8')).toMatch(/"build":1/);
+
+      // 4. Sair pelo ícone: o app fecha e leva o daemon junto.
+      const exited = new Promise<void>((res) => app!.process().once('exit', () => res()));
+      await tray('click', 'Sair (encerra os agentes)');
+      await Promise.race([exited, new Promise((_, rej) => setTimeout(() => rej(new Error('o app não saiu')), 20_000))]);
+      app = undefined;
+      await expect.poll(() => existsSync(daemonInfoFile(r)), { timeout: 15_000 }).toBe(false);
+    } finally {
+      server.close();
+    }
+  });
+
   it('H17: tela de abertura com o ícone grande e o passo atual; some quando o canvas está pronto', async () => {
     await launch(false, { REGENTE_TEST_SPLASH_MS: '4000' });
     const splash = app!.windows().find((p) => p.url().includes('splash.html'));

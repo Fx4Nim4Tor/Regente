@@ -184,3 +184,40 @@ export function writeSwapPlan(plan: SwapPlan): string {
   return file;
 }
 
+
+/** De quanto em quanto tempo o Regente aberto confere se saiu versão nova (H26). */
+export const UPDATE_WATCH_MS = 6 * 60 * 60_000;
+
+/**
+ * Conferência periódica com o Regente sempre aberto (H26): só lê a lista publicada e avisa uma
+ * vez por versão nova. Não baixa nem reinicia nada; isso só acontece quando a pessoa clica no aviso
+ * (o app reinicia e a atualização segue o caminho de sempre, antes de abrir o canvas).
+ */
+export function watchUpdates(o: {
+  local: () => Manifest | null;
+  check: () => Promise<Manifest | null>;
+  onNew: (remote: Manifest) => void;
+  every?: number;
+  timers?: { set: (fn: () => void, ms: number) => unknown; clear: (t: unknown) => void };
+}): { stop: () => void; now: () => Promise<Manifest | null> } {
+  const timers = o.timers ?? { set: (fn, ms) => setInterval(fn, ms), clear: (t) => clearInterval(t as NodeJS.Timeout) };
+  let told: number | null = null;
+  let running = false;
+  const now = async (): Promise<Manifest | null> => {
+    if (running) return null;
+    running = true;
+    try {
+      const local = o.local();
+      if (!local) return null;
+      const remote = await o.check();
+      if (!remote || !isNewer(local, remote) || remote.build === told) return null;
+      told = remote.build;
+      o.onNew(remote);
+      return remote;
+    } finally {
+      running = false;
+    }
+  };
+  const t = timers.set(() => void now().catch(() => {}), o.every ?? UPDATE_WATCH_MS);
+  return { stop: () => timers.clear(t), now };
+}

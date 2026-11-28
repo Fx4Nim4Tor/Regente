@@ -11,10 +11,10 @@ import { spawn as spawnProcess } from 'node:child_process';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BrowserWindow, ClipboardItem, Menu, app, clipboard, dialog, ipcMain, nativeImage, net, protocol, session, shell, webContents, type IpcMainInvokeEvent } from 'electron';
+import { BrowserWindow, ClipboardItem, Menu, Tray, app, clipboard, dialog, ipcMain, nativeImage, net, protocol, session, shell, webContents, type IpcMainInvokeEvent } from 'electron';
 import { AttachmentId, PORTAL_DEVICES, WorkspaceId, type PortalDevice } from '@regente/protocol';
 import { TEMPLATE_MAX_BYTES, daemonInfoFile, regenteHome } from '@regente/storage';
-import { UPDATE_BASE, UPDATE_PUBLIC_KEY, changedFiles, downloadFiles, fetchRelease, isNewer, readLocalManifest, writeSwapPlan } from './update.ts';
+import { UPDATE_BASE, UPDATE_PUBLIC_KEY, changedFiles, downloadFiles, fetchRelease, isNewer, readLocalManifest, watchUpdates, writeSwapPlan, type Manifest } from './update.ts';
 import { DaemonSupervisor } from './daemon-process.ts';
 import { AndroidManager, type AndroidInput } from './android.ts';
 import { BrowserManager } from './browser/manager.ts';
@@ -218,7 +218,9 @@ function splashStatus(text: string): void {
 function showMain(): void {
   // Atualizando (H23): a tela de abertura fica até o download acabar.
   if (updating) return;
-  if (win && !win.isDestroyed() && !win.isVisible()) win.show();
+  // Só na abertura: depois disso, janela escondida é a que foi para a bandeja (H26).
+  if (win && !win.isDestroyed() && !win.isVisible() && !mainShown) win.show();
+  if (win && !win.isDestroyed()) mainShown = true;
   if (splash && !splash.isDestroyed()) {
     splash.destroy();
     const s = (globalThis as { regenteSplash?: { closed: number | null } }).regenteSplash;
@@ -226,6 +228,8 @@ function showMain(): void {
   }
 }
 
+/** A janela principal já apareceu uma vez. */
+let mainShown = false;
 /** Baixando uma atualização (H23). */
 let updating = false;
 /** Quanto esperar a resposta do armazenamento antes de abrir sem atualizar. */
@@ -237,15 +241,24 @@ const UPDATE_CHECK_MS = 3000;
  * Devolve `true` quando a versão nova foi baixada e o app vai fechar para o ajudante trocar os
  * arquivos e abrir de novo. Qualquer falha: abre a versão atual.
  */
-async function updateBeforeStart(): Promise<boolean> {
+function updateConfig(): { dev: boolean; installDir: string; base: string; key: string } | null {
   const dev = process.env['REGENTE_DEV'] === '1';
   const testDir = dev ? process.env['REGENTE_TEST_UPDATE_DIR'] : undefined;
-  if ((!app.isPackaged && !testDir) || process.env['REGENTE_NO_UPDATE'] === '1') return false;
-  const installDir = testDir ?? dirname(process.execPath);
+  if ((!app.isPackaged && !testDir) || process.env['REGENTE_NO_UPDATE'] === '1') return null;
+  return {
+    dev,
+    installDir: testDir ?? dirname(process.execPath),
+    base: (dev && process.env['REGENTE_UPDATE_URL']) || UPDATE_BASE,
+    key: (dev && process.env['REGENTE_TEST_UPDATE_KEY']) || UPDATE_PUBLIC_KEY,
+  };
+}
+
+async function updateBeforeStart(): Promise<boolean> {
+  const cfg = updateConfig();
+  if (!cfg) return false;
+  const { dev, installDir, base, key } = cfg;
   const local = readLocalManifest(join(installDir, 'resources', 'manifest.json'));
   if (!local) return false;
-  const base = (dev && process.env['REGENTE_UPDATE_URL']) || UPDATE_BASE;
-  const key = (dev && process.env['REGENTE_TEST_UPDATE_KEY']) || UPDATE_PUBLIC_KEY;
   const log = (line: string) => {
     try {
       mkdirSync(join(regenteHome(), 'run'), { recursive: true });
@@ -364,17 +377,145 @@ function createWindow(): void {
     });
   }
   // Só aparece quando o canvas avisa que está pronto (H17); até lá fica a tela de abertura.
+  // H26: o X só esconde; o Regente (daemon, agentes, navegadores) segue na bandeja.
+  win.on('close', (e) => {
+    if (quitting || !tray) return;
+    e.preventDefault();
+    win?.hide();
+    trayFirstNotice();
+  });
   win.on('closed', () => (win = null));
   void win.loadFile(join(OUT, 'renderer', 'index.html'));
+}
+
+/**
+ * Bandeja do Windows (H26): fechar a janela deixa o Regente aberto ali, nos ícones ocultos.
+ * Clique abre a janela; o menu tem Abrir e Sair (Sair encerra o daemon e os agentes).
+ */
+let tray: Tray | null = null;
+/** Saindo de verdade (Sair, atualização ou `app.quit()`): o X fecha em vez de esconder. */
+let quitting = false;
+/** Versão nova achada com o Regente aberto (H26), à espera do clique para reiniciar. */
+let updateReady: Manifest | null = null;
+
+function showWindow(): void {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  if (!win.isVisible()) win.show();
+  win.focus();
+}
+
+/** Agentes trabalhando agora (no workspace aberto), para confirmar antes de sair. */
+async function busyAgents(): Promise<string[]> {
+  if (!win || win.isDestroyed()) return [];
+  const names = (await win.webContents
+    .executeJavaScript(`[...document.querySelectorAll('.term-box[data-state="busy"]')].map((e) => e.dataset.name || '')`)
+    .catch(() => [])) as unknown;
+  return Array.isArray(names) ? names.map(String) : [];
+}
+
+async function quitFromTray(): Promise<void> {
+  const busy = await busyAgents();
+  if (busy.length) {
+    const r = await dialog.showMessageBox({
+      type: 'warning',
+      buttons: ['Sair mesmo assim', 'Cancelar'],
+      defaultId: 1,
+      cancelId: 1,
+      title: 'Regente',
+      message: busy.length === 1 ? `${busy[0]} ainda está trabalhando.` : `${busy.length} agentes ainda estão trabalhando: ${busy.join(', ')}.`,
+      detail: 'Sair encerra todos os agentes. A conversa do Claude e do Codex continua de onde parou quando você abrir de novo.',
+    });
+    if (r.response !== 0) return;
+  }
+  quitting = true;
+  app.quit();
+}
+
+function restartToUpdate(): void {
+  quitting = true;
+  app.relaunch();
+  app.quit();
+}
+
+function trayMenu(): Electron.MenuItemConstructorOptions[] {
+  const update: Electron.MenuItemConstructorOptions[] = updateReady
+    ? [{ label: `Reiniciar e atualizar (versão ${updateReady.version})`, click: restartToUpdate }, { type: 'separator' }]
+    : [];
+  return [
+    ...update,
+    { label: 'Abrir o Regente', click: showWindow },
+    { type: 'separator' },
+    { label: 'Sair (encerra os agentes)', click: () => void quitFromTray() },
+  ];
+}
+
+function refreshTray(): void {
+  if (!tray || tray.isDestroyed()) return;
+  tray.setContextMenu(Menu.buildFromTemplate(trayMenu()));
+  tray.setToolTip(updateReady ? `Regente: versão nova (${updateReady.version})` : 'Regente');
+}
+
+function createTray(): void {
+  tray = new Tray(join(OUT, process.platform === 'win32' ? 'icon.ico' : 'icon.png'));
+  tray.on('click', showWindow);
+  tray.on('balloon-click', () => (updateReady ? restartToUpdate() : showWindow()));
+  refreshTray();
+  // Testes (só em desenvolvimento): o menu da bandeja, pelo processo principal.
+  if (process.env['REGENTE_DEV'] === '1') {
+    (globalThis as { regenteTray?: unknown }).regenteTray = {
+      labels: () => trayMenu().map((i) => i.label ?? '-'),
+      click: (label: string) => {
+        const item = trayMenu().find((i) => i.label === label);
+        (item?.click as (() => void) | undefined)?.();
+        return !!item;
+      },
+      notices: () => (globalThis as { regenteTrayNotices?: string[] }).regenteTrayNotices ?? [],
+    };
+  }
+}
+
+/** Na primeira vez que a janela vai para a bandeja, um aviso do Windows diz onde o Regente ficou. */
+function trayFirstNotice(): void {
+  const flag = join(root, 'tray-notice');
+  if (!tray || existsSync(flag)) return;
+  try {
+    writeFileSyncFs(flag, new Date().toISOString() + '\n');
+  } catch {
+    // sem a marca: avisa de novo da próxima vez
+  }
+  trayNotice('O Regente continua aberto aqui', 'Os agentes seguem trabalhando. Para sair, clique com o botão direito no ícone e escolha Sair.');
+}
+
+function trayNotice(title: string, content: string): void {
+  const g = globalThis as { regenteTrayNotices?: string[] };
+  (g.regenteTrayNotices ??= []).push(title);
+  if (tray && !tray.isDestroyed() && process.platform === 'win32') tray.displayBalloon({ title, content, iconType: 'info' });
+}
+
+/** H26: com o Regente sempre aberto, confere a versão a cada 6 h e só avisa (nada reinicia sozinho). */
+function startUpdateWatch(): void {
+  const cfg = updateConfig();
+  if (!cfg) return;
+  const w = watchUpdates({
+    local: () => readLocalManifest(join(cfg.installDir, 'resources', 'manifest.json')),
+    check: () => fetchRelease(cfg.base, 15_000, cfg.key),
+    onNew: (remote) => {
+      updateReady = remote;
+      refreshTray();
+      trayNotice(`Versão nova do Regente (${remote.version})`, 'Clique aqui para reiniciar e atualizar. Os agentes reiniciam e a conversa continua de onde parou.');
+    },
+  });
+  app.on('will-quit', w.stop);
+  // Testes: conferir agora, sem esperar 6 h.
+  if (cfg.dev) (globalThis as { regenteCheckUpdate?: () => Promise<unknown> }).regenteCheckUpdate = w.now;
 }
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    if (win?.isMinimized()) win.restore();
-    win?.focus();
-  });
+  // Abrir de novo pelo atalho com o Regente na bandeja: só mostra a janela.
+  app.on('second-instance', showWindow);
 
   app.on('web-contents-created', (_e, contents) => {
     if (contents.getType() === 'webview') {
@@ -731,6 +872,8 @@ if (!app.requestSingleInstanceLock()) {
       // H23: versão nova primeiro (antes de subir o daemon e o canvas).
       if (await updateBeforeStart()) return;
       createWindow();
+      createTray();
+      startUpdateWatch();
       splashStatus('Iniciando o Regente…');
       win?.webContents.once('did-finish-load', () => splashStatus('Abrindo os workspaces…'));
     })();
@@ -742,6 +885,7 @@ if (!app.requestSingleInstanceLock()) {
   let stopped = false;
   // E os aparelhos Android em uso, salvando o estado (só espera o emulador aceitar o pedido).
   app.on('before-quit', (e) => {
+    quitting = true;
     if (stopped) return;
     e.preventDefault();
     void Promise.allSettled([supervisor?.child ? supervisor.stop() : Promise.resolve(), android.shutdown()]).finally(() => {
