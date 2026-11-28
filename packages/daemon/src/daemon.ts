@@ -144,6 +144,8 @@ const PORTAL_USER_LINGER_MS = 5000;
 const FOLDER_SIZE = { w: 300, h: 260 } as const;
 const NOTE_W = 280;
 const NOTE_H = 240;
+/** Como instalar o Codex (aparece no formulário de agente novo). */
+const CODEX_MISSING = 'O Codex não está instalado neste computador. No PowerShell, rode: npm i -g @openai/codex — depois rode codex uma vez para entrar com a sua conta da OpenAI. Então abra este formulário de novo.';
 /** Bloco de automação (H21). */
 const AUTOMATION_W = 300;
 const AUTOMATION_H = 190;
@@ -1335,7 +1337,9 @@ export class Daemon {
   presets(): UiPreset[] {
     const list: UiPreset[] = [];
     if (this.#claude()) list.push({ id: 'claude-code', label: 'Claude Code', needsCwd: true });
+    // Codex: sempre na lista; sem ele instalado, diz como instalar (H22).
     if (this.#codex()) list.push({ id: 'codex', label: 'Codex (OpenAI)', needsCwd: true });
+    else list.push({ id: 'codex', label: 'Codex (OpenAI) — não instalado', needsCwd: true, missing: CODEX_MISSING });
     list.push({ id: 'shell', label: 'Terminal', needsCwd: false });
     for (const p of this.#opts.extraPresets ?? []) list.push(p.preset);
     return list;
@@ -1459,8 +1463,14 @@ export class Daemon {
   }
 
   #codexPath: CodexCommand | null | undefined;
+  #codexLookedAt = 0;
+  /** Acha o Codex; sem ele, procura de novo a cada pouco (você pode instalar com o app aberto). */
   #codex(): CodexCommand | null {
-    if (this.#codexPath === undefined) this.#codexPath = this.#opts.codexPath !== undefined ? this.#opts.codexPath : findCodex();
+    if (this.#opts.codexPath !== undefined) return this.#opts.codexPath;
+    if (this.#codexPath === undefined || (this.#codexPath === null && Date.now() - this.#codexLookedAt > 3000)) {
+      this.#codexLookedAt = Date.now();
+      this.#codexPath = findCodex();
+    }
     return this.#codexPath;
   }
 

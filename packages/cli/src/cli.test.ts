@@ -486,3 +486,17 @@ describe('Codex como agente (H22, com um Codex de mentira)', () => {
     }
   });
 });
+
+describe('Codex não instalado (H22)', () => {
+  it('fica na lista dizendo como instalar, e criar dá um erro claro', async () => {
+    const d = new Daemon({ root: join(root, 'sem-codex'), cliPath: CLI_MAIN, codexPath: null });
+    try {
+      await d.start();
+      const codex = d.presets().find((p) => p.id === 'codex');
+      expect(codex).toMatchObject({ label: expect.stringMatching(/não instalado/), missing: expect.stringMatching(/npm i -g @openai\/codex/) });
+      expect(() => d.addFromPreset({ preset: 'codex', name: 'Codex', cwd: root })).toThrow(/Codex não encontrado/);
+    } finally {
+      await d.stop();
+    }
+  });
+});

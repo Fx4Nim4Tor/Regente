@@ -699,6 +699,8 @@ class UiConnection {
       case 'folder.remove':
         return { ok: await d.trashItem((params as UiParamsOf<'folder.remove'>).folder) };
       // Automações (H21).
+      case 'presets.list':
+        return { presets: d.presets() };
       case 'automation.add':
         return d.addAutomation(params as UiParamsOf<'automation.add'>);
       case 'automation.update':

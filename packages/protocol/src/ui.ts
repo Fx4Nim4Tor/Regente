@@ -26,6 +26,8 @@ export const UiPreset = z.strictObject({
   label: z.string(),
   /** Pede pasta de trabalho (os agentes de código, sim; o shell usa a do usuário se vier vazia). */
   needsCwd: z.boolean(),
+  /** Não dá para criar ainda: o que falta (ex.: instalar o Codex). O formulário mostra e não deixa criar. */
+  missing: z.string().optional(),
 });
 export type UiPreset = z.infer<typeof UiPreset>;
 
@@ -304,6 +306,8 @@ export const UiParams = {
   'skills.avatar': z.strictObject({ owner: z.string().min(1).max(39) }),
   /** Encerra (se vivo) e tira o nó do canvas; as conversas ficam no disco. */
   'node.remove': z.strictObject({ node: NodeId }),
+  /** Tipos de agente de agora (um CLI instalado depois de abrir o app já aparece). */
+  'presets.list': z.strictObject({}),
   /** Liga/desliga dois nós (sem direção). Com conexões obrigatórias, só ligados conversam. */
   'connection.add': z.strictObject({ a: LayoutTarget, b: LayoutTarget }),
   'connection.remove': z.strictObject({ a: LayoutTarget, b: LayoutTarget }),

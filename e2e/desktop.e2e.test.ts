@@ -477,6 +477,18 @@ describe('janela do Regente', () => {
     await shot(page, 'h21-automacao');
   });
 
+  it('H22: o Codex está sempre na lista; sem ele instalado, o formulário diz como instalar e não cria', async () => {
+    const page = await launch(false, { PATH: process.env['SystemRoot'] ? join(process.env['SystemRoot'], 'System32') : '/usr/bin', APPDATA: join(tmpdir(), 'sem-npm') });
+    await page.click('button[aria-label="Novo terminal"]');
+    await page.locator('.place-capture').click({ position: { x: 300, y: 300 } });
+    await expect.poll(() => page.locator('#add-preset option').allTextContents()).toContain('Codex (OpenAI) — não instalado');
+    await page.selectOption('#add-preset', 'codex');
+    expect(await page.locator('#add-missing').innerText()).toContain('npm i -g @openai/codex');
+    expect(await page.isDisabled('#add-submit')).toBe(true);
+    expect(await page.locator('#add-cwd').count()).toBe(0);
+    await shot(page, 'h22-codex-ausente');
+  });
+
   it('canvas: ligar dois agentes, ver as mensagens da ligação e desligar', async () => {
     const page = await launch();
     await addNode(page, 'Líder', 'fakeagent');

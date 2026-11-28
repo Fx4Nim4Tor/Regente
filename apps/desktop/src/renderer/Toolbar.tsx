@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
+import type { UiPreset } from '@regente/protocol';
 import { Icon, type IconName } from './Icon.tsx';
 import { expectTerminal, setTerminalPlacement, useTerminalPlacement, type TerminalPlacement } from './placement-store.ts';
 import { session, useSession } from './session.ts';
@@ -97,12 +98,21 @@ function AddPopover({ placement, onClose }: { placement: TerminalPlacement; onCl
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const current = presets.find((p) => p.id === (preset || presets[0]?.id));
+  // A lista de agora: um CLI instalado com o app aberto (ex.: o Codex) já aparece.
+  const [fresh, setFresh] = useState<UiPreset[] | null>(null);
+  useEffect(() => {
+    session
+      .request('presets.list', {})
+      .then((r) => setFresh((r as { presets: UiPreset[] }).presets))
+      .catch(() => {});
+  }, []);
+  const list = fresh ?? presets;
+  const current = list.find((p) => p.id === (preset || list[0]?.id));
   const dir = cwd || wsFolder || defaultCwd;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!current) return;
+    if (!current || current.missing) return;
     const params: Record<string, string> = { preset: current.id, name: name.trim() };
     if (active) params['ws'] = active;
     if (current.needsCwd && dir.trim()) params['cwd'] = dir.trim();
@@ -138,14 +148,19 @@ function AddPopover({ placement, onClose }: { placement: TerminalPlacement; onCl
       <label>
         Tipo de agente
         <select id="add-preset" value={current?.id ?? ''} onChange={(e) => setPreset(e.target.value)}>
-          {presets.map((p) => (
+          {list.map((p) => (
             <option key={p.id} value={p.id}>
               {p.label}
             </option>
           ))}
         </select>
       </label>
-      {current?.needsCwd && (
+      {current?.missing && (
+        <p id="add-missing" className="add-missing" role="note">
+          {current.missing}
+        </p>
+      )}
+      {current?.needsCwd && !current.missing && (
         <label>
           Pasta de trabalho
           <span className="row">
@@ -176,7 +191,7 @@ function AddPopover({ placement, onClose }: { placement: TerminalPlacement; onCl
         <button type="button" onClick={onClose}>
           Cancelar
         </button>
-        <button type="submit" id="add-submit" className="primary" disabled={busy || !current}>
+        <button type="submit" id="add-submit" className="primary" disabled={busy || !current || !!current.missing}>
           Adicionar
         </button>
       </div>

@@ -83,7 +83,7 @@ describe('UiClient contra o daemon de verdade', () => {
     daemon.addFromPreset({ preset: 'fake', name: 'Dev' });
     const t = client();
     const s = await until(() => t.sessions[0]);
-    expect(s.hello.presets.map((p) => p.id)).toEqual(['shell', 'fake']);
+    expect(s.hello.presets.map((p) => p.id)).toEqual(['codex', 'shell', 'fake']);
     expect(s.state.nodes.map((n) => n.name)).toEqual(['Dev']);
     await until(() => t.notes.find((n) => n.method === 'pty.snapshot'));
     expect(t.statuses).toContain('open');
