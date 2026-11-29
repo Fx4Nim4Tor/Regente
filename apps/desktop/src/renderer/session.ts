@@ -83,6 +83,7 @@ declare global {
       craftEdit(hwnd: number, rect: { x: number; y: number; width: number; height: number }): Promise<boolean>;
       craftPark(hwnd: number): Promise<boolean>;
       craftCapture(hwnd: number): Promise<boolean>;
+      craftArm(): Promise<boolean>;
       onCraftEditEnd(cb: (hwnd: number) => void): () => void;
       pathForFile(file: File): string;
       openAttachment(ws: string, id: string, name: string): Promise<string>;
@@ -415,6 +416,9 @@ class Session {
         break;
       case 'craft': {
         const c = n.params.craft;
+        // H28: app abrindo (pelo botão, por um agente ou ao abrir o workspace): a janela dele
+        // nasce escondida em vez de aparecer maximizada no Windows.
+        if (c.starting && !this.#state.crafts.find((x) => x.id === c.id)?.starting) void window.regente?.craftArm?.().catch(() => {});
         const has = this.#state.crafts.some((x) => x.id === c.id);
         this.#set({ crafts: has ? this.#state.crafts.map((x) => (x.id === c.id ? c : x)) : [...this.#state.crafts, c] });
         break;
