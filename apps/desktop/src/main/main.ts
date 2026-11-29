@@ -132,12 +132,23 @@ function watchCraftDialogs(pid: number, hwnd: number): void {
         craftWatched.delete(hwnd);
         return;
       }
+      // O app às vezes recoloca o estilo dele (barra de tarefas, moldura): volta ao escondido.
+      if (await craftWindows.guard(hwnd)) craftLog(`janela ${hwnd}: estilo do app voltou (barra de tarefas/moldura); escondida de novo`);
       if (!win || win.isDestroyed()) return;
       const b = win.getBounds();
       const c = screen.dipToScreenPoint({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
       await craftWindows.dialogs(pid, hwnd, c.x, c.y);
     })().catch(() => {});
   }, 700);
+}
+/** Registro dos apps de criação na janela (H27), para diagnóstico. */
+function craftLog(line: string): void {
+  try {
+    appendFileSync(join(root, 'run', 'craft-window.log'), `${new Date().toISOString()} ${line}
+`);
+  } catch {
+    // sem registro
+  }
 }
 /** App sendo editado no lugar (H27): a janela dele está em cima do bloco. */
 let craftEditing: number | null = null;
@@ -650,12 +661,22 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('regente:craft-attach', async (e, pid: unknown, w: unknown, h: unknown) => {
       if (!fromApp(e) || process.platform !== 'win32' || typeof pid !== 'number' || pid <= 0) return null;
       const r = await craftWindows.attach(pid, Number(w), Number(h));
+      craftLog(`attach pid ${pid} ${w}x${h}: ${r ? `janela ${r.hwnd} ${JSON.stringify(r.info)}` : 'janela não encontrada'}`);
       if (!r) return null;
       const id = `window:${r.hwnd}:0`;
       // A próxima captura pedida pela página é esta janela (setDisplayMediaRequestHandler).
-      const sources = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } });
-      const source = sources.find((s) => s.id === id);
-      if (!source) return null;
+      // A lista de janelas do Windows às vezes demora a incluir a janela recém-escondida.
+      let sources: Electron.DesktopCapturerSource[] = [];
+      let source: Electron.DesktopCapturerSource | undefined;
+      for (let i = 0; i < 10 && !source; i++) {
+        if (i) await new Promise((res) => setTimeout(res, 500));
+        sources = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } });
+        source = sources.find((s) => s.id === id);
+      }
+      if (!source) {
+        craftLog(`janela ${r.hwnd} fora da lista de captura (${sources.length} janelas)`);
+        return null;
+      }
       craftCapture = { source, at: Date.now() };
       watchCraftDialogs(pid, r.hwnd);
       return { hwnd: r.hwnd, sourceId: id, width: r.info.cw, height: r.info.ch };
@@ -975,7 +996,12 @@ if (!app.requestSingleInstanceLock()) {
   // Encerra o daemon que esta janela lançou (e os agentes dele) antes de sair.
   let stopped = false;
   // E os aparelhos Android em uso, salvando o estado (só espera o emulador aceitar o pedido).
-  app.on('will-quit', () => craftWindows.close());
+  // Sair do Regente fecha os apps de criação (o daemon também fecha; aqui é a garantia, caso ele
+  // não chegue a tempo ou nem tenha sido aberto por esta janela).
+  app.on('will-quit', () => {
+    craftWindows.killAll();
+    craftWindows.close();
+  });
   app.on('before-quit', (e) => {
     quitting = true;
     if (stopped) return;

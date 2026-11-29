@@ -1942,6 +1942,9 @@ ${SKILL_BODY}`;
       this.#saveNow();
     }
     this.#stopping = true;
+    // Os apps de criação abertos fecham antes de tudo (H27: o daemon pode ser encerrado à força
+    // logo depois, se o resto demorar).
+    this.crafts.shutdown();
     // O que estava na lixeira não volta depois de fechar: apaga de vez.
     for (const e of this.#trash.values()) this.#purge(e);
     this.#trash.clear();
@@ -1949,8 +1952,6 @@ ${SKILL_BODY}`;
     await this.shareHost.close();
     await this.#ui?.close();
     await this.#server?.close();
-    // Os apps de criação abertos fecham junto (H25).
-    this.crafts.shutdown();
     await this.manager.shutdown();
     // Só apaga o daemon.json se ainda for o deste processo.
     try {

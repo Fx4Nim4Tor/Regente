@@ -34,6 +34,14 @@ const log = (s: string) => {
 function app(args: string[]): void {
   const port = Number(args[args.indexOf('--control') + 1]);
   log(`app ${process.pid} ${args.join(' ')}`);
+  // Testes de queda (H27): cai como um pânico do Rust depois de tantos ms.
+  const crash = Number(process.env['FAKE_CRAFT_CRASH_MS'] ?? 0);
+  if (crash > 0) {
+    setTimeout(() => {
+      process.stderr.write("thread 'main' (1) panicked at renderer.rs:1033:17:\nFailed to create staging buffer for index data.\n");
+      process.exit(101);
+    }, crash);
+  }
   const server = createServer((s) => s.on('error', () => {}).end('ok\n'));
   // Como o app de verdade, demora um pouco para abrir o canal.
   setTimeout(() => server.listen(port, '127.0.0.1'), 300);

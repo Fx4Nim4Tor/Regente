@@ -218,3 +218,42 @@ describe('argumentos do regente craft (H25)', () => {
     expect(() => craftParams(['solto'])).toThrow(/key=value/);
   });
 });
+
+describe('app de criação que cai (H27)', () => {
+  it('caiu sozinho: reabre até 3 vezes em 10 minutos; depois mostra a causa; Fechar não é erro', async () => {
+    const craft = await installAndPlace();
+    await daemon.crafts.open(craft.id);
+    const first = daemon.crafts.ui(craft.id)!.pid;
+    expect(first).toBeGreaterThan(0);
+    // Fechar pelo Regente: sem erro e sem reabrir.
+    daemon.crafts.close(craft.id);
+    await expect.poll(() => daemon.crafts.ui(craft.id)?.running, { timeout: 10_000 }).toBe(false);
+    expect(daemon.crafts.ui(craft.id)?.error).toBeNull();
+    // Agora o app cai sozinho logo depois de abrir.
+    process.env['FAKE_CRAFT_CRASH_MS'] = '1500';
+    try {
+      await daemon.crafts.open(craft.id);
+      const pids = new Set<number>();
+      await expect
+        .poll(
+          () => {
+            const u = daemon.crafts.ui(craft.id)!;
+            if (u.pid) pids.add(u.pid);
+            return u.error;
+          },
+          { timeout: 40_000, interval: 100 },
+        )
+        .toMatch(/fechou com erro \(código 101\): Failed to create staging buffer/);
+      // A primeira abertura e as 3 reaberturas.
+      expect(pids.size).toBe(4);
+      expect(daemon.crafts.ui(craft.id)?.running).toBe(false);
+      // Queda da placa de vídeo: a instalação passa ao desenho seguro, e as reaberturas usam.
+      expect(daemon.crafts.installer.settings('filmcraft')).toMatchObject({ safeGraphics: true });
+      const launches = readFileSync(log, 'utf8').split(/\r?\n/).filter((l) => l.startsWith('app '));
+      expect(launches.at(-1)).toMatch(/^app \d+ --graphics software --control \d+/);
+      expect(launches.filter((l) => l.includes('--graphics software'))).toHaveLength(3);
+    } finally {
+      delete process.env['FAKE_CRAFT_CRASH_MS'];
+    }
+  });
+});

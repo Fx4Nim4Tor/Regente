@@ -72,6 +72,20 @@ export class CraftInstaller {
   }
 
   /** Tira o app do computador. */
+  /** Ajustes do Regente para o app instalado (H27): `safeGraphics` liga o desenho seguro. */
+  settings(app: CraftApp): { safeGraphics?: boolean; reason?: string } {
+    try {
+      return JSON.parse(readFileSync(join(this.#appDir(app), 'regente.json'), 'utf8')) as { safeGraphics?: boolean; reason?: string };
+    } catch {
+      return {};
+    }
+  }
+
+  saveSettings(app: CraftApp, s: { safeGraphics?: boolean; reason?: string }): void {
+    mkdirSync(this.#appDir(app), { recursive: true });
+    writeFileSync(join(this.#appDir(app), 'regente.json'), JSON.stringify({ ...this.settings(app), ...s }, null, 1) + '\n');
+  }
+
   uninstall(app: CraftApp): void {
     rmSync(this.#appDir(app), { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
   }

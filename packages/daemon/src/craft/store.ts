@@ -4,7 +4,7 @@
  * app pelo MCP do Regente (`regente mcp`), que pede ao daemon o `CraftInfo` de cada um.
  */
 import { spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import { newId, type CraftInfo, type UiCraft, type UiCraftCatalogEntry } from '@regente/protocol';
 import { CRAFT, CRAFT_APPS, type CraftApp } from './catalog.ts';
@@ -37,6 +37,9 @@ export class CraftError extends Error {}
 
 const direct: CraftCommand = (exe) => ({ command: exe, args: [] });
 
+/** Queda causada pela placa de vídeo (o desenho do app: egui-wgpu, wgpu, DirectX). */
+export const GPU_CRASH = /staging buffer|egui.wgpu|wgpu|device (was )?lost|DXGI|D3D12|surface/i;
+
 export class CraftStore {
   readonly #items = new Map<string, CraftItem>();
   readonly #errors = new Map<string, string | null>();
@@ -57,12 +60,38 @@ export class CraftStore {
       new CraftRunner(join(o.root, 'run'), {
         spawn: (exe, args, so) => {
           const c = this.#command(exe);
-          return spawn(c.command, [...c.args, ...args], { cwd: so.cwd, env: so.env, stdio: 'ignore', windowsHide: false });
+          // A saída do app vai para um arquivo (um "pânico" do app aparece lá; o bloco mostra a causa).
+          let out: number | 'ignore' = 'ignore';
+          try {
+            if (so.log) out = openSync(so.log, 'a');
+          } catch {
+            // sem registro
+          }
+          try {
+            return spawn(c.command, [...c.args, ...args], { cwd: so.cwd, env: so.env, stdio: ['ignore', out, out], windowsHide: false });
+          } finally {
+            if (typeof out === 'number') closeSync(out);
+          }
         },
       });
     for (const app of CRAFT_APPS) this.#catalog.set(app, { latest: null, progress: null, error: null });
     this.runner.onChange((e) => {
       if (!this.#items.has(e.id)) return;
+      // Caiu sozinho: reabre (até 3 vezes em 10 minutos; o app tem o diário de recuperação). Se foi
+      // a placa de vídeo, passa a desenhar sem ela daqui em diante (desenho seguro).
+      const item = this.#items.get(e.id)!;
+      if (e.crashed && GPU_CRASH.test(e.error ?? '') && !this.installer.settings(item.app).safeGraphics) {
+        try {
+          this.installer.saveSettings(item.app, { safeGraphics: true, reason: (e.error ?? '').slice(0, 300) });
+        } catch {
+          // sem gravar: tenta de novo na próxima queda
+        }
+      }
+      if (e.crashed && this.#mayRestart(e.id)) {
+        this.#errors.set(e.id, null);
+        void this.open(e.id).catch(() => {});
+        return;
+      }
       this.#errors.set(e.id, e.error);
       this.#emit({ type: 'craft', craft: this.ui(e.id)! });
     });
@@ -226,6 +255,17 @@ export class CraftStore {
   }
 
   /** Abre o app (ou devolve o já aberto) e espera o canal de controle. */
+  readonly #restarts = new Map<string, number[]>();
+
+  #mayRestart(id: string): boolean {
+    const now = Date.now();
+    const recent = (this.#restarts.get(id) ?? []).filter((t) => now - t < 10 * 60_000);
+    if (recent.length >= 3) return false;
+    recent.push(now);
+    this.#restarts.set(id, recent);
+    return true;
+  }
+
   async open(id: string): Promise<UiCraft> {
     const c = this.#items.get(id);
     if (!c) throw new CraftError(`app inexistente: ${id}`);
@@ -233,7 +273,8 @@ export class CraftStore {
     if (!inst) throw new CraftError(`o ${CRAFT[c.app].title} não está instalado (botão Criação na barra)`);
     const root = this.#o.folderOf(c.ws);
     mkdirSync(root, { recursive: true });
-    await this.runner.open(id, c.app, { dir: inst.dir, root, files: c.project ? [c.project] : [] });
+    const safe = this.installer.settings(c.app).safeGraphics === true;
+    await this.runner.open(id, c.app, { dir: inst.dir, root, files: c.project ? [c.project] : [], extraArgs: safe ? CRAFT[c.app].safeArgs : [] });
     return this.ui(id)!;
   }
 

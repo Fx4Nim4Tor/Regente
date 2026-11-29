@@ -29,6 +29,11 @@ export interface CraftDef {
   env: (token: string) => Record<string, string>;
   /** Argumentos do MCP da CLI ligado ao app aberto. */
   mcpArgs: (o: { port: number; tokenFile: string }) => string[];
+  /**
+   * Desenho seguro (H27): sem a placa de vídeo para desenhar a tela. Usado depois que o app cai com
+   * erro da placa (ex.: FilmCraft com Intel UHD e driver antigo: "Failed to create staging buffer").
+   */
+  safeArgs: string[];
   /** Arquivo de projeto. */
   project: { ext: string; label: string };
 }
@@ -45,6 +50,7 @@ export const CRAFT: Record<CraftApp, CraftDef> = {
     launchArgs: ({ port, files }) => ['--control', String(port), ...files],
     env: (token) => ({ FILMCRAFT_CONTROL_TOKEN: token }),
     mcpArgs: ({ port }) => ['mcp', '--bridge', `127.0.0.1:${port}`],
+    safeArgs: ['--graphics', 'software'],
     project: { ext: 'fcproj', label: 'Projeto do FilmCraft' },
   },
   photocraft: {
@@ -69,6 +75,7 @@ export const CRAFT: Record<CraftApp, CraftDef> = {
     ],
     env: () => ({}),
     mcpArgs: ({ port, tokenFile }) => ['mcp', '--bridge', `127.0.0.1:${port}`, '--control-token-file', tokenFile],
+    safeArgs: ['--safe-gpu'],
     project: { ext: 'pcraft', label: 'Documento do PhotoCraft' },
   },
 };

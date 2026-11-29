@@ -12,7 +12,7 @@
  *
  * O ajudante é um PowerShell com um trecho C# (user32): fica aberto e recebe um comando por linha.
  */
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -24,6 +24,10 @@ const SCRIPT = String.raw`$ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+
+[ComImport, Guid("56FDF342-FD6D-11d0-958A-006097C9A090"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface ITaskbarList { void HrInit(); void AddTab(IntPtr h); void DeleteTab(IntPtr h); void ActivateTab(IntPtr h); void SetActiveAlt(IntPtr h); }
+[ComImport, Guid("56FDF344-FD6D-11d0-958A-006097C9A090")] public class TaskbarList {}
 
 public static class RegWin {
   public delegate bool EnumProc(IntPtr h, IntPtr l);
@@ -43,6 +47,7 @@ public static class RegWin {
   [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
   [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
   [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr h, uint f);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
@@ -81,15 +86,39 @@ public static class RegWin {
     SetWindowPos(h, IntPtr.Zero, 0, 0, cw + fw, ch + fh, 0x0002 | 0x0004 | 0x0010);
   }
 
+  const int FRAME = 0x00C00000 | 0x00040000 | 0x00020000 | 0x00010000 | 0x00080000;
+  static ITaskbarList bar;
+
+  // Tira o botão da barra de tarefas (mesmo que o app recoloque o estilo por um instante).
+  static void NoTab(IntPtr h) {
+    try {
+      if (bar == null) { bar = (ITaskbarList)new TaskbarList(); bar.HrInit(); }
+      bar.DeleteTab(h);
+    } catch { }
+  }
+
+  // Estilo escondido: sem moldura, janela de ferramenta (sem barra de tarefas nem Alt+Tab).
+  // Devolve true se precisou corrigir (o app tinha recolocado o estilo dele).
+  public static bool Guard(IntPtr h) {
+    // Minimizada ou maximizada pelos botões do próprio app: volta ao tamanho do bloco, sem ativar.
+    bool moved = false;
+    if (IsIconic(h) || IsZoomed(h)) { ShowWindow(h, 4); moved = true; }
+    int st = GetWindowLong(h, -16), ex = GetWindowLong(h, -20);
+    bool bad = moved || (st & FRAME) != 0 || (ex & 0x80) == 0 || (ex & 0x40000) != 0 || (ex & 0x200) != 0;
+    if (bad) {
+      SetWindowLong(h, -16, st & ~FRAME);
+      SetWindowLong(h, -20, (ex | 0x80) & ~0x40000 & ~0x200);
+      SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020);
+    }
+    NoTab(h);
+    return bad;
+  }
+
   // Sem moldura do Windows (o vídeo e a janela por cima do bloco têm só a área do app), sem barra
   // de tarefas e sem Alt+Tab; fora das telas.
   public static void Hide(IntPtr h, int cw, int ch) {
     if (IsZoomed(h)) ShowWindow(h, 4);
-    int st = GetWindowLong(h, -16);
-    SetWindowLong(h, -16, st & ~(0x00C00000 | 0x00040000 | 0x00020000 | 0x00010000 | 0x00080000));
-    int ex = GetWindowLong(h, -20);
-    SetWindowLong(h, -20, (ex | 0x80) & ~0x40000 & ~0x200);
-    SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020);
+    Guard(h);
     Size(h, cw, ch);
     Park(h);
   }
@@ -114,6 +143,7 @@ public static class RegWin {
     BringWindowToTop(h);
     bool ok = SetForegroundWindow(h);
     if (attached) AttachThreadInput(b, a, false);
+    Guard(h);
     return ok;
   }
 
@@ -150,7 +180,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'find' { $f = [RegWin]::Find([uint32]$a[1]); [Console]::Out.WriteLine("{""hwnd"":$([long]$f)}") }
       'info' { [Console]::Out.WriteLine([RegWin]::Info($h)) }
       'hide' { [RegWin]::Hide($h, [int]$a[2], [int]$a[3]); [Console]::Out.WriteLine([RegWin]::Info($h)) }
-      'park' { [RegWin]::Park($h); [Console]::Out.WriteLine('{"ok":true}') }
+      'park' { [RegWin]::Park($h); [RegWin]::Guard($h) | Out-Null; [Console]::Out.WriteLine('{"ok":true}') }
+      'guard' { $f = [RegWin]::Guard($h); [Console]::Out.WriteLine("{""fixed"":$($f.ToString().ToLower())}") }
       'edit' { $ok = [RegWin]::Edit($h, [int]$a[2], [int]$a[3], [IntPtr][long]$a[4]); [Console]::Out.WriteLine("{""ok"":$($ok.ToString().ToLower())}") }
       'size' { [RegWin]::Size($h, [int]$a[2], [int]$a[3]); [Console]::Out.WriteLine([RegWin]::Info($h)) }
       'dialogs' { [Console]::Out.WriteLine("{""moved"":$([RegWin]::Dialogs([uint32]$a[1], [IntPtr][long]$a[2], [int]$a[3], [int]$a[4]))}") }
@@ -176,6 +207,8 @@ export class CraftWindows {
   #child: ChildProcess | null = null;
   #ready: Promise<void> | null = null;
   readonly #waiting: Array<(line: string) => void> = [];
+  /** Processos dos apps escondidos por esta janela (fecham junto ao sair). */
+  readonly #pids = new Set<number>();
 
   constructor(runDir: string) {
     this.#dir = runDir;
@@ -221,6 +254,7 @@ export class CraftWindows {
       if (!hwnd) await new Promise((r) => setTimeout(r, 250));
     }
     if (!hwnd) return null;
+    this.#pids.add(Math.trunc(pid));
     const info = (await this.#ask(`hide ${hwnd} ${Math.max(CRAFT_MIN_PX.w, Math.round(w))} ${Math.max(CRAFT_MIN_PX.h, Math.round(h))}`)) as unknown as CraftWindowInfo;
     return { hwnd, info };
   }
@@ -243,13 +277,43 @@ export class CraftWindows {
     return (await this.#ask(`edit ${Math.trunc(hwnd)} ${Math.round(x)} ${Math.round(y)} ${Math.trunc(owner)}`))['ok'] === true;
   }
 
+  /** Confere e corrige o estilo escondido (o app às vezes recoloca o dele); true se corrigiu. */
+  async guard(hwnd: number): Promise<boolean> {
+    return (await this.#ask(`guard ${Math.trunc(hwnd)}`))['fixed'] === true;
+  }
+
   /** Volta para fora das telas (o bloco mostra o vídeo de novo). */
   async park(hwnd: number): Promise<void> {
     await this.#ask(`park ${Math.trunc(hwnd)}`);
   }
 
+  /** Fecha (à força, na hora) os apps de criação que esta janela escondeu e ainda estão abertos. */
+  killAll(): void {
+    for (const pid of this.#pids) {
+      try {
+        process.kill(pid, 0);
+      } catch {
+        continue;
+      }
+      killCraftProcess(pid);
+    }
+    this.#pids.clear();
+  }
+
   close(): void {
     this.#child?.kill();
     this.#child = null;
+  }
+}
+
+/** Fecha à força um app de criação pelo processo, só se ele ainda for um (filmcraft/photocraft.exe). */
+export function killCraftProcess(pid: number): boolean {
+  try {
+    const row = execFileSync('tasklist', ['/fi', `PID eq ${Math.trunc(pid)}`, '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+    if (!/"(filmcraft|photocraft)\.exe"/i.test(row)) return false;
+    execFileSync('taskkill', ['/pid', String(Math.trunc(pid)), '/t', '/f'], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
+    return true;
+  } catch {
+    return false;
   }
 }
