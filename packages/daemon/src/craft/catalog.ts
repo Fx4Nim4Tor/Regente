@@ -13,6 +13,13 @@ import { CraftApp } from '@regente/protocol';
 export { CraftApp };
 export const CRAFT_APPS = CraftApp.options;
 
+/** Um jeito de o app desenhar a tela: argumentos e variáveis de ambiente a mais. */
+export interface GraphicsMode {
+  name: string;
+  args: string[];
+  env: Record<string, string>;
+}
+
 export interface CraftDef {
   app: CraftApp;
   title: string;
@@ -30,10 +37,13 @@ export interface CraftDef {
   /** Argumentos do MCP da CLI ligado ao app aberto. */
   mcpArgs: (o: { port: number; tokenFile: string }) => string[];
   /**
-   * Desenho seguro (H27): sem a placa de vídeo para desenhar a tela. Usado depois que o app cai com
-   * erro da placa (ex.: FilmCraft com Intel UHD e driver antigo: "Failed to create staging buffer").
+   * Modos de desenho da tela, do preferido ao mais seguro (H28). O app abre no primeiro; se cair
+   * com erro da placa de vídeo (ou fechar ao abrir), a instalação desce um degrau e fica nele.
+   * Medido num notebook Intel UHD (driver antigo), FilmCraft: DX12 cai ("Failed to create staging
+   * buffer"), Vulkan cai ao abrir, OpenGL é estável e usa 20% do processador; o desenho pelo
+   * processador ("software") usava 85% e deixava o app travado.
    */
-  safeArgs: string[];
+  graphics: GraphicsMode[];
   /** Arquivo de projeto. */
   project: { ext: string; label: string };
 }
@@ -50,7 +60,14 @@ export const CRAFT: Record<CraftApp, CraftDef> = {
     launchArgs: ({ port, files }) => ['--control', String(port), ...files],
     env: (token) => ({ FILMCRAFT_CONTROL_TOKEN: token }),
     mcpArgs: ({ port }) => ['mcp', '--bridge', `127.0.0.1:${port}`],
-    safeArgs: ['--graphics', 'software'],
+    graphics: [
+      // OpenGL pela placa (o FilmCraft respeita WGPU_BACKEND e não troca de modo sozinho).
+      { name: 'gl', args: [], env: { WGPU_BACKEND: 'gl' } },
+      // O que o próprio FilmCraft escolher (DX12 numa placa boa; ele tem a escada dele).
+      { name: 'auto', args: [], env: {} },
+      // Pelo processador: nunca cai, mas é lento.
+      { name: 'software', args: ['--graphics', 'software'], env: {} },
+    ],
     project: { ext: 'fcproj', label: 'Projeto do FilmCraft' },
   },
   photocraft: {
@@ -75,7 +92,10 @@ export const CRAFT: Record<CraftApp, CraftDef> = {
     ],
     env: () => ({}),
     mcpArgs: ({ port, tokenFile }) => ['mcp', '--bridge', `127.0.0.1:${port}`, '--control-token-file', tokenFile],
-    safeArgs: ['--safe-gpu'],
+    graphics: [
+      { name: 'auto', args: [], env: {} },
+      { name: 'safe', args: ['--safe-gpu'], env: {} },
+    ],
     project: { ext: 'pcraft', label: 'Documento do PhotoCraft' },
   },
 };

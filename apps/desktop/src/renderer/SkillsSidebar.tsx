@@ -44,7 +44,7 @@ export function OwnerAvatar({ owner, size, fallback }: { owner: string | undefin
 
 /** "Instalar ▾": escolhe em que agentes a skill fica (marcados = instalada). */
 export function InstallMenu({ skill, compactButton = false }: { skill: UiSkill; compactButton?: boolean }) {
-  const { nodes, active } = useSession();
+  const { nodes, active } = useSession('nodes', 'active');
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
   const agents = skillAgents(nodes, active);
@@ -92,7 +92,7 @@ export function InstallMenu({ skill, compactButton = false }: { skill: UiSkill; 
 }
 
 function SkillItem({ skill, selected }: { skill: UiSkill; selected: boolean }) {
-  const { nodes } = useSession();
+  const { nodes } = useSession('nodes');
   const using = nodes.filter((n) => n.skills?.includes(skill.id));
   return (
     <li>
@@ -193,7 +193,7 @@ function RepoItem({ hit }: { hit: UiRepoHit }) {
 
 export function SkillsSidebar() {
   const { open, selected, catalog } = useSkills();
-  const { nodes } = useSession();
+  const { nodes } = useSession('nodes');
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<UiRepoHit[] | null>(null);
   const [searching, setSearching] = useState(false);

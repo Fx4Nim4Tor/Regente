@@ -247,13 +247,27 @@ describe('app de criação que cai (H27)', () => {
       // A primeira abertura e as 3 reaberturas.
       expect(pids.size).toBe(4);
       expect(daemon.crafts.ui(craft.id)?.running).toBe(false);
-      // Queda da placa de vídeo: a instalação passa ao desenho seguro, e as reaberturas usam.
-      expect(daemon.crafts.installer.settings('filmcraft')).toMatchObject({ safeGraphics: true });
-      const launches = readFileSync(log, 'utf8').split(/\r?\n/).filter((l) => l.startsWith('app '));
-      expect(launches.at(-1)).toMatch(/^app \d+ --graphics software --control \d+/);
-      expect(launches.filter((l) => l.includes('--graphics software'))).toHaveLength(3);
+      // Queda da placa de vídeo (H28): cada queda desce um degrau na escada de modos de desenho
+      // (OpenGL → o do próprio app → processador) e fica no último.
+      expect(daemon.crafts.installer.settings('filmcraft')).toMatchObject({ graphics: 'software' });
+      const launches = readFileSync(log, 'utf8').split(/\r?\n/).filter((l) => l.startsWith('app ')).slice(-4);
+      expect(launches[0]).toMatch(/^app \d+ --control \d+.*\[WGPU_BACKEND=gl\]$/);
+      expect(launches[1]).toMatch(/^app \d+ --control \d+$/);
+      expect(launches[2]).toMatch(/^app \d+ --graphics software --control \d+/);
+      expect(launches[3]).toMatch(/^app \d+ --graphics software --control \d+/);
     } finally {
       delete process.env['FAKE_CRAFT_CRASH_MS'];
     }
+  });
+
+  it('instalação no desenho seguro antigo (H27) volta a tentar o OpenGL', async () => {
+    const craft = await installAndPlace();
+    daemon.crafts.installer.saveSettings('filmcraft', { safeGraphics: true });
+    expect(daemon.crafts.graphicsMode('filmcraft').name).toBe('gl');
+    await daemon.crafts.open(craft.id);
+    const launches = readFileSync(log, 'utf8').split(/\r?\n/).filter((l) => l.startsWith('app '));
+    expect(launches.at(-1)).toMatch(/\[WGPU_BACKEND=gl\]$/);
+    daemon.crafts.close(craft.id);
+    await expect.poll(() => daemon.crafts.ui(craft.id)?.running, { timeout: 10_000 }).toBe(false);
   });
 });

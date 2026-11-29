@@ -99,7 +99,10 @@ public static class RegWin {
 
   // Estilo escondido: sem moldura, janela de ferramenta (sem barra de tarefas nem Alt+Tab).
   // Devolve true se precisou corrigir (o app tinha recolocado o estilo dele).
-  public static bool Guard(IntPtr h) {
+  public static bool Guard(IntPtr h) { return Guard(h, true); }
+  // tab: também tira o botão da barra mesmo com o estilo certo (custa uma chamada ao Explorer;
+  // o vigia faz isso só de vez em quando, para o caso de o app ter trocado o estilo e voltado).
+  public static bool Guard(IntPtr h, bool tab) {
     // Minimizada ou maximizada pelos botões do próprio app: volta ao tamanho do bloco, sem ativar.
     bool moved = false;
     if (IsIconic(h) || IsZoomed(h)) { ShowWindow(h, 4); moved = true; }
@@ -110,7 +113,7 @@ public static class RegWin {
       SetWindowLong(h, -20, (ex | 0x80) & ~0x40000 & ~0x200);
       SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020);
     }
-    NoTab(h);
+    if (bad || tab) NoTab(h);
     return bad;
   }
 
@@ -184,6 +187,15 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'guard' { $f = [RegWin]::Guard($h); [Console]::Out.WriteLine("{""fixed"":$($f.ToString().ToLower())}") }
       'edit' { $ok = [RegWin]::Edit($h, [int]$a[2], [int]$a[3], [IntPtr][long]$a[4]); [Console]::Out.WriteLine("{""ok"":$($ok.ToString().ToLower())}") }
       'size' { [RegWin]::Size($h, [int]$a[2], [int]$a[3]); [Console]::Out.WriteLine([RegWin]::Info($h)) }
+      'tick' {
+        # Vigia numa ida e volta: tick <hwnd> <pid> <cx> <cy> <tab 0|1>
+        if (-not [RegWin]::IsWindow($h)) { [Console]::Out.WriteLine('{"alive":false}') }
+        else {
+          $f = [RegWin]::Guard($h, $a[5] -eq '1')
+          $m = [RegWin]::Dialogs([uint32]$a[2], $h, [int]$a[3], [int]$a[4])
+          [Console]::Out.WriteLine("{""alive"":true,""fixed"":$($f.ToString().ToLower()),""moved"":$m}")
+        }
+      }
       'dialogs' { [Console]::Out.WriteLine("{""moved"":$([RegWin]::Dialogs([uint32]$a[1], [IntPtr][long]$a[2], [int]$a[3], [int]$a[4]))}") }
       default { [Console]::Out.WriteLine('{"error":"comando desconhecido"}') }
     }
@@ -266,6 +278,15 @@ export class CraftWindows {
   /** Diálogos do app fora das telas vão para o centro dado (pixels de tela); devolve quantos moveu. */
   async dialogs(pid: number, hwnd: number, cx: number, cy: number): Promise<number> {
     return Number((await this.#ask(`dialogs ${Math.trunc(pid)} ${Math.trunc(hwnd)} ${Math.round(cx)} ${Math.round(cy)}`))['moved'] ?? 0);
+  }
+
+  /**
+   * O vigia numa só ida e volta: confere a janela, corrige o estilo e traz os diálogos fora das
+   * telas para (cx, cy). `tab`: tira o botão da barra mesmo sem nada errado (só de vez em quando).
+   */
+  async tick(hwnd: number, pid: number, cx: number, cy: number, tab: boolean): Promise<{ alive: boolean; fixed: boolean; moved: number }> {
+    const r = await this.#ask(`tick ${Math.trunc(hwnd)} ${Math.trunc(pid)} ${Math.round(cx)} ${Math.round(cy)} ${tab ? 1 : 0}`);
+    return { alive: r['alive'] === true, fixed: r['fixed'] === true, moved: Number(r['moved'] ?? 0) };
   }
 
   async alive(hwnd: number): Promise<boolean> {

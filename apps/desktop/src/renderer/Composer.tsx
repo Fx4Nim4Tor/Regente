@@ -21,11 +21,16 @@ const NBSP = String.fromCharCode(0xa0);
 
 export function Composer() {
   const target = useComposer();
+  // H28: sem compositor aberto, nada acompanha os nós nem o canvas.
+  return target ? <OpenComposer target={target} /> : null;
+}
+
+function OpenComposer({ target }: { target: string }) {
   const nodes = useNodes<TermFlowNode>();
   const { x, y, zoom } = useViewport();
   const flow = nodes.find((n) => n.id === target);
   // Terminal de outro workspace (escondido): o rascunho fica guardado até voltar a ele.
-  if (!target || !flow || flow.hidden) return null;
+  if (!flow || flow.hidden) return null;
   const w = (flow.width ?? NODE_W) * zoom;
   const left = x + flow.position.x * zoom;
   const bottom = y + (flow.position.y + (flow.height ?? NODE_H) - FOOT_H) * zoom;
@@ -38,7 +43,7 @@ export function Composer() {
 }
 
 function ComposerCard({ node, name }: { node: string; name: string }) {
-  const { nodes, connections } = useSession();
+  const { nodes, connections } = useSession('nodes', 'connections');
   const editor = useRef<HTMLDivElement>(null);
   const [empty, setEmpty] = useState(true);
   const [menu, setMenu] = useState<{ items: MentionCandidate[]; index: number } | null>(null);

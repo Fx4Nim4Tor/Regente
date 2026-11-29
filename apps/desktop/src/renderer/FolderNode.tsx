@@ -35,7 +35,8 @@ export function FolderNode({ data, selected }: NodeProps<FolderFlowNode>) {
         .then((list) => alive && setFiles(list))
         .catch(() => alive && setFiles(null));
     load();
-    const t = setInterval(load, REFRESH_MS);
+    // H28: só com a janela à vista (mudanças feitas pelo Regente avisam na hora, por FOLDER_CHANGED).
+    const t = setInterval(() => document.visibilityState === 'visible' && load(), REFRESH_MS);
     const changed = (e: Event) => {
       if ((e as CustomEvent<string>).detail === f.path) load();
     };

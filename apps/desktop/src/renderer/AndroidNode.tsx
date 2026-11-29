@@ -242,7 +242,7 @@ const KEYS: Record<string, string> = {
 
 export function AndroidNode({ data, selected, width, height }: NodeProps<PortalFlowNode>) {
   const p = data.portal;
-  const { workspaces } = useSession();
+  const { workspaces } = useSession('workspaces');
   const remote = workspaces.find((w) => w.id === p.ws)?.remote;
   const [status, setStatus] = useState<Status>(p.avd ? { kind: 'booting' } : { kind: 'pick' });
   const [avds, setAvds] = useState<AvdEntry[] | null>(null);

@@ -15,7 +15,7 @@ export function Toolbar() {
   const placing = useTerminalPlacement();
   const drawing = isDrawTool(current);
   const [crafting, setCrafting] = useState(false);
-  const { workspaces, active } = useSession();
+  const { workspaces, active } = useSession('workspaces', 'active');
   // No workspace de outra pessoa em que você só vê, só "selecionar" (C6).
   const readOnly = workspaces.find((w) => w.id === active)?.remote?.role === 'view';
 
@@ -84,7 +84,7 @@ export function Toolbar() {
 }
 
 function AddPopover({ placement, onClose }: { placement: TerminalPlacement; onClose: () => void }) {
-  const { presets, defaultCwd, workspaces, active } = useSession();
+  const { presets, defaultCwd, workspaces, active } = useSession('presets', 'defaultCwd', 'workspaces', 'active');
   // Pasta sugerida: a do projeto do workspace aberto (num andar, o worktree dele).
   const wsFolder = workspaces.find((w) => w.id === active)?.folder;
   const remoteHost = workspaces.find((w) => w.id === active)?.remote?.host;

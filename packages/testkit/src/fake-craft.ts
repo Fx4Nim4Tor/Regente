@@ -33,7 +33,7 @@ const log = (s: string) => {
 
 function app(args: string[]): void {
   const port = Number(args[args.indexOf('--control') + 1]);
-  log(`app ${process.pid} ${args.join(' ')}`);
+  log(`app ${process.pid} ${args.join(' ')}${process.env['WGPU_BACKEND'] ? ` [WGPU_BACKEND=${process.env['WGPU_BACKEND']}]` : ''}`);
   // Testes de queda (H27): cai como um pânico do Rust depois de tantos ms.
   const crash = Number(process.env['FAKE_CRAFT_CRASH_MS'] ?? 0);
   if (crash > 0) {

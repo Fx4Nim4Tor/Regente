@@ -25,6 +25,16 @@ export interface CraftInstall {
   installedAt: string;
 }
 
+/** `regente.json` da instalação. */
+export interface CraftSettings {
+  /** Modo de desenho atual (H28). */
+  graphics?: string;
+  /** Antigo (H27): desenho pelo processador ligado. */
+  safeGraphics?: boolean;
+  /** Por que desceu de modo (a mensagem da queda). */
+  reason?: string;
+}
+
 export interface InstallerOptions {
   /** Raiz do Regente (os apps ficam em `<raiz>/apps`). */
   root: string;
@@ -71,21 +81,24 @@ export class CraftInstaller {
     return { readme: readmeText(readme), notes: releaseNotes(page) };
   }
 
-  /** Tira o app do computador. */
-  /** Ajustes do Regente para o app instalado (H27): `safeGraphics` liga o desenho seguro. */
-  settings(app: CraftApp): { safeGraphics?: boolean; reason?: string } {
+  /**
+   * Ajustes do Regente para o app instalado: `graphics` é o modo de desenho atual (H28, o nome de
+   * um degrau de `CRAFT[app].graphics`); `safeGraphics` é o antigo (H27), lido só para migrar.
+   */
+  settings(app: CraftApp): CraftSettings {
     try {
-      return JSON.parse(readFileSync(join(this.#appDir(app), 'regente.json'), 'utf8')) as { safeGraphics?: boolean; reason?: string };
+      return JSON.parse(readFileSync(join(this.#appDir(app), 'regente.json'), 'utf8')) as CraftSettings;
     } catch {
       return {};
     }
   }
 
-  saveSettings(app: CraftApp, s: { safeGraphics?: boolean; reason?: string }): void {
+  saveSettings(app: CraftApp, s: CraftSettings): void {
     mkdirSync(this.#appDir(app), { recursive: true });
     writeFileSync(join(this.#appDir(app), 'regente.json'), JSON.stringify({ ...this.settings(app), ...s }, null, 1) + '\n');
   }
 
+  /** Tira o app do computador. */
   uninstall(app: CraftApp): void {
     rmSync(this.#appDir(app), { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
   }

@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('regente', {
   craftSize: (hwnd: number, width: number, height: number): Promise<{ width: number; height: number; alive: boolean } | null> => ipcRenderer.invoke('regente:craft-size', hwnd, width, height),
   craftEdit: (hwnd: number, rect: { x: number; y: number; width: number; height: number }): Promise<boolean> => ipcRenderer.invoke('regente:craft-edit', hwnd, rect),
   craftPark: (hwnd: number): Promise<boolean> => ipcRenderer.invoke('regente:craft-park', hwnd),
+  /** H28: a próxima captura pedida pela página é esta janela (religar o vídeo pausado). */
+  craftCapture: (hwnd: number): Promise<boolean> => ipcRenderer.invoke('regente:craft-capture', hwnd),
   /** O app saiu de cima do bloco (você voltou ao Regente). */
   onCraftEditEnd: (cb: (hwnd: number) => void): (() => void) => {
     const fn = (_e: unknown, hwnd: number) => cb(hwnd);

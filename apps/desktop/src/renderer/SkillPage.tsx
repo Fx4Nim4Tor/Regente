@@ -31,7 +31,7 @@ const CODE = /\.(py|js|mjs|cjs|ts|sh|bash|ps1|bat|cmd|rb|go|pl|php|exe|dll|so)$/
 type Tab = 'details' | 'files' | 'agents';
 
 export function SkillPage({ skill }: { skill: UiSkill }) {
-  const { nodes, active } = useSession();
+  const { nodes, active } = useSession('nodes', 'active');
   const [tab, setTab] = useState<Tab>('details');
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState('');

@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useReactFlow, useViewport } from '@xyflow/react';
-import type { ShareRole, UiWorkspace } from '@regente/protocol';
+import type { PresenceView, ShareRole, UiWorkspace } from '@regente/protocol';
 import { Icon } from './Icon.tsx';
 import { session, useSession } from './session.ts';
 import { ask } from './Confirm.tsx';
@@ -17,7 +17,7 @@ import { ask } from './Confirm.tsx';
 const ROLE = { view: 'ver', edit: 'editar' } as const;
 
 export function SharePanel({ ws }: { ws: UiWorkspace }) {
-  const { shares } = useSession();
+  const { shares } = useSession('shares');
   const status = shares[ws.id];
   const [role, setRole] = useState<ShareRole>('view');
   const [invite, setInvite] = useState<{ text: string; role: ShareRole } | null>(null);
@@ -125,7 +125,7 @@ export function RemotePanel({ ws, onClose }: { ws: UiWorkspace; onClose: () => v
 
 /** Entrar no workspace de outra pessoa com o convite. */
 export function JoinForm({ onClose, onCancel }: { onClose: () => void; onCancel: () => void }) {
-  const { human } = useSession();
+  const { human } = useSession('human');
   const [invite, setInvite] = useState('');
   const [name, setName] = useState(human && human !== 'Você' ? human : '');
   const [busy, setBusy] = useState(false);
@@ -165,7 +165,7 @@ export function JoinForm({ onClose, onCancel }: { onClose: () => void; onCancel:
 
 /** Faixa no topo: você compartilhando (quem está) ou você no workspace de outra pessoa. */
 export function ShareBanner({ onManage }: { onManage: () => void }) {
-  const { shares, workspaces, active } = useSession();
+  const { shares, workspaces, active } = useSession('shares', 'workspaces', 'active');
   const w = workspaces.find((x) => x.id === active);
   const mine = active ? shares[active] : undefined;
   if (w?.remote) {
@@ -197,7 +197,7 @@ export function ShareBanner({ onManage }: { onManage: () => void }) {
 /** Manda o seu cursor (no máximo ~12 vezes por segundo) quando o workspace aberto é compartilhado. */
 export function usePresenceSender(): (e: ReactPointerEvent) => void {
   const rf = useReactFlow();
-  const { shares, workspaces, active } = useSession();
+  const { shares, workspaces, active } = useSession('shares', 'workspaces', 'active');
   const live = !!active && (!!shares[active] || !!workspaces.find((w) => w.id === active)?.remote);
   const last = useRef(0);
   return useCallback(
@@ -215,7 +215,13 @@ export function usePresenceSender(): (e: ReactPointerEvent) => void {
 
 /** Cursores de quem está no mesmo workspace, em coordenadas do canvas. */
 export function Cursors() {
-  const { presence, active } = useSession();
+  const { presence, active } = useSession('presence', 'active');
+  // H28: sem ninguém aqui, nada acompanha o canvas nem o relógio de 2 s.
+  if (!Object.values(presence).some((p) => p.ws === active && p.x !== null)) return null;
+  return <LiveCursors presence={presence} active={active} />;
+}
+
+function LiveCursors({ presence, active }: { presence: Record<string, PresenceView>; active: string | null }) {
   const { x, y, zoom } = useViewport();
   const [, tick] = useState(0);
   // Cursor parado some depois de um tempo (a pessoa foi para outra janela).

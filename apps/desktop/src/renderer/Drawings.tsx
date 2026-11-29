@@ -6,7 +6,7 @@
  * - `DrawCapture`: com uma ferramenta de desenho ou texto ativa, uma película por cima de tudo
  *   recebe o mouse e cria o desenho em coordenadas do canvas.
  */
-import { useRef, useState, type PointerEvent } from 'react';
+import { memo, useRef, useState, type PointerEvent } from 'react';
 import { useReactFlow, useViewport } from '@xyflow/react';
 import { getStroke } from 'perfect-freehand';
 import type { UiDrawing } from '@regente/protocol';
@@ -27,7 +27,8 @@ export function DrawingLayer({ drawings, draft, selected }: { drawings: readonly
   );
 }
 
-function Shape({ d, selected }: { d: UiDrawing; selected: boolean }) {
+// H28: mover ou dar zoom no canvas só muda o transform do <g>; cada forma já desenhada fica igual.
+const Shape = memo(function Shape({ d, selected }: { d: UiDrawing; selected: boolean }) {
   const cls = selected ? 'ink selected' : 'ink';
   const p = d.points;
   if (d.kind === 'pen') return <path className={`${cls} fill`} data-drawing={d.id} d={freehand(p)} />;
@@ -44,7 +45,7 @@ function Shape({ d, selected }: { d: UiDrawing; selected: boolean }) {
       {d.text}
     </text>
   );
-}
+});
 
 /** Traço com espessura variável (perfect-freehand), como contorno preenchido. */
 function freehand(points: readonly number[]): string {

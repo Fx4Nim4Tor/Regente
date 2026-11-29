@@ -22,9 +22,9 @@ const SIDES = [
  */
 export function ConnHandles({ hint, sideY }: { hint: string; sideY?: number }) {
   const id = useNodeId();
-  const connection = useConnection();
-  // Alvo do tamanho do nó, só durante uma ligação que começou em OUTRO nó.
-  const target = connection.inProgress && connection.fromNode.id !== id;
+  // Alvo do tamanho do nó, só durante uma ligação que começou em OUTRO nó. (H28: só esse sim/não,
+  // senão todos os nós redesenham a cada movimento do mouse durante a ligação.)
+  const target = useConnection((c) => c.inProgress && c.fromNode.id !== id);
   return (
     <>
       {SIDES.map(([side, pos]) => (

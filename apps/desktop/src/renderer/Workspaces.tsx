@@ -35,7 +35,7 @@ function activity(nodes: readonly UiNode[], ws: string): 'busy' | 'waiting' | nu
 }
 
 export function WorkspaceRail({ onNew }: { onNew: () => void }) {
-  const { workspaces, active, nodes } = useSession();
+  const { workspaces, active, nodes } = useSession('workspaces', 'active', 'nodes');
   return (
     <nav id="rail" className="rail no-drag" aria-label="Workspaces">
       {ordered(workspaces).map((w) => {
@@ -194,7 +194,7 @@ export function NewWorkspace({ onClose }: { onClose: () => void }) {
 
 /** O seletor do canto superior esquerdo: nome do aberto e, ao clicar, as opções dele. */
 export function WorkspaceSwitch({ open, onToggle }: { open: boolean; onToggle: () => void }) {
-  const { workspaces, active } = useSession();
+  const { workspaces, active } = useSession('workspaces', 'active');
   const w = workspaces.find((x) => x.id === active);
   const parent = w?.parent ? workspaces.find((x) => x.id === w.parent) : undefined;
   return (
@@ -215,7 +215,7 @@ export function WorkspaceSwitch({ open, onToggle }: { open: boolean; onToggle: (
 
 export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
   const ref = usePopover(onClose);
-  const { workspaces, active } = useSession();
+  const { workspaces, active } = useSession('workspaces', 'active');
   const w = workspaces.find((x) => x.id === active);
   const [name, setName] = useState(w?.name ?? '');
   const [folder, setFolder] = useState(w?.folder ?? '');

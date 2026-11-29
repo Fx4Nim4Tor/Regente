@@ -6,7 +6,7 @@
  * anunciado e a tela vem logo atrás). Por isso ficam numa fila curta até o terminal
  * se ligar; sem isso a primeira tela do agente se perderia.
  */
-import { useSyncExternalStore } from 'react';
+import { useRef, useSyncExternalStore } from 'react';
 import type { PortalCommand, PresenceView, ShareStatus, UiAttachment, UiAutomation, UiConnection, UiCraft, UiCraftCatalogEntry, UiFolder, UiDrawing, UiHelloResult, UiLayout, UiRect, UiNode, UiNote, UiNotification, UiPortal, UiPreset, UiSubscribeResult, UiWorkspace } from '@regente/protocol';
 import { UiClient, type ClientStatus, type Connection, type SocketLike } from '../shared/client.ts';
 import { noteRemoval } from './undo-store.ts';
@@ -82,6 +82,7 @@ declare global {
       craftSize(hwnd: number, width: number, height: number): Promise<{ width: number; height: number; alive: boolean } | null>;
       craftEdit(hwnd: number, rect: { x: number; y: number; width: number; height: number }): Promise<boolean>;
       craftPark(hwnd: number): Promise<boolean>;
+      craftCapture(hwnd: number): Promise<boolean>;
       onCraftEditEnd(cb: (hwnd: number) => void): () => void;
       pathForFile(file: File): string;
       openAttachment(ws: string, id: string, name: string): Promise<string>;
@@ -464,6 +465,23 @@ class Session {
 
 export const session = new Session();
 
-export function useSession(): SessionState {
-  return useSyncExternalStore(session.subscribe, session.getState);
+/**
+ * O estado da sessão. Com nomes de campos (H28), o componente só redesenha quando um deles muda;
+ * sem nomes, a cada mensagem do daemon (só para quem usa quase tudo, como o Shell).
+ */
+export function useSession(): SessionState;
+export function useSession<K extends keyof SessionState>(...keys: K[]): Pick<SessionState, K>;
+export function useSession<K extends keyof SessionState>(...keys: K[]): Pick<SessionState, K> | SessionState {
+  const last = useRef<Pick<SessionState, K> | null>(null);
+  const get = (): Pick<SessionState, K> | SessionState => {
+    const s = session.getState();
+    if (!keys.length) return s;
+    const prev = last.current;
+    if (prev && keys.every((k) => prev[k] === s[k])) return prev;
+    const next = {} as Pick<SessionState, K>;
+    for (const k of keys) next[k] = s[k];
+    last.current = next;
+    return next;
+  };
+  return useSyncExternalStore(session.subscribe, get);
 }

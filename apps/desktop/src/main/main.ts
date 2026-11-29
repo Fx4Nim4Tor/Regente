@@ -125,21 +125,24 @@ const craftWatched = new Set<number>();
 function watchCraftDialogs(pid: number, hwnd: number): void {
   if (craftWatched.has(hwnd)) return;
   craftWatched.add(hwnd);
-  const timer = setInterval(() => {
-    void (async () => {
-      if (!(await craftWindows.alive(hwnd))) {
-        clearInterval(timer);
-        craftWatched.delete(hwnd);
-        return;
-      }
-      // O app às vezes recoloca o estilo dele (barra de tarefas, moldura): volta ao escondido.
-      if (await craftWindows.guard(hwnd)) craftLog(`janela ${hwnd}: estilo do app voltou (barra de tarefas/moldura); escondida de novo`);
-      if (!win || win.isDestroyed()) return;
+  // H28: uma ida e volta por vez ao ajudante; a cada 1 s editando (diálogos de abrir/salvar
+  // aparecem logo), 3 s fora disso. O botão da barra é retirado à força só a cada ~10 s.
+  let n = 0;
+  const step = async (): Promise<void> => {
+    const c = win && !win.isDestroyed() ? (() => {
       const b = win.getBounds();
-      const c = screen.dipToScreenPoint({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
-      await craftWindows.dialogs(pid, hwnd, c.x, c.y);
-    })().catch(() => {});
-  }, 700);
+      return screen.dipToScreenPoint({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+    })() : { x: 0, y: 0 };
+    const r = await craftWindows.tick(hwnd, pid, c.x, c.y, n++ % 5 === 0);
+    if (!r.alive) {
+      craftWatched.delete(hwnd);
+      return;
+    }
+    // O app às vezes recoloca o estilo dele (barra de tarefas, moldura): volta ao escondido.
+    if (r.fixed) craftLog(`janela ${hwnd}: estilo do app voltou (barra de tarefas/moldura); escondida de novo`);
+    setTimeout(() => void step().catch(() => craftWatched.delete(hwnd)), craftEditing === hwnd || r.fixed ? 1000 : 3000);
+  };
+  setTimeout(() => void step().catch(() => craftWatched.delete(hwnd)), 1000);
 }
 /** Registro dos apps de criação na janela (H27), para diagnóstico. */
 function craftLog(line: string): void {
@@ -680,6 +683,21 @@ if (!app.requestSingleInstanceLock()) {
       craftCapture = { source, at: Date.now() };
       watchCraftDialogs(pid, r.hwnd);
       return { hwnd: r.hwnd, sourceId: id, width: r.info.cw, height: r.info.ch };
+    });
+    // H28: religar o vídeo de uma janela já escondida (a captura para quando ninguém vê o bloco,
+    // ou enquanto a janela de verdade está em cima dele).
+    ipcMain.handle('regente:craft-capture', async (e, hwnd: unknown) => {
+      if (!fromApp(e) || process.platform !== 'win32' || typeof hwnd !== 'number' || hwnd <= 0) return false;
+      const id = `window:${Math.trunc(hwnd)}:0`;
+      for (let i = 0; i < 6; i++) {
+        if (i) await new Promise((res) => setTimeout(res, 300));
+        const source = (await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } })).find((s) => s.id === id);
+        if (source) {
+          craftCapture = { source, at: Date.now() };
+          return true;
+        }
+      }
+      return false;
     });
     ipcMain.handle('regente:craft-size', async (e, hwnd: unknown, w: unknown, h: unknown) => {
       if (!fromApp(e) || typeof hwnd !== 'number') return null;

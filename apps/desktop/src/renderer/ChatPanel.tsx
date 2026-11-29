@@ -17,7 +17,7 @@ interface ChatPanelProps {
 
 /** Conversas entre agentes e as suas. Painel que desliza sobre o canvas (a L5 troca o campo por um compositor com menções). */
 export function ChatPanel({ open, filter, onFilter }: ChatPanelProps) {
-  const { messages: all, nodes, notice, connections, notes, portals, attachments, automations, active } = useSession();
+  const { messages: all, nodes, notice, connections, notes, portals, attachments, automations, active } = useSession('messages', 'nodes', 'notice', 'connections', 'notes', 'portals', 'attachments', 'automations', 'active');
   // Ligação com nota: o nome é o título (não há mensagens entre agente e nota; o painel serve para desligar).
   const nameOf = (id: string) => nodes.find((n) => n.id === id)?.name ?? notes.find((n) => n.id === id)?.title ?? portals.find((p) => p.id === id)?.title ?? attachments.find((a) => a.id === id)?.name ?? automations.find((a) => a.id === id)?.name;
   const pair = filter && nameOf(filter.a) && nameOf(filter.b) ? ([nameOf(filter.a)!, nameOf(filter.b)!] as const) : null;

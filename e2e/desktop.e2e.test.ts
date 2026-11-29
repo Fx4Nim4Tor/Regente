@@ -565,7 +565,8 @@ describe('janela do Regente', () => {
       const b = (await block.boundingBox())!;
       await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
       await page.mouse.down();
-      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 14 });
+      // Um ponto do bloco que esteja na janela (o bloco grande pode passar da borda de baixo).
+      await page.mouse.move(b.x + b.width / 2, b.y + Math.min(b.height / 2, 200), { steps: 14 });
       await page.waitForTimeout(120);
       await page.mouse.up();
       await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(1);

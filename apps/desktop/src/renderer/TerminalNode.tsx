@@ -6,7 +6,7 @@
  *   em pixels de tela. O xterm erra a seleção do mouse quando está dentro de um elemento
  *   escalado; assim o zoom só muda a fonte e cols × rows ficam fixos (o PTY não é redimensionado).
  */
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { NodeResizer, useConnection, useNodes, useViewport, type Node, type NodeProps } from '@xyflow/react';
 import { ConnHandles } from './Links.tsx';
 import { FitAddon } from '@xterm/addon-fit';
@@ -56,7 +56,7 @@ function dropSkill(e: DragEvent, node: UiNode): void {
 }
 
 export function TerminalNode({ data, selected }: NodeProps<TermFlowNode>) {
-  const { presets } = useSession();
+  const { presets } = useSession('presets');
   const { catalog } = useSkills();
   const [skillOver, setSkillOver] = useState(false);
   const n = data.node;
@@ -207,12 +207,17 @@ export function TerminalLayer({ onFocus }: { onFocus: (id: string, additive: boo
   const linking = useConnection((c) => c.inProgress);
   // Notas também tampam terminais que ficam atrás delas. Nós de outros workspaces não contam.
   // Navegadores (G1) também moram aqui: a página fica abaixo do cabeçalho do portal.
-  const stack = occlusion(
-    nodes.filter(onStage).map((n) => (isWebPortal(n) ? { ...n, inset: PORTAL_BODY_INSET } : n)),
-    zoom,
+  // H28: arrastar o canvas muda só x/y; a sobreposição (O(n²)) é refeita só com nós ou zoom novos.
+  const stack = useMemo(
+    () =>
+      occlusion(
+        nodes.filter(onStage).map((n) => (isWebPortal(n) ? { ...n, inset: PORTAL_BODY_INSET } : n)),
+        zoom,
+      ),
+    [nodes, zoom],
   );
-  const terms = nodes.filter((n): n is TermFlowNode => n.type === 'terminal');
-  const portals = nodes.filter(isWebPortal);
+  const terms = useMemo(() => nodes.filter((n): n is TermFlowNode => n.type === 'terminal'), [nodes]);
+  const portals = useMemo(() => nodes.filter(isWebPortal), [nodes]);
   // Ordem do DOM fixa (mover um xterm ou um webview no DOM tira o foco ou recarrega a página); a
   // pilha é por z-index. Os de outros workspaces continuam montados (seguem vivos), só invisíveis.
   return (
@@ -271,8 +276,11 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
   const w = flow.width ?? NODE_W;
   const bodyH = (flow.height ?? NODE_H) - HEAD_H - FOOT_H;
   // Valores atuais para o código imperativo do xterm, que vive mais que um render.
-  const now = useRef({ zoom, theme, w, bodyH, exited: node.state === 'exited', remote, canType });
-  now.current = { zoom, theme, w, bodyH, exited: node.state === 'exited', remote, canType };
+  const hidden = !!flow.hidden;
+  const now = useRef({ zoom, theme, w, bodyH, exited: node.state === 'exited', remote, canType, hidden });
+  now.current = { zoom, theme, w, bodyH, exited: node.state === 'exited', remote, canType, hidden };
+  /** H28: saída de um terminal escondido (outro workspace), escrita de uma vez quando ele aparece. */
+  const pending = useRef<{ parts: string[]; size: number }>({ parts: [], size: 0 });
   /** Tamanho do terminal de origem, num terminal remoto (a tela dele não cabe em outro tamanho). */
   const dims = useRef<{ cols: number; rows: number } | null>(null);
 
@@ -282,7 +290,8 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
     const term = new Terminal({
       fontFamily: "'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace",
       fontSize: FONT,
-      cursorBlink: true,
+      // H28: pisca só o terminal com o foco (cada um piscando tinha o próprio relógio).
+      cursorBlink: false,
       scrollback: 5000,
       allowProposedApi: true,
       theme: xtermTheme(now.current.theme),
@@ -355,9 +364,14 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
       }
       return true;
     });
+    const blinkOn = () => (term.options.cursorBlink = true);
+    const blinkOff = () => (term.options.cursorBlink = false);
+    el.addEventListener('focusin', blinkOn);
+    el.addEventListener('focusout', blinkOff);
     terminals.set(id, term);
     const detach = session.attach(id, {
       snapshot: (data, cols, rows) => {
+        pending.current = { parts: [], size: 0 };
         term.reset();
         if (now.current.remote && cols && rows) {
           dims.current = { cols, rows };
@@ -366,9 +380,24 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
         term.write(data);
         sendSize();
       },
-      data: (data) => term.write(data),
+      data: (data) => {
+        // Escondido: guarda (até 2 MB) e escreve tudo quando aparecer; não gasta desenhando o invisível.
+        const p = pending.current;
+        if (now.current.hidden && p.size + data.length < 2_000_000) {
+          p.parts.push(data);
+          p.size += data.length;
+          return;
+        }
+        if (p.parts.length) {
+          term.write(p.parts.join(''));
+          pending.current = { parts: [], size: 0 };
+        }
+        term.write(data);
+      },
     });
     return () => {
+      el.removeEventListener('focusin', blinkOn);
+      el.removeEventListener('focusout', blinkOff);
       if (timer) clearTimeout(timer);
       detach();
       if (terminals.get(id) === term) terminals.delete(id);
@@ -387,6 +416,14 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
   useEffect(() => {
     if (live.current) live.current.term.options.theme = xtermTheme(theme);
   }, [theme]);
+
+  // Apareceu: escreve o que chegou enquanto estava escondido.
+  useEffect(() => {
+    const p = pending.current;
+    if (hidden || !live.current || !p.parts.length) return;
+    live.current.term.write(p.parts.join(''));
+    pending.current = { parts: [], size: 0 };
+  }, [hidden]);
 
   useEffect(() => {
     if (live.current) live.current.term.options.disableStdin = !canType;

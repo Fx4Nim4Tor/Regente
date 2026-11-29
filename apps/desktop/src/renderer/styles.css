@@ -862,6 +862,10 @@ button.danger:hover:not(:disabled) {
   stroke: var(--accent);
 }
 
+.react-flow__edge.link.active .react-flow__edge-path {
+  stroke-width: 2.75;
+}
+
 /* H20: "um manda e o outro obedece": linha cheia, cor própria, seta em quem obedece. */
 .react-flow__edge.link.lead .react-flow__edge-path {
   stroke: var(--link-lead);
@@ -3771,9 +3775,10 @@ button.danger-solid:hover:not(:disabled) {
   flex-direction: column;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  /* H28: cantos arredondados só em cima e sem recorte: o vídeo ao vivo embaixo fica num retângulo
+     simples, que a placa compõe sem redesenhar o bloco a cada quadro. */
+  border-radius: var(--radius) var(--radius) 0 0;
   box-shadow: var(--shadow);
-  overflow: hidden;
 }
 
 .craft.on {
@@ -3792,6 +3797,8 @@ button.danger-solid:hover:not(:disabled) {
   padding: 0 6px 0 8px;
   cursor: grab;
   border-bottom: 1px solid var(--border);
+  border-radius: var(--radius) var(--radius) 0 0;
+  overflow: hidden;
 }
 
 .craft-head-icon {

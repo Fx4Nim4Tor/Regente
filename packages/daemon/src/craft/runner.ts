@@ -139,7 +139,7 @@ export class CraftRunner {
    * Abre (ou devolve o já aberto). `dir`: a pasta do app instalado; `root`: a pasta liberada para
    * o app ler e gravar (a do workspace); `files`: o projeto a abrir.
    */
-  open(id: string, app: CraftApp, o: { dir: string; root: string; files: string[]; extraArgs?: string[]; timeoutMs?: number }): Promise<CraftSession> {
+  open(id: string, app: CraftApp, o: { dir: string; root: string; files: string[]; extraArgs?: string[]; extraEnv?: Record<string, string>; timeoutMs?: number }): Promise<CraftSession> {
     const cur = this.#sessions.get(id);
     if (cur) return Promise.resolve(cur);
     const pending = this.#starting.get(id);
@@ -150,7 +150,7 @@ export class CraftRunner {
     return p;
   }
 
-  async #start(id: string, app: CraftApp, o: { dir: string; root: string; files: string[]; extraArgs?: string[]; timeoutMs?: number }): Promise<CraftSession> {
+  async #start(id: string, app: CraftApp, o: { dir: string; root: string; files: string[]; extraArgs?: string[]; extraEnv?: Record<string, string>; timeoutMs?: number }): Promise<CraftSession> {
     const def = CRAFT[app];
     const port = await this.#deps.freePort();
     const token = randomBytes(32).toString('hex');
@@ -164,7 +164,7 @@ export class CraftRunner {
     } catch {
       // em uso
     }
-    const env: Record<string, string | undefined> = { ...process.env, ...def.env(token), RUST_BACKTRACE: '1' };
+    const env: Record<string, string | undefined> = { ...process.env, ...o.extraEnv, ...def.env(token), RUST_BACKTRACE: '1' };
     delete env['ELECTRON_RUN_AS_NODE'];
     let exited = false;
     let child: ChildProcess;

@@ -74,6 +74,24 @@ const NONE: ReadonlySet<string> = new Set();
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((x) => b.has(x));
 
 /** A ligação (pelo caminho desenhado pelo xyflow, em coordenadas do canvas) encosta no retângulo? */
+/** Mesmos valores (os objetos do daemon por identidade; listas pequenas, como agentes, pelo conteúdo). */
+function sameData(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const ka = Object.keys(a);
+  if (ka.length !== Object.keys(b).length) return false;
+  return ka.every((k) => a[k] === b[k] || (Array.isArray(a[k]) && Array.isArray(b[k]) && JSON.stringify(a[k]) === JSON.stringify(b[k])));
+}
+
+/**
+ * H28: o bloco que não mudou continua o mesmo objeto, e o React Flow não redesenha. Antes, cada
+ * mensagem do daemon (um agente mudando de estado) redesenhava todos os blocos do canvas.
+ */
+function keepNode<N extends { hidden?: boolean; selected?: boolean; data: Record<string, unknown> }>(was: N, hidden: boolean, data: N['data']): N {
+  const d = sameData(was.data, data) ? was.data : data;
+  const selected = !hidden && !!was.selected;
+  if (d === was.data && !!was.hidden === hidden && !!was.selected === selected) return was;
+  return { ...was, hidden, selected, data: d };
+}
+
 function linkInBox(id: string, r: Box): boolean {
   const path = document.querySelector<SVGPathElement>(`.react-flow__edge[data-id="${CSS.escape(id)}"] path.react-flow__edge-path`);
   if (!path) return false;
@@ -182,7 +200,7 @@ function Shell() {
           canType: !r0 || !!node.local || r0.grants.includes(node.id),
           ...(share && node.terminal && { granted: share.grants.includes(node.id) }),
         };
-        if (was?.type === 'terminal') return { ...was, hidden, selected: !hidden && !!was.selected, data };
+        if (was?.type === 'terminal') return keepNode(was, hidden, data);
         // Lugar escolhido no modo "posicionar" (C2), senão o salvo, senão a próxima vaga.
         const r = takePending(node.id) ?? takeTerminal(node.ws, node.name) ?? s.layout?.nodes[node.id];
         return r
@@ -192,7 +210,7 @@ function Shell() {
       const notes = s.notes.map((note): NoteFlowNode => {
         const hidden = note.ws !== active;
         const was = old.get(note.id);
-        if (was?.type === 'note') return { ...was, hidden, selected: !hidden && !!was.selected, data: { note } };
+        if (was?.type === 'note') return keepNode(was, hidden, { note });
         const r = takePending(note.id) ?? s.layout?.nodes[note.id] ?? takeNote(note.ws);
         if (r) return { id: note.id, type: 'note', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data: { note } };
         const c = rf.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
@@ -203,7 +221,7 @@ function Shell() {
         const hidden = portal.ws !== active;
         const was = old.get(portal.id);
         const data = { portal, downloads: s.folders.find((f) => f.portal === portal.id)?.path };
-        if (was?.type === 'portal') return { ...was, hidden, selected: !hidden && !!was.selected, data };
+        if (was?.type === 'portal') return keepNode(was, hidden, data);
         const r = takePending(portal.id) ?? s.layout?.nodes[portal.id] ?? takePortal(portal.ws) ?? { x: 120, y: 120, w: PORTAL_W, h: PORTAL_H };
         return { id: portal.id, type: 'portal', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data };
       });
@@ -212,7 +230,7 @@ function Shell() {
         const was = old.get(folder.id);
         const portalTitle = folder.portal ? (s.portals.find((p) => p.id === folder.portal)?.title ?? '') : null;
         const data = { folder, portalTitle };
-        if (was?.type === 'folder') return { ...was, hidden, selected: !hidden && !!was.selected, data };
+        if (was?.type === 'folder') return keepNode(was, hidden, data);
         // Pasta nova (o layout da assinatura ainda não a tem): no lugar da pasta anterior deste
         // navegador, senão à direita dele. Sem isso ela nascia em (120, 120), longe do navegador.
         const prev = folder.portal ? [...old.values()].find((n) => n.type === 'folder' && n.data.folder.portal === folder.portal) : undefined;
@@ -227,7 +245,7 @@ function Shell() {
       const files = s.attachments.map((attachment): AttachmentFlowNode => {
         const hidden = attachment.ws !== active;
         const was = old.get(attachment.id);
-        if (was?.type === 'attachment') return { ...was, hidden, selected: !hidden && !!was.selected, data: { attachment } };
+        if (was?.type === 'attachment') return keepNode(was, hidden, { attachment });
         const size = ATTACHMENT_SIZE[attachment.kind];
         const r = takePending(attachment.id) ?? s.layout?.nodes[attachment.id] ?? { ...(takeAttachment(attachment.ws) ?? { x: 120, y: 120 }), ...size };
         return { id: attachment.id, type: 'attachment', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data: { attachment } };
@@ -239,7 +257,7 @@ function Shell() {
         const linked = s.connections.flatMap((c) => (c.a === automation.id ? [c.b] : c.b === automation.id ? [c.a] : []));
         const agents = s.nodes.filter((n) => linked.includes(n.id)).map((n) => ({ id: n.id, name: n.name }));
         const data = { automation, agents };
-        if (was?.type === 'automation') return { ...was, hidden, selected: !hidden && !!was.selected, data };
+        if (was?.type === 'automation') return keepNode(was, hidden, data);
         const r = takePending(automation.id) ?? s.layout?.nodes[automation.id] ?? takeAutomation(automation.ws) ?? { x: 120, y: 120, w: AUTOMATION_W, h: AUTOMATION_H };
         return { id: automation.id, type: 'automation', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data };
       });
@@ -250,7 +268,7 @@ function Shell() {
         const linked = s.connections.flatMap((c) => (c.a === craft.id ? [c.b] : c.b === craft.id ? [c.a] : []));
         const agents = s.nodes.filter((n) => linked.includes(n.id)).map((n) => ({ id: n.id, name: n.name }));
         const data = { craft, agents, version: s.craftCatalog.find((e) => e.app === craft.app)?.installed ?? null };
-        if (was?.type === 'craft') return { ...was, hidden, selected: !hidden && !!was.selected, data };
+        if (was?.type === 'craft') return keepNode(was, hidden, data);
         const r = takePending(craft.id) ?? s.layout?.nodes[craft.id] ?? takeCraft(craft.ws) ?? { x: 120, y: 120, w: CRAFT_W, h: CRAFT_H };
         return { id: craft.id, type: 'craft', hidden, position: { x: r.x, y: r.y }, width: r.w, height: r.h, data };
       });
@@ -802,7 +820,7 @@ function Shell() {
         selected: !hidden && pickedLinks.has(key),
         sourceHandle: 'right',
         targetHandle: 'left',
-        animated: on,
+        // H28: ligação em uso só muda de cor e engrossa (o tracejado animado redesenhava a linha a cada quadro).
         className,
         ...(lead && { markerEnd: { type: MarkerType.ArrowClosed, width: 18, height: 18, color: 'var(--link-lead)' } }),
         data: { a, b, ...(lead && { lead }) },

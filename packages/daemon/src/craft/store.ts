@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import { newId, type CraftInfo, type UiCraft, type UiCraftCatalogEntry } from '@regente/protocol';
-import { CRAFT, CRAFT_APPS, type CraftApp } from './catalog.ts';
+import { CRAFT, CRAFT_APPS, type CraftApp, type GraphicsMode } from './catalog.ts';
 import { CraftInstaller } from './install.ts';
 import { CraftRunner } from './runner.ts';
 
@@ -80,13 +80,7 @@ export class CraftStore {
       // Caiu sozinho: reabre (até 3 vezes em 10 minutos; o app tem o diário de recuperação). Se foi
       // a placa de vídeo, passa a desenhar sem ela daqui em diante (desenho seguro).
       const item = this.#items.get(e.id)!;
-      if (e.crashed && GPU_CRASH.test(e.error ?? '') && !this.installer.settings(item.app).safeGraphics) {
-        try {
-          this.installer.saveSettings(item.app, { safeGraphics: true, reason: (e.error ?? '').slice(0, 300) });
-        } catch {
-          // sem gravar: tenta de novo na próxima queda
-        }
-      }
+      if (e.crashed && GPU_CRASH.test(e.error ?? '')) this.#stepDown(item.app, e.error ?? '');
       if (e.crashed && this.#mayRestart(e.id)) {
         this.#errors.set(e.id, null);
         void this.open(e.id).catch(() => {});
@@ -273,9 +267,42 @@ export class CraftStore {
     if (!inst) throw new CraftError(`o ${CRAFT[c.app].title} não está instalado (botão Criação na barra)`);
     const root = this.#o.folderOf(c.ws);
     mkdirSync(root, { recursive: true });
-    const safe = this.installer.settings(c.app).safeGraphics === true;
-    await this.runner.open(id, c.app, { dir: inst.dir, root, files: c.project ? [c.project] : [], extraArgs: safe ? CRAFT[c.app].safeArgs : [] });
-    return this.ui(id)!;
+    // Fechou ao abrir num modo de desenho que não é o último: desce um degrau e tenta de novo.
+    for (;;) {
+      const mode = this.graphicsMode(c.app);
+      try {
+        await this.runner.open(id, c.app, { dir: inst.dir, root, files: c.project ? [c.project] : [], extraArgs: mode.args, extraEnv: mode.env });
+        return this.ui(id)!;
+      } catch (e) {
+        const msg = (e as Error).message;
+        if (!/fechou ao abrir/.test(msg) || !this.#stepDown(c.app, `${msg} (modo ${mode.name})`)) throw e;
+      }
+    }
+  }
+
+  /**
+   * O modo de desenho da instalação (H28): o salvo; sem nenhum, o primeiro. Quem estava no
+   * desenho seguro antigo (H27, `safeGraphics`) volta a tentar o primeiro, já que agora a escada
+   * desce sozinha se ele cair.
+   */
+  graphicsMode(app: CraftApp): GraphicsMode {
+    const modes = CRAFT[app].graphics;
+    const name = this.installer.settings(app).graphics;
+    return modes.find((m) => m.name === name) ?? modes[0]!;
+  }
+
+  /** Desce um degrau na escada de modos; `false` se já está no último. */
+  #stepDown(app: CraftApp, reason: string): boolean {
+    const modes = CRAFT[app].graphics;
+    const i = modes.indexOf(this.graphicsMode(app));
+    const next = modes[i + 1];
+    if (!next) return false;
+    try {
+      this.installer.saveSettings(app, { graphics: next.name, reason: reason.slice(0, 300) });
+    } catch {
+      return false;
+    }
+    return true;
   }
 
   close(id: string): boolean {

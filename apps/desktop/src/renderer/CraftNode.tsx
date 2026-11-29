@@ -49,6 +49,12 @@ const fail = (what: string) => (e: Error) => session.say(`${what}: ${e.message}`
 
 type Attached = { hwnd: number; w: number; h: number };
 
+/**
+ * Vídeo do app (H28): até 30 quadros por segundo (o app escondido só manda quadro quando muda; 60
+ * dobrava o trabalho de captura num notebook sem ganho visível no bloco).
+ */
+const CAPTURE: DisplayMediaStreamOptions = { video: { frameRate: { max: 30 } }, audio: false };
+
 /** Uma ligação de tela por vez: a captura pedida vai para a última janela que o processo principal escondeu. */
 let attachQueue: Promise<unknown> = Promise.resolve();
 function attachScreen(pid: number, w: number, h: number): Promise<{ r: { hwnd: number; width: number; height: number }; stream: MediaStream } | string> {
@@ -56,13 +62,54 @@ function attachScreen(pid: number, w: number, h: number): Promise<{ r: { hwnd: n
     const r = await window.regente.craftAttach(pid, w, h);
     if (!r) return 'not-found';
     try {
-      return { r, stream: await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 60 }, audio: false }) };
+      return { r, stream: await navigator.mediaDevices.getDisplayMedia(CAPTURE) };
     } catch (e) {
       return (e as Error).message;
     }
   });
   attachQueue = run.catch(() => {});
   return run;
+}
+
+/** Religa o vídeo de uma janela já escondida (depois de pausar); `null` se não deu. */
+function recapture(hwnd: number): Promise<MediaStream | null> {
+  const run = attachQueue.then(async () => {
+    if (!(await window.regente.craftCapture(hwnd))) return null;
+    try {
+      return await navigator.mediaDevices.getDisplayMedia(CAPTURE);
+    } catch {
+      return null;
+    }
+  });
+  attachQueue = run.catch(() => {});
+  return run;
+}
+
+const stopStream = (s: MediaStream | null) => s?.getTracks().forEach((t) => t.stop());
+const isLive = (s: MediaStream | null) => !!s && s.getVideoTracks().some((t) => t.readyState === 'live');
+
+/** A página está à vista (janela do Regente não minimizada nem escondida). */
+function usePageVisible(): boolean {
+  const [v, setV] = useState(() => document.visibilityState === 'visible');
+  useEffect(() => {
+    const on = () => setV(document.visibilityState === 'visible');
+    document.addEventListener('visibilitychange', on);
+    return () => document.removeEventListener('visibilitychange', on);
+  }, []);
+  return v;
+}
+
+/** O elemento aparece na janela (o bloco pode estar fora da área visível do canvas). */
+function useOnScreen(ref: React.RefObject<HTMLElement | null>, enabled: boolean): boolean {
+  const [on, setOn] = useState(true);
+  useEffect(() => {
+    const el = ref.current;
+    if (!enabled || !el) return;
+    const io = new IntersectionObserver((es) => setOn(es.some((e) => e.isIntersecting)));
+    io.observe(el);
+    return () => io.disconnect();
+  }, [enabled]);
+  return on;
 }
 
 export function CraftNode({ data, selected, width, height, positionAbsoluteX, positionAbsoluteY }: NodeProps<CraftFlowNode>) {
@@ -75,6 +122,7 @@ export function CraftNode({ data, selected, width, height, positionAbsoluteX, po
   const [problem, setProblem] = useState('');
   const app = useRef<Attached | null>(null);
   app.current = attached;
+  const stream = useRef<MediaStream | null>(null);
   // Área da tela do app em 100% (pixels CSS) → pixels de tela da janela escondida.
   const area = { w: Math.max(1, (width ?? CRAFT_W) - 2), h: Math.max(1, (height ?? CRAFT_H) - CRAFT_HEAD - 2) };
 
@@ -86,7 +134,6 @@ export function CraftNode({ data, selected, width, height, positionAbsoluteX, po
       return;
     }
     let stop = false;
-    let stream: MediaStream | null = null;
     const px = appPixels(area, window.devicePixelRatio || 1, { w: CRAFT_MIN.w * (window.devicePixelRatio || 1), h: CRAFT_MIN.h * (window.devicePixelRatio || 1) });
     void (async () => {
       const got = await attachScreen(c.pid!, px.w, px.h);
@@ -95,18 +142,19 @@ export function CraftNode({ data, selected, width, height, positionAbsoluteX, po
         return;
       }
       const r = got.r;
-      stream = got.stream;
       if (stop) {
-        stream.getTracks().forEach((t) => t.stop());
+        stopStream(got.stream);
         return;
       }
-      if (video.current) video.current.srcObject = stream;
+      stream.current = got.stream;
+      if (video.current) video.current.srcObject = got.stream;
       setAttached({ hwnd: r.hwnd, w: r.width, h: r.height });
       setProblem('');
     })();
     return () => {
       stop = true;
-      stream?.getTracks().forEach((t) => t.stop());
+      stopStream(stream.current);
+      stream.current = null;
       if (video.current) video.current.srcObject = null;
     };
     // O tamanho muda pelo efeito de baixo, sem religar o vídeo.
@@ -142,6 +190,30 @@ export function CraftNode({ data, selected, width, height, positionAbsoluteX, po
       setEditing(false);
     },
   });
+  // Vídeo só quando alguém vê (H28): pausa com a janela de verdade em cima do bloco (editando),
+  // com o bloco fora da área visível e com o Regente minimizado; o bloco fica com o último quadro.
+  const pageVisible = usePageVisible();
+  const onScreen = useOnScreen(screen, !!hwnd);
+  const wantLive = !!hwnd && !editing && pageVisible && onScreen;
+  useEffect(() => {
+    if (!hwnd) return;
+    if (!wantLive) {
+      stopStream(stream.current);
+      return;
+    }
+    if (isLive(stream.current)) return;
+    let stop = false;
+    void recapture(hwnd).then((s) => {
+      if (!s) return;
+      if (stop || app.current?.hwnd !== hwnd) return stopStream(s);
+      stream.current = s;
+      if (video.current) video.current.srcObject = s;
+    });
+    return () => {
+      stop = true;
+    };
+  }, [hwnd, wantLive]);
+
   const edit = async () => {
     if (!app.current || editing) return;
     const w = width ?? CRAFT_W;
@@ -236,7 +308,7 @@ const mb = (n: number) => `${Math.round(n / 1_000_000)} MB`;
 
 /** Catálogo "Criação": os ícones dos apps com o botão; o ícone abre a página do app. */
 export function CraftPanel({ onClose }: { onClose: () => void }) {
-  const { craftCatalog } = useSession();
+  const { craftCatalog } = useSession('craftCatalog');
   const [page, setPage] = useState<CraftApp | null>(null);
   // Confere as versões no GitHub uma vez, ao abrir o catálogo.
   useEffect(() => {
@@ -316,7 +388,7 @@ type PageTab = 'details' | 'versions' | 'agents';
 
 /** Página do app, no formato da página de uma skill: cabeçalho e abas. */
 function CraftPage({ e, onClose, onPlace }: { e: UiCraftCatalogEntry; onClose: () => void; onPlace: () => void }) {
-  const { crafts, nodes, connections, workspaces } = useSession();
+  const { crafts, nodes, connections, workspaces } = useSession('crafts', 'nodes', 'connections', 'workspaces');
   const [tab, setTab] = useState<PageTab>('details');
   const [detail, setDetail] = useState<{ version: string; readme: string; notes: string } | null>(null);
   const [error, setError] = useState('');
