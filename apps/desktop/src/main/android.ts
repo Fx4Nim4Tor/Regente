@@ -236,6 +236,10 @@ export class AndroidManager {
   #ctor: grpc.ServiceClientConstructor | null = null;
   #emus = new Map<string, Emulator>();
   #streams = new Map<string, grpc.ClientReadableStream<unknown>>();
+  /** O que cada vista pediu em `stream`, para voltar a mandar a tela depois de uma pausa. */
+  #wanted = new Map<string, { avd: string; width: number; height: number; send: (f: AndroidFrame) => void }>();
+  /** Janela minimizada ou escondida: nenhum fluxo de tela fica aberto. */
+  #paused = false;
   /** Aparelhos que caíram no vídeo por software neste boot, e por quê (F1). */
   #fallback = new Map<string, string>();
   /** Aparelhos que algum nó do canvas usa; os outros desligam depois de um tempo. */
@@ -495,12 +499,7 @@ export class AndroidManager {
     const pid = emu?.pid ?? runningEmulators().find((r) => r.avd === avd)?.pid ?? null;
     if (emu) {
       this.#emus.delete(avd);
-      for (const [view, s] of this.#streams) {
-        if ((s as unknown as { avd?: string }).avd === avd) {
-          s.cancel();
-          this.#streams.delete(view);
-        }
-      }
+      this.#dropStreams(avd);
       emu.closeInput();
       emu.client.close();
       this.#agents.get(emu.serial)?.close();
@@ -616,12 +615,7 @@ export class AndroidManager {
     const emu = this.#emus.get(avd);
     if (!emu) return;
     this.#emus.delete(avd);
-    for (const [view, s] of this.#streams) {
-      if ((s as unknown as { avd?: string }).avd === avd) {
-        s.cancel();
-        this.#streams.delete(view);
-      }
-    }
+    this.#dropStreams(avd);
     emu.closeInput();
     this.#agents.get(emu.serial)?.close();
     this.#agents.delete(emu.serial);
@@ -646,8 +640,40 @@ export class AndroidManager {
   /** Começa a mandar a tela do aparelho no tamanho pedido para `send` (troca o fluxo anterior da mesma vista). */
   stream(view: string, avd: string, width: number, height: number, send: (f: AndroidFrame) => void): void {
     this.unstream(view);
-    const emu = this.#emus.get(avd);
-    if (!emu) throw new Error(`o aparelho ${avd} não está ligado`);
+    if (!this.#emus.has(avd)) throw new Error(`o aparelho ${avd} não está ligado`);
+    this.#wanted.set(view, { avd, width, height, send });
+    if (!this.#paused) this.#open(view);
+  }
+
+  /**
+   * Pausa (ou volta a mandar) todas as telas: com a janela minimizada ou escondida na bandeja, nenhum
+   * quadro RGBA é pedido ao emulador. Ao voltar, cada vista reabre o fluxo no tamanho que pediu.
+   */
+  setPaused(paused: boolean): void {
+    if (this.#paused === paused) return;
+    this.#paused = paused;
+    if (paused) {
+      for (const s of this.#streams.values()) s.cancel();
+      this.#streams.clear();
+    } else for (const view of this.#wanted.keys()) this.#open(view);
+  }
+
+  /** Fecha as telas de um aparelho que desligou (as vistas pedem de novo quando ele voltar). */
+  #dropStreams(avd: string): void {
+    for (const [view, w] of this.#wanted) if (w.avd === avd) this.#wanted.delete(view);
+    for (const [view, s] of this.#streams) {
+      if ((s as unknown as { avd?: string }).avd === avd) {
+        s.cancel();
+        this.#streams.delete(view);
+      }
+    }
+  }
+
+  #open(view: string): void {
+    const want = this.#wanted.get(view);
+    const emu = want && this.#emus.get(want.avd);
+    if (!want || !emu || this.#streams.has(view)) return;
+    const { avd, width, height, send } = want;
     const s = emu.serverStream<{ format: { width: number; height: number }; image: Buffer }>('streamScreenshot', {
       // RGBA: a janela desenha o quadro direto, sem converter pixel a pixel (E2).
       format: 'RGBA8888',
@@ -682,6 +708,7 @@ export class AndroidManager {
   unstream(view: string): void {
     this.#streams.get(view)?.cancel();
     this.#streams.delete(view);
+    this.#wanted.delete(view);
   }
 
   /**
@@ -868,6 +895,7 @@ export class AndroidManager {
     this.#idle.clear();
     for (const s of this.#streams.values()) s.cancel();
     this.#streams.clear();
+    this.#wanted.clear();
     await Promise.all([...this.#emus.keys()].map((avd) => this.stop(avd).catch(() => {})));
   }
 }
