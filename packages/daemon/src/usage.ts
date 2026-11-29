@@ -1,4 +1,4 @@
-import { closeSync, openSync, readSync, readdirSync, statSync } from 'node:fs';
+import { open, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { NodeUsage } from '@regente/protocol';
@@ -92,18 +92,32 @@ export class SessionUsage {
     return this.#tally.value;
   }
 
-  /** Lê o que é novo. Devolve se o uso mudou. */
-  poll(now = Date.now()): boolean {
+  /**
+   * Lê o que é novo, sem bloquear o daemon (o registro de uma conversa retomada pode ter muitos
+   * MB). Devolve se o uso mudou. Uma leitura por vez: chamada durante outra devolve false.
+   */
+  async poll(now = Date.now()): Promise<boolean> {
+    if (this.#polling) return false;
+    this.#polling = true;
+    try {
+      return await this.#poll(now);
+    } finally {
+      this.#polling = false;
+    }
+  }
+  #polling = false;
+
+  async #poll(now: number): Promise<boolean> {
     if (!this.#file) {
       // Procurar entre as pastas de projeto custa; no máximo a cada 5 s até aparecer.
       if (now - this.#lookedAt < 5000) return false;
       this.#lookedAt = now;
-      this.#file = findSessionFile(this.#configDir, this.sessionId);
+      this.#file = await findSessionFile(this.#configDir, this.sessionId);
       if (!this.#file) return false;
     }
     let size: number;
     try {
-      size = statSync(this.#file).size;
+      size = (await stat(this.#file)).size;
     } catch {
       return false;
     }
@@ -113,32 +127,32 @@ export class SessionUsage {
       this.#tally = new UsageTally();
     }
     if (size === this.#offset) return false;
-    const fd = openSync(this.#file, 'r');
+    const fh = await open(this.#file, 'r');
     try {
       let changed = false;
       const buf = Buffer.alloc(Math.min(size - this.#offset, 4 * 1024 * 1024));
       while (this.#offset < size) {
-        const n = readSync(fd, buf, 0, Math.min(buf.length, size - this.#offset), this.#offset);
+        const { bytesRead: n } = await fh.read(buf, 0, Math.min(buf.length, size - this.#offset), this.#offset);
         if (n <= 0) break;
         this.#offset += n;
         if (this.#tally.feed(buf.subarray(0, n).toString('utf8'))) changed = true;
       }
       return changed;
     } finally {
-      closeSync(fd);
+      await fh.close();
     }
   }
 }
 
-export function findSessionFile(configDir: string, sessionId: string): string | null {
+export async function findSessionFile(configDir: string, sessionId: string): Promise<string | null> {
   if (!/^[A-Za-z0-9-]{1,128}$/.test(sessionId)) return null;
   const projects = join(configDir, 'projects');
   try {
-    for (const d of readdirSync(projects, { withFileTypes: true })) {
+    for (const d of await readdir(projects, { withFileTypes: true })) {
       if (!d.isDirectory()) continue;
       const f = join(projects, d.name, `${sessionId}.jsonl`);
       try {
-        if (statSync(f).isFile()) return f;
+        if ((await stat(f)).isFile()) return f;
       } catch {
         // não está nesta pasta
       }

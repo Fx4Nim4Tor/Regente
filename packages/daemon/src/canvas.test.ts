@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GENERIC_PROFILE } from '@regente/adapters';
@@ -138,6 +138,32 @@ describe('remover agente (C1)', () => {
     expect(d.addFromPreset({ preset: 'fake', name: 'Preso' }).ref.node).not.toBe(a.node);
     await close(d);
     expect(readCanvas(root, ws).canvas!.nodes.map((n) => n.id)).not.toContain(a.node);
+  });
+});
+
+describe('gravação do canvas', () => {
+  it('grava sem bloquear e só os workspaces que mudaram; o que falta sai no stop', async () => {
+    root = mkdtempSync(join(tmpdir(), 'regente-save-'));
+    const { daemon: d } = await open();
+    const api = d.addWorkspace({ name: 'API' });
+    d.addFromPreset({ ws, preset: 'fake', name: 'Dev' });
+    const fileOf = (w: string) => join(root!, 'workspaces', w, 'workspace.json');
+    await expect.poll(() => existsSync(fileOf(ws)) && existsSync(fileOf(api.id)), { timeout: 5000 }).toBe(true);
+    await expect.poll(() => readCanvas(root!, ws).canvas?.nodes.length, { timeout: 5000 }).toBe(1);
+    const apiBefore = statSync(fileOf(api.id)).mtimeMs;
+    const wsBefore = statSync(fileOf(ws)).mtimeMs;
+    await new Promise((r) => setTimeout(r, 50));
+
+    // Só o workspace principal muda: o arquivo do API fica como estava.
+    d.addFromPreset({ ws, preset: 'fake', name: 'Revisor' });
+    await expect.poll(() => readCanvas(root!, ws).canvas?.nodes.length, { timeout: 5000 }).toBe(2);
+    expect(statSync(fileOf(ws)).mtimeMs).toBeGreaterThan(wsBefore);
+    expect(statSync(fileOf(api.id)).mtimeMs).toBe(apiBefore);
+
+    // Mudança ainda no debounce: o stop grava antes de sair.
+    d.addFromPreset({ ws: api.id, preset: 'fake', name: 'Novo' });
+    await close(d);
+    expect(readCanvas(root, api.id).canvas!.nodes.map((n) => n.name)).toEqual(['Novo']);
   });
 });
 
@@ -381,15 +407,15 @@ describe('workspaces (L7)', () => {
     git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'inicio');
 
     const { daemon: d } = await open();
-    await expect(Promise.resolve().then(() => d.addWorkspace({ name: 'X', parent: d.workspace }))).rejects.toThrow(/pasta do projeto/);
+    await expect(d.addFloor({ name: 'X', parent: d.workspace })).rejects.toThrow(/pasta do projeto/);
     d.updateWorkspace(d.workspace, { folder: join(repo, 'app') });
-    const floor = d.addWorkspace({ name: 'Correção do Login', parent: ws });
+    const floor = await d.addFloor({ name: 'Correção do Login', parent: ws });
     expect(floor).toMatchObject({ parent: ws, branch: 'regente/correcao-do-login', worktree: join(root, 'floors', floor.id) });
     expect(floor.folder).toBe(join(root, 'floors', floor.id, 'app'));
     expect(existsSync(join(floor.folder!, 'a.txt'))).toBe(true);
     // Segundo andar com o mesmo nome: branch com sufixo.
-    expect(d.addWorkspace({ name: 'Correção do Login', parent: ws }).branch).toBe('regente/correcao-do-login-2');
-    expect(() => d.addWorkspace({ name: 'Y', parent: floor.id })).toThrow(/andar não tem andares/);
+    expect((await d.addFloor({ name: 'Correção do Login', parent: ws })).branch).toBe('regente/correcao-do-login-2');
+    await expect(d.addFloor({ name: 'Y', parent: floor.id })).rejects.toThrow(/andar não tem andares/);
     await expect(d.removeWorkspace(ws)).rejects.toThrow(/remova os andares/);
 
     const agent = d.addFromPreset({ ws: floor.id, preset: 'fake', name: 'Dev' });

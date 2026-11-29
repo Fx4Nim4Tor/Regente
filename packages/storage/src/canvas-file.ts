@@ -1,4 +1,5 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { AttachmentId, AttachmentKind, AutomationConfig, AutomationId, CraftApp, CraftId, FolderId, MAX_DRAWINGS, NodeId, NodeName, NoteId, NoteTitle, PortalDeviceId, PortalId, PortalUrl, UiDrawing } from '@regente/protocol';
@@ -145,7 +146,12 @@ export function readCanvas(root: string, ws: string): { canvas: CanvasFile | nul
 
 /** Grava por arquivo temporário + rename: um crash no meio não deixa o canvas pela metade. */
 export function writeCanvas(root: string, ws: string, canvas: CanvasFileInput): void {
-  atomicWrite(canvasFile(root, ws), JSON.stringify(CanvasFile.parse(canvas), null, 2) + '\n');
+  atomicWrite(canvasFile(root, ws), serializeCanvas(canvas));
+}
+
+/** O conteúdo de `workspace.json` (validado), para quem grava por conta própria (ex.: só se mudou). */
+export function serializeCanvas(canvas: CanvasFileInput): string {
+  return JSON.stringify(CanvasFile.parse(canvas), null, 2) + '\n';
 }
 
 /** `notes/<id>.md`: o texto da nota, legível e editável fora do app. */
@@ -182,4 +188,19 @@ export function atomicWrite(file: string, data: string): void {
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, data);
   renameSync(tmp, file);
+}
+
+let asyncWrites = 0;
+
+/** `atomicWrite` sem bloquear o processo. Cada chamada usa um temporário próprio. */
+export async function atomicWriteAsync(file: string, data: string): Promise<void> {
+  await mkdir(dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${++asyncWrites}.tmp`;
+  try {
+    await writeFile(tmp, data);
+    await rename(tmp, file);
+  } catch (e) {
+    await rm(tmp, { force: true }).catch(() => {});
+    throw e;
+  }
 }

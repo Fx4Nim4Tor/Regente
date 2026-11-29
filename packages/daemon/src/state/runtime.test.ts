@@ -393,3 +393,42 @@ describe('matchesDelivery', () => {
     expect(matchesDelivery(renderDelivery(r, { multiline: true }).text, ask)).toBe(false);
   });
 });
+
+describe('NodeRuntime: tick sem saída nova', () => {
+  it('não relê a tela quando ela não mudou, mas os relógios continuam valendo', async () => {
+    const t = await readyHooked();
+    const mirror = t.session.mirror;
+    let reads = 0;
+    const text = mirror.text.bind(mirror);
+    mirror.text = (...args: Parameters<typeof mirror.text>) => {
+      reads++;
+      return text(...args);
+    };
+    await t.step(100);
+    const after = reads;
+    expect(after).toBeGreaterThan(0);
+    // Tela parada: os ticks seguintes não leem a tela de novo…
+    const m = t.ask();
+    await t.step(100);
+    await t.step(100);
+    expect(reads).toBe(after);
+    // …e a entrega sai pelo relógio (300 ms de silêncio), como antes.
+    expect(t.rt.status.delivering).toBe(m.id);
+    // Saída nova: relê.
+    await t.screen('x');
+    await t.step(100);
+    expect(reads).toBe(after + 1);
+  });
+
+  it('diálogo na tela parada continua detectado depois de sair do estado de diálogo', async () => {
+    const t = await readyHooked();
+    await t.screen('\r\nDo you trust the files in this folder?');
+    await t.step(100);
+    expect(t.rt.status.state).toBe('waiting_input');
+    // O humano destrava; a tela (sem mudança) ainda mostra o diálogo no próximo tick.
+    t.rt.unstick();
+    expect(t.rt.status.state).toBe('idle');
+    await t.step(100);
+    expect(t.rt.status.state).toBe('waiting_input');
+  });
+});

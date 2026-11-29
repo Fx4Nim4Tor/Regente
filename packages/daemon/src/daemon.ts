@@ -60,8 +60,12 @@ import {
   readCanvas,
   readWorkspaceIndex,
   runDir,
-  writeCanvas,
-  writeWorkspaceIndex,
+  atomicWrite,
+  atomicWriteAsync,
+  canvasFile,
+  serializeCanvas,
+  serializeWorkspaceIndex,
+  workspaceIndexFile,
   type SavedNode,
   type SavedLink,
   type SavedRect,
@@ -293,6 +297,10 @@ export class Daemon {
   #active: string;
   #workspaceListeners = new Set<(list: UiWorkspace[], active: string) => void>();
   #saveTimer: NodeJS.Timeout | null = null;
+  /** Gravações do canvas em curso, em ordem. */
+  #saveQueue: Promise<void> = Promise.resolve();
+  /** Conteúdo gravado por último em cada arquivo do canvas (só grava o que mudou). */
+  #written = new Map<string, string>();
   #restoring = false;
   #stopping = false;
   #ctx: ApiContext | null = null;
@@ -466,14 +474,18 @@ export class Daemon {
         u = new SessionUsage(info.sessionId);
         this.#usage.set(info.ref.node, u);
       }
-      try {
-        if (u.poll()) {
-          this.#autoCompact(info, u.value);
+      const usage = u;
+      void usage
+        .poll()
+        .then((changed) => {
+          // O nó pode ter saído (ou trocado de sessão) durante a leitura.
+          if (!changed || this.#stopping || this.#nodes.get(info.ref.node) !== info || this.#usage.get(info.ref.node) !== usage) return;
+          this.#autoCompact(info, usage.value);
           for (const l of this.#nodeChangedListeners) l(info);
-        }
-      } catch {
-        // arquivo ocupado; tenta no próximo
-      }
+        })
+        .catch(() => {
+          // arquivo ocupado; tenta no próximo
+        });
     }
   }
 
@@ -948,25 +960,34 @@ export class Daemon {
     this.#workspacesChanged();
   }
 
+  /** Workspace novo (sem `parent`; um andar é `addFloor`). */
+  addWorkspace(input: { name: string; folder?: string | undefined; parent?: undefined }): UiWorkspace {
+    const id = newId('workspace');
+    const top = this.workspaces().filter((w) => !w.parent).length;
+    return this.#addWorkspace({ id, name: input.name.trim(), color: top % WORKSPACE_COLORS, folder: input.folder?.trim() || null, parent: null, branch: null, worktree: null });
+  }
+
   /**
-   * Workspace novo. Com `parent`, um andar: worktree do git em `<raiz>/floors/<id>`, num
-   * branch novo a partir do commit atual da pasta do projeto do pai.
+   * Andar novo: worktree do git em `<raiz>/floors/<id>`, num branch novo a partir do commit
+   * atual da pasta do projeto do pai. O git roda sem bloquear o daemon.
    */
-  addWorkspace(input: { name: string; folder?: string | undefined; parent?: string | undefined }): UiWorkspace {
+  async addFloor(input: { name: string; parent: string }): Promise<UiWorkspace> {
     const id = newId('workspace');
     const name = input.name.trim();
-    let ws: UiWorkspace;
-    if (input.parent) {
-      const parent = this.#workspace(input.parent);
-      if (parent.parent) throw new Error('um andar não tem andares; crie o andar no workspace principal');
-      if (!parent.folder) throw new Error(`defina a pasta do projeto de ${parent.name} antes de criar um andar`);
-      const path = join(this.root, 'floors', id);
-      const floor = createFloor(parent.folder, path, name);
-      ws = { id, name, color: parent.color, folder: floor.folder, parent: parent.id, branch: floor.branch, worktree: path };
-    } else {
-      const top = this.workspaces().filter((w) => !w.parent).length;
-      ws = { id, name, color: top % WORKSPACE_COLORS, folder: input.folder?.trim() || null, parent: null, branch: null, worktree: null };
+    const parent = this.#workspace(input.parent);
+    if (parent.parent) throw new Error('um andar não tem andares; crie o andar no workspace principal');
+    if (!parent.folder) throw new Error(`defina a pasta do projeto de ${parent.name} antes de criar um andar`);
+    const path = join(this.root, 'floors', id);
+    const floor = await createFloor(parent.folder, path, name);
+    if (!this.#workspaces.has(parent.id)) {
+      await removeFloor(parent.folder, path).catch(() => {});
+      throw new Error(`o workspace ${parent.name} foi removido enquanto o andar era criado`);
     }
+    return this.#addWorkspace({ id, name, color: parent.color, folder: floor.folder, parent: parent.id, branch: floor.branch, worktree: path });
+  }
+
+  #addWorkspace(ws: UiWorkspace): UiWorkspace {
+    const id = ws.id;
     this.#workspaces.set(id, ws);
     this.#active = id;
     this.#workspacesChanged();
@@ -996,10 +1017,12 @@ export class Daemon {
     const w = this.#workspace(ws);
     if (this.#workspaces.size === 1) throw new Error('é o único workspace');
     if (!w.parent && this.workspaces().some((x) => x.parent === w.id)) throw new Error(`remova os andares de ${w.name} antes`);
-    if (w.worktree && floorDirty(w.worktree)) {
+    if (w.worktree && (await floorDirty(w.worktree))) {
       throw new Error(`o andar ${w.name} tem mudanças não salvas no git (${w.worktree}); faça commit ou descarte antes de remover`);
     }
-    const repo = w.worktree ? floorRepo(w.worktree, this.#workspaces.get(w.parent ?? '')?.folder ?? null) : null;
+    const repo = w.worktree ? await floorRepo(w.worktree, this.#workspaces.get(w.parent ?? '')?.folder ?? null) : null;
+    // O workspace pode ter sido removido durante o git.
+    if (!this.#workspaces.has(ws)) return {};
 
     const nodes = this.nodes().filter((n) => n.ref.ws === ws);
     for (const n of nodes) n.dismissed = true;
@@ -1284,17 +1307,49 @@ export class Daemon {
     }, SAVE_DEBOUNCE_MS);
   }
 
+  /**
+   * Grava o canvas sem bloquear o daemon: monta o conteúdo agora e escreve só os arquivos que
+   * mudaram desde a última gravação, um depois do outro (`#saveQueue` mantém a ordem). `stop()`
+   * espera a fila e grava o que faltar de forma síncrona.
+   */
   #saveNow(): void {
-    if (!this.#opts.persistCanvas) return;
+    const files = this.#changedFiles();
+    if (!files?.length) return;
+    this.#saveQueue = this.#saveQueue
+      .then(async () => {
+        for (const [file, data] of files) {
+          await atomicWriteAsync(file, data);
+          this.#written.set(file, data);
+        }
+      })
+      .catch((e: unknown) => console.error('regented: não consegui gravar o canvas:', e));
+  }
+
+  #saveNowSync(): void {
     try {
-      writeWorkspaceIndex(this.root, { v: 1, active: this.#active, workspaces: this.workspaces() });
-      for (const ws of this.#workspaces.keys()) this.#saveWorkspace(ws);
+      for (const [file, data] of this.#changedFiles() ?? []) {
+        atomicWrite(file, data);
+        this.#written.set(file, data);
+      }
     } catch (e) {
       console.error('regented: não consegui gravar o canvas:', e);
     }
   }
 
-  #saveWorkspace(ws: string): void {
+  /** Arquivos do canvas (índice e um por workspace) cujo conteúdo difere do último gravado. */
+  #changedFiles(): Array<[string, string]> | null {
+    if (!this.#opts.persistCanvas) return null;
+    try {
+      const files: Array<[string, string]> = [[workspaceIndexFile(this.root), serializeWorkspaceIndex({ v: 1, active: this.#active, workspaces: this.workspaces() })]];
+      for (const ws of this.#workspaces.keys()) files.push([canvasFile(this.root, ws), this.#serializeWorkspace(ws)]);
+      return files.filter(([file, data]) => this.#written.get(file) !== data);
+    } catch (e) {
+      console.error('regented: não consegui gravar o canvas:', e);
+      return null;
+    }
+  }
+
+  #serializeWorkspace(ws: string): string {
     const nodes: SavedNode[] = [];
     for (const info of this.#nodes.values()) {
       if (!info.runtime || info.dismissed || info.ref.ws !== ws) continue;
@@ -1337,7 +1392,7 @@ export class Daemon {
       return { id: c.id, app: c.app, project: c.project, ...(layout && { layout }) };
     });
     const saved = new Set([...nodes.map((n) => n.id), ...notes.map((n) => n.id), ...portals.map((p) => p.id), ...attachments.map((a) => a.id), ...folders.map((f) => f.id), ...automations.map((a) => a.id), ...crafts.map((c) => c.id)]);
-    writeCanvas(this.root, ws, {
+    return serializeCanvas({
       portals,
       attachments,
       folders,
@@ -1936,12 +1991,16 @@ ${SKILL_BODY}`;
     if (this.#timer) clearInterval(this.#timer);
     this.#timer = null;
     // Grava o que estava pendente antes de matar os agentes; a saída deles não muda o canvas.
+    // As gravações em curso terminam antes (uma delas, mais velha, não pode sobrescrever esta).
+    this.#stopping = true;
     if (this.#saveTimer) {
       clearTimeout(this.#saveTimer);
       this.#saveTimer = null;
-      this.#saveNow();
+      await this.#saveQueue;
+      this.#saveNowSync();
+    } else {
+      await this.#saveQueue;
     }
-    this.#stopping = true;
     // Os apps de criação abertos fecham antes de tudo (H27: o daemon pode ser encerrado à força
     // logo depois, se o resto demorar).
     this.crafts.shutdown();

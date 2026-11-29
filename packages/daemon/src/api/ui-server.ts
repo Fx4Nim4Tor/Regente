@@ -25,6 +25,7 @@ import { TEMPLATE_MAX_BYTES, parseTemplate } from '@regente/storage';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { Daemon } from '../daemon.ts';
 import type { NodeInfo } from './dispatch.ts';
+import { PtyBatcher } from './pty-batch.ts';
 
 /**
  * Ponte da UI (PLANO 2.4): WebSocket em 127.0.0.1, porta livre, JSON-RPC 2.0.
@@ -161,6 +162,8 @@ class UiConnection {
   #subscribed = false;
   #helloTimer: NodeJS.Timeout | null;
   #offs: Array<() => void> = [];
+  /** Saída dos terminais, juntada por nó (até um quadro) antes de virar `pty.data`. */
+  #pty = new PtyBatcher((node, data) => this.#send({ jsonrpc: '2.0', method: 'pty.data', params: { node, data } }));
 
   constructor(ws: WebSocket, daemon: Daemon, token: string) {
     this.#ws = ws;
@@ -183,9 +186,12 @@ class UiConnection {
     if (this.#helloTimer) clearTimeout(this.#helloTimer);
     this.#helloTimer = null;
     for (const off of this.#offs.splice(0)) off();
+    this.#pty.dispose();
   }
 
   #send(payload: RpcResponse | ({ jsonrpc: '2.0' } & UiNotification)): void {
+    // A saída que esperava no lote sai antes de qualquer outra mensagem (a ordem não muda).
+    if (!('method' in payload && payload.method === 'pty.data')) this.#pty.flush();
     if (this.#ws.readyState !== this.#ws.OPEN) return;
     if (this.#ws.bufferedAmount > MAX_BUFFERED) return this.close(4008, 'cliente lento demais');
     this.#ws.send(JSON.stringify(payload));
@@ -673,8 +679,10 @@ class UiConnection {
       case 'layout.set':
       case 'presence':
         return { ok: true };
-      case 'workspace.add':
-        return d.addWorkspace(params as UiParamsOf<'workspace.add'>);
+      case 'workspace.add': {
+        const { name, folder, parent } = params as UiParamsOf<'workspace.add'>;
+        return parent ? d.addFloor({ name, parent }) : d.addWorkspace({ name, folder });
+      }
       case 'workspace.update': {
         const { ws, ...patch } = params as UiParamsOf<'workspace.update'>;
         return d.updateWorkspace(ws, patch);
@@ -843,7 +851,7 @@ class UiConnection {
     let pending: string[] | null = [];
     const off = s.onData((data) => {
       if (pending) pending.push(data);
-      else this.#notify({ method: 'pty.data', params: { node, data } });
+      else this.#pty.push(node, data);
     });
     this.#offs.push(off);
     const snapshot = await s.mirror.serializeNow();
@@ -851,7 +859,7 @@ class UiConnection {
     this.#notify({ method: 'pty.snapshot', params: { node, data: snapshot, cols, rows } });
     const buffered = pending;
     pending = null;
-    if (buffered.length) this.#notify({ method: 'pty.data', params: { node, data: buffered.join('') } });
+    if (buffered.length) this.#pty.push(node, buffered.join(''));
     void s.whenExited().then((e) => this.#notify({ method: 'pty.exit', params: { node, exitCode: e.exitCode } }));
   }
 }

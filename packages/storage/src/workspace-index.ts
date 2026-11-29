@@ -41,5 +41,10 @@ export function readWorkspaceIndex(root: string): { index: WorkspaceIndex | null
 }
 
 export function writeWorkspaceIndex(root: string, index: WorkspaceIndex): void {
-  atomicWrite(workspaceIndexFile(root), JSON.stringify(WorkspaceIndex.parse(index), null, 2) + '\n');
+  atomicWrite(workspaceIndexFile(root), serializeWorkspaceIndex(index));
+}
+
+/** O conteúdo de `workspaces.json` (validado). */
+export function serializeWorkspaceIndex(index: WorkspaceIndex): string {
+  return JSON.stringify(WorkspaceIndex.parse(index), null, 2) + '\n';
 }

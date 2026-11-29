@@ -72,6 +72,14 @@ export class ScreenMirror {
   #serializer: InstanceType<typeof serializeAddon.SerializeAddon>;
   #title = '';
   #disposed = false;
+  /** Muda a cada escrita e a cada redimensionamento: a tela pode ter mudado. */
+  #version = 0;
+  /** Escritas pedidas e já interpretadas pelo xterm (a interpretação é assíncrona). */
+  #writes = 0;
+  #parsed = 0;
+  /** Leituras da tela feitas na versão `#cacheVersion` (o tick relê a mesma tela muitas vezes). */
+  #cache = new Map<string, unknown>();
+  #cacheVersion = -1;
 
   constructor(opts: MirrorOptions) {
     this.term = new xterm.Terminal({
@@ -90,17 +98,51 @@ export class ScreenMirror {
   }
 
   write(data: string | Uint8Array): void {
-    if (!this.#disposed) this.term.write(data);
+    if (this.#disposed) return;
+    this.#version++;
+    this.#writes++;
+    this.term.write(data, () => this.#parsed++);
+  }
+
+  /**
+   * Muda sempre que a tela pode ter mudado (escrita ou redimensionamento). Mesma versão e
+   * `settled`: a tela é a mesma da última leitura.
+   */
+  get version(): number {
+    return this.#version;
+  }
+
+  /** Tudo que foi escrito já foi interpretado (`flush()` não teria o que esperar). */
+  get settled(): boolean {
+    return this.#parsed === this.#writes;
   }
 
   /** Resolve quando tudo que foi escrito até aqui já foi interpretado. */
   flush(): Promise<void> {
-    if (this.#disposed) return Promise.resolve();
+    if (this.#disposed || this.settled) return Promise.resolve();
     return new Promise((resolve) => this.term.write('', resolve));
   }
 
   resize(cols: number, rows: number): void {
-    if (!this.#disposed) this.term.resize(cols, rows);
+    if (this.#disposed) return;
+    this.#version++;
+    this.term.resize(cols, rows);
+  }
+
+  /**
+   * Leitura da tela guardada por versão. Só guarda com tudo interpretado: no meio de uma
+   * interpretação a tela ainda muda sem a versão mudar.
+   */
+  #memo<T>(key: string, compute: () => T): T {
+    if (!this.settled) return compute();
+    if (this.#cacheVersion !== this.#version) {
+      this.#cache.clear();
+      this.#cacheVersion = this.#version;
+    }
+    if (this.#cache.has(key)) return this.#cache.get(key) as T;
+    const value = compute();
+    this.#cache.set(key, value);
+    return value;
   }
 
   get cols(): number {
@@ -150,6 +192,10 @@ export class ScreenMirror {
    * (linha de status, rodapé, aviso de modo), que o TUI redesenha mesmo parado.
    */
   bodyText(): string {
+    return this.#memo('body', () => this.#bodyText());
+  }
+
+  #bodyText(): string {
     const b = this.term.buffer.active;
     const lines: string[] = [];
     for (let y = b.baseY; y <= b.baseY + b.cursorY; y++) lines.push(this.lineText(y));
@@ -185,6 +231,11 @@ export class ScreenMirror {
    * (quebras automáticas reunidas), sem espaços à direita e sem linhas vazias no fim.
    */
   text(opts: TextOptions = {}): string {
+    if (opts.lines === undefined && !opts.scrollback) return this.#memo('text', () => this.#text(opts));
+    return this.#text(opts);
+  }
+
+  #text(opts: TextOptions): string {
     const b = this.term.buffer.active;
     const start = opts.scrollback ? 0 : b.viewportY;
     const end = b.viewportY + this.term.rows;
@@ -208,6 +259,12 @@ export class ScreenMirror {
    * dele. Células esmaecidas (placeholder) não contam como rascunho.
    */
   findPrompt(prompt: RegExp, opts: FindPromptOptions = {}): PromptMatch | null {
+    // O resultado é compartilhado entre chamadas na mesma versão: não deve ser alterado.
+    if (opts.ignore || prompt.global || prompt.sticky) return this.#findPrompt(prompt, opts);
+    return this.#memo(`prompt|${prompt.source}|${prompt.flags}|${opts.lookback ?? 8}`, () => this.#findPrompt(prompt, opts));
+  }
+
+  #findPrompt(prompt: RegExp, opts: FindPromptOptions): PromptMatch | null {
     const lookback = opts.lookback ?? 8;
     const ignore = opts.ignore ?? isDimCell;
     const cursor = this.cursorRow;
@@ -234,11 +291,19 @@ export class ScreenMirror {
     return r;
   }
 
-  /** Início (linha absoluta) da última linha lógica que contém `needle`, ou null. */
-  findLastRow(needle: string): number | null {
+  /**
+   * Início (linha absoluta) da última linha lógica que contém `needle`, ou null. `within`: só as
+   * linhas lógicas que terminam nas últimas `within` linhas do buffer (padrão: o buffer inteiro).
+   */
+  findLastRow(needle: string, within = Number.POSITIVE_INFINITY): number | null {
+    return this.#memo(`last|${within}|${needle}`, () => this.#findLastRow(needle, within));
+  }
+
+  #findLastRow(needle: string, within: number): number | null {
     const b = this.term.buffer.active;
     let end = b.length - 1;
-    while (end >= 0) {
+    const stop = Math.max(0, b.length - within);
+    while (end >= stop) {
       const start = this.logicalStart(end);
       let text = '';
       for (let r = start; r <= end; r++) text += b.getLine(r)?.translateToString(true) ?? '';
