@@ -27,6 +27,8 @@ contextBridge.exposeInMainWorld('regente', {
   craftPark: (hwnd: number): Promise<boolean> => ipcRenderer.invoke('regente:craft-park', hwnd),
   /** H28: a próxima captura pedida pela página é esta janela (religar o vídeo pausado). */
   craftCapture: (hwnd: number): Promise<boolean> => ipcRenderer.invoke('regente:craft-capture', hwnd),
+  /** H28: um app está abrindo; a janela dele nasce escondida. */
+  craftArm: (): Promise<boolean> => ipcRenderer.invoke('regente:craft-arm'),
   /** O app saiu de cima do bloco (você voltou ao Regente). */
   onCraftEditEnd: (cb: (hwnd: number) => void): (() => void) => {
     const fn = (_e: unknown, hwnd: number) => cb(hwnd);

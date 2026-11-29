@@ -170,6 +170,24 @@ function Shell() {
   const activeRef = useRef(active);
   activeRef.current = active;
   // Workspace de outra pessoa (C6): quem só vê não mexe no canvas.
+  // H28: ao abrir um workspace (o Regente abrindo ou trocando de workspace), os editores dele já
+  // abrem; um bloco colocado depois espera o Abrir. Cada um só uma vez por sessão do Regente
+  // (fechou à mão, fica fechado).
+  const autoOpened = useRef(new Set<string>());
+  const craftsNow = useRef(s.crafts);
+  craftsNow.current = s.crafts;
+  const catalogNow = useRef(s.craftCatalog);
+  catalogNow.current = s.craftCatalog;
+  const craftsLoaded = s.craftCatalog.length > 0;
+  useEffect(() => {
+    if (!active || !craftsLoaded) return;
+    const installed = new Set(catalogNow.current.filter((e) => e.installed).map((e) => e.app));
+    for (const c of craftsNow.current) {
+      if (c.ws !== active || c.running || c.starting || autoOpened.current.has(c.id) || !installed.has(c.app)) continue;
+      autoOpened.current.add(c.id);
+      session.request('craft.open', { craft: c.id }).catch(() => {});
+    }
+  }, [active, craftsLoaded]);
   const remote = s.workspaces.find((w) => w.id === active)?.remote;
   const readOnly = remote?.role === 'view';
   const readOnlyRef = useRef(readOnly);

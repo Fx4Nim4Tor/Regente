@@ -688,6 +688,13 @@ if (!app.requestSingleInstanceLock()) {
       watchCraftDialogs(pid, r.hwnd);
       return { hwnd: r.hwnd, sourceId: id, width: r.info.cw, height: r.info.ch };
     });
+    // H28: um app de criação está abrindo: a janela dele nasce escondida (sem aparecer maximizada
+    // no Windows antes de o Regente esconder).
+    ipcMain.handle('regente:craft-arm', async (e) => {
+      if (!fromApp(e) || process.platform !== 'win32') return false;
+      await craftWindows.arm(join(root, 'apps'), 60_000);
+      return true;
+    });
     // H28: religar o vídeo de uma janela já escondida (a captura para quando ninguém vê o bloco,
     // ou enquanto a janela de verdade está em cima dele).
     ipcMain.handle('regente:craft-capture', async (e, hwnd: unknown) => {

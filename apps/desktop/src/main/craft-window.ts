@@ -90,7 +90,7 @@ public static class RegWin {
   static ITaskbarList bar;
 
   // Tira o botão da barra de tarefas (mesmo que o app recoloque o estilo por um instante).
-  static void NoTab(IntPtr h) {
+  public static void NoTab(IntPtr h) {
     try {
       if (bar == null) { bar = (ITaskbarList)new TaskbarList(); bar.HrInit(); }
       bar.DeleteTab(h);
@@ -170,6 +170,201 @@ public static class RegWin {
   }
 
 }
+
+// H28: pega a janela do app logo que ela nasce (ainda invisível), antes de ele se mostrar
+// maximizado na tela: transparente, sem barra de tarefas e fora das telas. O FilmCraft ignora o
+// pedido de abrir escondido e se maximiza ~0,7 s depois de criar a janela; sem isto ele aparecia
+// no Windows inteiro até o Regente esconder.
+public static class Catcher {
+  [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr h, uint key, byte alpha, uint flags);
+  [DllImport("user32.dll")] static extern bool GetLayeredWindowAttributes(IntPtr h, out uint key, out byte alpha, out uint flags);
+  [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h, int c);
+  [DllImport("user32.dll")] static extern int SetWindowRgn(IntPtr h, IntPtr rgn, bool redraw);
+  [DllImport("user32.dll")] static extern int GetWindowRgnBox(IntPtr h, out RegWin.RECT r);
+  [DllImport("gdi32.dll")] static extern IntPtr CreateRectRgn(int a, int b, int c, int d);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, uint flags, System.Text.StringBuilder s, ref uint n);
+  public delegate void WinEventProc(IntPtr hook, uint ev, IntPtr h, int obj, int child, uint thread, uint time);
+  [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventProc f, uint pid, uint tid, uint flags);
+  [DllImport("user32.dll")] static extern int GetMessage(out MSG m, IntPtr h, uint a, uint b);
+  [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG m);
+  [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref MSG m);
+  [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr h; public uint m; public IntPtr w, l; public uint t; public int x, y; }
+  const int LAYERED = 0x80000, TOOL = 0x80, APP = 0x40000;
+  const uint ASYNC = 0x4000, NOSIZE = 0x0001, NOMOVE = 0x0002, NOZORDER = 0x0004, NOACTIVATE = 0x0010, FRAME = 0x0020;
+  static readonly WinEventProc proc = OnEvent;
+  static System.Threading.Thread hookThread, finisher;
+  static volatile int deadline;
+  static volatile string root = "";
+  static readonly object gate = new object();
+  // Janela segurada -> último momento em que ela mexeu (0: ainda invisível).
+  static readonly System.Collections.Generic.Dictionary<long, int> held = new System.Collections.Generic.Dictionary<long, int>();
+  static readonly System.Collections.Generic.HashSet<long> done = new System.Collections.Generic.HashSet<long>();
+  static readonly System.Collections.Generic.HashSet<long> busy = new System.Collections.Generic.HashSet<long>();
+  static readonly System.Collections.Generic.Dictionary<uint, bool> isApp = new System.Collections.Generic.Dictionary<uint, bool>();
+
+  // Vigia por ms milissegundos as janelas novas de programas dentro de dir (a pasta dos apps).
+  public static void Arm(string dir, int ms) {
+    lock (gate) {
+      root = dir.TrimEnd('\\').ToLowerInvariant() + "\\";
+      deadline = Environment.TickCount + ms;
+      isApp.Clear();
+      IntPtr fg = RegWin.GetForegroundWindow();
+      if (fg != IntPtr.Zero) lastFg = fg;
+      if (hookThread == null) {
+        hookThread = new System.Threading.Thread(HookLoop);
+        hookThread.IsBackground = true;
+        hookThread.Start();
+      }
+      // O app pode ter criado a janela (ainda invisível) antes deste aviso chegar.
+      System.Threading.ThreadPool.QueueUserWorkItem(_ => RegWin.EnumWindows((h, l) => { if (!RegWin.IsWindowVisible(h)) { try { Touch(h, true); } catch { } } return true; }, IntPtr.Zero));
+      if (finisher == null || !finisher.IsAlive) {
+        finisher = new System.Threading.Thread(FinishLoop);
+        finisher.IsBackground = true;
+        finisher.Start();
+      }
+    }
+  }
+
+  [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr p, out long c, out long e, out long k, out long u);
+  // Processo aberto há menos de 15 s (a janela dele é nova, mesmo que o aviso tenha chegado tarde).
+  static bool Young(uint pid) {
+    IntPtr p = OpenProcess(0x1000, false, pid);
+    if (p == IntPtr.Zero) return false;
+    long c, e, k, u;
+    bool ok = GetProcessTimes(p, out c, out e, out k, out u);
+    CloseHandle(p);
+    return ok && (DateTime.UtcNow - DateTime.FromFileTimeUtc(c)).TotalSeconds < 15;
+  }
+
+  static bool Armed { get { return Environment.TickCount - deadline < 0; } }
+
+  static bool AppProcess(uint pid) {
+    bool v;
+    lock (gate) if (isApp.TryGetValue(pid, out v)) return v;
+    v = false;
+    IntPtr p = OpenProcess(0x1000, false, pid);
+    if (p != IntPtr.Zero) {
+      var sb = new System.Text.StringBuilder(1024); uint n = 1024;
+      if (QueryFullProcessImageName(p, 0, sb, ref n)) {
+        string path = sb.ToString().ToLowerInvariant();
+        v = path.StartsWith(root) && (path.EndsWith("\\filmcraft.exe") || path.EndsWith("\\photocraft.exe"));
+      }
+      CloseHandle(p);
+    }
+    lock (gate) isApp[pid] = v;
+    return v;
+  }
+
+  // Avisos do Windows (criar, mostrar, mudar de lugar/estado) de qualquer janela; reage na hora.
+  static void HookLoop() {
+    SetWinEventHook(0x8000, 0x800B, IntPtr.Zero, proc, 0, 0, 0x0000 | 0x0002);
+    SetWinEventHook(0x0003, 0x0003, IntPtr.Zero, proc, 0, 0, 0x0000 | 0x0002);
+    MSG m;
+    while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) { TranslateMessage(ref m); DispatchMessage(ref m); }
+  }
+
+  static void OnEvent(IntPtr hook, uint ev, IntPtr h, int obj, int child, uint thread, uint time) {
+    if (obj != 0 || child != 0 || h == IntPtr.Zero) return;
+    if (ev == 0x0003) { try { Foreground(h); } catch { } return; }
+    try { Touch(h, ev == 0x8000); } catch { }
+  }
+
+  // O app escondido pegou o foco ao se mostrar: devolve a quem tinha antes (o teclado não pode ir
+  // para uma janela invisível).
+  static IntPtr lastFg;
+  [DllImport("user32.dll")] static extern bool PeekMessage(out MSG m, IntPtr h, uint a, uint b, uint r);
+  static void Foreground(IntPtr h) {
+    bool mine;
+    lock (gate) mine = held.ContainsKey(h.ToInt64());
+    if (!mine) {
+      uint pid; RegWin.GetWindowThreadProcessId(h, out pid);
+      if (!(Armed && AppProcess(pid))) lastFg = h;
+      return;
+    }
+    if (lastFg == IntPtr.Zero || !RegWin.IsWindow(lastFg)) return;
+    uint fgPid, a = RegWin.GetWindowThreadProcessId(h, out fgPid), b = RegWin.GetCurrentThreadId();
+    bool att = a != 0 && a != b && RegWin.AttachThreadInput(b, a, true);
+    RegWin.SetForegroundWindow(lastFg);
+    if (att) RegWin.AttachThreadInput(b, a, false);
+  }
+
+  // Confere uma janela; o que pode travar (mexer no estilo de outro programa) vai para outra linha.
+  static void Touch(IntPtr h, bool created) {
+    long k = h.ToInt64();
+    lock (gate) {
+      if (done.Contains(k)) return;
+      if (!held.ContainsKey(k) && !Armed) return;
+    }
+    if (RegWin.GetWindow(h, 4) != IntPtr.Zero) return;
+    uint pid; RegWin.GetWindowThreadProcessId(h, out pid);
+    if (!AppProcess(pid)) return;
+    bool vis = RegWin.IsWindowVisible(h);
+    lock (gate) {
+      if (!held.ContainsKey(k)) {
+        // Já visível na primeira vez: é de um app que já estava aberto; não mexe.
+        if (vis && !created && !Young(pid)) { done.Add(k); return; }
+        held[k] = 0;
+      }
+      if (vis) held[k] = Environment.TickCount;
+      if (busy.Contains(k)) return;
+      busy.Add(k);
+    }
+    System.Threading.ThreadPool.QueueUserWorkItem(_ => {
+      try { Hide(h, vis); } catch { }
+      lock (gate) busy.Remove(k);
+    });
+  }
+
+  // Transparente, sem barra de tarefas; visível: tamanho normal e fora das telas.
+  static void Hide(IntPtr h, bool vis) {
+    // Área visível vazia: nada da janela aparece, mesmo maximizada (o app não desfaz isso).
+    // Já visível: o botão da barra sai antes de tudo (não depende do app responder).
+    if (vis) RegWin.NoTab(h);
+    RegWin.RECT rb;
+    if (GetWindowRgnBox(h, out rb) == 0) SetWindowRgn(h, CreateRectRgn(0, 0, 0, 0), false);
+    int ex = RegWin.GetWindowLong(h, -20);
+    uint key; byte alpha = 255; uint fl;
+    bool clear = (ex & LAYERED) != 0 && GetLayeredWindowAttributes(h, out key, out alpha, out fl) && alpha == 0;
+    if (!clear || (ex & TOOL) == 0 || (ex & APP) != 0) {
+      RegWin.SetWindowLong(h, -20, (ex | LAYERED | TOOL) & ~APP);
+      SetLayeredWindowAttributes(h, 0, 0, 2);
+    }
+    if (!vis) return;
+    if (RegWin.IsZoomed(h) || RegWin.IsIconic(h)) ShowWindowAsync(h, 4);
+    RegWin.RECT r; RegWin.GetWindowRect(h, out r);
+    int vx = RegWin.GetSystemMetrics(76), vy = RegWin.GetSystemMetrics(77);
+    int px = vx - (r.R - r.L) - 64;
+    if (r.L != px || r.T != vy) RegWin.SetWindowPos(h, IntPtr.Zero, px, vy, 0, 0, NOSIZE | NOZORDER | NOACTIVATE | ASYNC);
+  }
+
+  // Quieta fora das telas por 1,5 s: volta a ser opaca (a captura precisa dos quadros).
+  static void FinishLoop() {
+    for (;;) {
+      System.Threading.Thread.Sleep(100);
+      var ready = new System.Collections.Generic.List<long>();
+      lock (gate) {
+        var gone = new System.Collections.Generic.List<long>();
+        foreach (var kv in held) {
+          IntPtr h = new IntPtr(kv.Key);
+          if (!RegWin.IsWindow(h)) { gone.Add(kv.Key); continue; }
+          if (kv.Value != 0 && Environment.TickCount - kv.Value > 1500 && !busy.Contains(kv.Key) && RegWin.IsWindowVisible(h) && !RegWin.IsZoomed(h) && RegWin.MonitorFromWindow(h, 0) == IntPtr.Zero) ready.Add(kv.Key);
+        }
+        foreach (var k in gone) held.Remove(k);
+        foreach (var k in ready) { held.Remove(k); done.Add(k); }
+        if (held.Count == 0 && !Armed && ready.Count == 0) return;
+      }
+      foreach (var k in ready) {
+        IntPtr h = new IntPtr(k);
+        int ex = RegWin.GetWindowLong(h, -20);
+        RegWin.SetWindowLong(h, -20, ex & ~LAYERED);
+        SetWindowRgn(h, IntPtr.Zero, true);
+        RegWin.SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, NOSIZE | NOMOVE | NOZORDER | NOACTIVATE | FRAME | ASYNC);
+      }
+    }
+  }
+}
 '@
 
 # Pixels de verdade (sem a escala de tela que o Windows aplica a processos sem DPI).
@@ -178,7 +373,7 @@ public static class RegWin {
 while ($null -ne ($line = [Console]::In.ReadLine())) {
   $a = $line.Split(' ')
   try {
-    $h = if ($a.Length -gt 1) { [IntPtr][long]$a[1] } else { [IntPtr]::Zero }
+    $h = if ($a.Length -gt 1 -and $a[1] -match '^-?\d+$') { [IntPtr][long]$a[1] } else { [IntPtr]::Zero }
     switch ($a[0]) {
       'find' { $f = [RegWin]::Find([uint32]$a[1]); [Console]::Out.WriteLine("{""hwnd"":$([long]$f)}") }
       'info' { [Console]::Out.WriteLine([RegWin]::Info($h)) }
@@ -187,6 +382,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'guard' { $f = [RegWin]::Guard($h); [Console]::Out.WriteLine("{""fixed"":$($f.ToString().ToLower())}") }
       'edit' { $ok = [RegWin]::Edit($h, [int]$a[2], [int]$a[3], [IntPtr][long]$a[4]); [Console]::Out.WriteLine("{""ok"":$($ok.ToString().ToLower())}") }
       'size' { [RegWin]::Size($h, [int]$a[2], [int]$a[3]); [Console]::Out.WriteLine([RegWin]::Info($h)) }
+      'arm' { [Catcher]::Arm($line.Substring(4, $line.LastIndexOf(' ') - 4), [int]$a[-1]); [Console]::Out.WriteLine('{"ok":true}') }
       'tick' {
         # Vigia numa ida e volta: tick <hwnd> <pid> <cx> <cy> <tab 0|1>
         if (-not [RegWin]::IsWindow($h)) { [Console]::Out.WriteLine('{"alive":false}') }
@@ -278,6 +474,15 @@ export class CraftWindows {
   /** Diálogos do app fora das telas vão para o centro dado (pixels de tela); devolve quantos moveu. */
   async dialogs(pid: number, hwnd: number, cx: number, cy: number): Promise<number> {
     return Number((await this.#ask(`dialogs ${Math.trunc(pid)} ${Math.trunc(hwnd)} ${Math.round(cx)} ${Math.round(cy)}`))['moved'] ?? 0);
+  }
+
+  /**
+   * H28: por `ms`, toda janela nova de um app instalado em `dir` nasce escondida (transparente,
+   * sem barra de tarefas, fora das telas) em vez de aparecer maximizada no Windows. Chamar logo
+   * que o app começa a abrir.
+   */
+  async arm(dir: string, ms = 30_000): Promise<void> {
+    await this.#ask(`arm ${dir.replace(/[\r\n]/g, '')} ${Math.trunc(ms)}`);
   }
 
   /**
