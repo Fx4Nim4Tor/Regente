@@ -21,7 +21,7 @@
  * Com a escala do DevTools, a lista do `<select>` abre no tamanho normal do sistema (não acompanha o
  * zoom), como no modo dispositivo do Chrome.
  */
-import { screen, type WebContents } from 'electron';
+import { BrowserWindow, screen, type WebContents } from 'electron';
 
 export interface PortalView {
   /** Largura e altura do layout da página, em px CSS (o corpo do nó). */
@@ -101,9 +101,8 @@ export async function setPortalView(wc: WebContents, v: PortalView | null): Prom
   watch(wc);
   await apply(wc, clean);
   // A trava às vezes se perde logo depois de o webview mudar de tamanho: confere cedo.
-  for (const ms of SOON_MS) setTimeout(() => void check(wc).catch(() => {}), ms);
+  schedule(wc);
 }
-const SOON_MS = [150, 500];
 
 /** Volta ao layout preso do portal depois que um agente usou outro tamanho (`viewport reset`). */
 export async function restorePortalView(wc: WebContents): Promise<boolean> {
@@ -112,6 +111,7 @@ export async function restorePortalView(wc: WebContents): Promise<boolean> {
   if (!v) return false;
   applied.delete(wc);
   await apply(wc, v);
+  schedule(wc);
   return true;
 }
 
@@ -128,8 +128,38 @@ export function forgetPortalView(wc: WebContents): void {
   applied.delete(wc);
 }
 
-/** De quanto em quanto tempo a trava de cada portal é conferida na própria página. */
-const CHECK_MS = 1000;
+/**
+ * Quando a trava é conferida na própria página, contando de cada mudança (tamanho, navegação, janela
+ * que volta a aparecer). Depois do último, nada roda até a próxima mudança: cada conferência é um
+ * `Runtime.evaluate` pelo DevTools, e conferir sempre pesava em máquina fraca (B3).
+ */
+const CHECK_AT_MS = [150, 500, 1000, 2000, 5000];
+const timers = new WeakMap<WebContents, ReturnType<typeof setTimeout>[]>();
+/** Portais vivos (para conferir de novo quando a janela deles volta a aparecer). */
+const live = new Set<WebContents>();
+const windows = new WeakSet<BrowserWindow>();
+
+const hostWindow = (wc: WebContents): BrowserWindow | null => {
+  const host = wc.hostWebContents;
+  return host && !host.isDestroyed() ? BrowserWindow.fromWebContents(host) : null;
+};
+
+/** Janela minimizada ou escondida na bandeja: a página não aparece e não há o que conferir. */
+const hidden = (wc: WebContents): boolean => {
+  const w = hostWindow(wc);
+  return !!w && (w.isDestroyed() || !w.isVisible() || w.isMinimized());
+};
+
+/** (Re)começa a série de conferências do portal; com a janela escondida, nenhuma. */
+function schedule(wc: WebContents): void {
+  for (const t of timers.get(wc) ?? []) clearTimeout(t);
+  timers.delete(wc);
+  if (wc.isDestroyed() || !views.has(wc) || hidden(wc)) return;
+  timers.set(
+    wc,
+    CHECK_AT_MS.map((ms) => setTimeout(() => !wc.isDestroyed() && !hidden(wc) && void check(wc).catch(() => {}), ms)),
+  );
+}
 
 /**
  * Confere na página se a trava ainda vale (largura e altura do layout = as do nó) e reaplica se não.
@@ -190,7 +220,8 @@ const watched = new WeakSet<WebContents>();
 /**
  * Ao trocar de página o Chromium reaplica o zoom que guarda por site (versões anteriores do Regente
  * gravaram lá o zoom do workspace). Reaplicamos daqui mesmo, sem depender dos eventos do renderer.
- * E a cada segundo a trava é conferida na página (`check`).
+ * Depois de cada navegação, e quando a janela volta a aparecer, a trava é conferida na página
+ * algumas vezes (`schedule`).
  */
 function watch(wc: WebContents): void {
   if (watched.has(wc)) return;
@@ -200,11 +231,25 @@ function watch(wc: WebContents): void {
     if (!v || agentSized.has(wc)) return;
     applied.delete(wc);
     void apply(wc, v).catch(() => {});
+    schedule(wc);
   };
   wc.on('did-navigate', again);
   wc.on('did-navigate-in-page', again);
   wc.on('did-finish-load', again);
-  const timer = setInterval(() => void check(wc).catch(() => {}), CHECK_MS);
-  wc.once('destroyed', () => clearInterval(timer));
+  live.add(wc);
+  wc.once('destroyed', () => {
+    live.delete(wc);
+    for (const t of timers.get(wc) ?? []) clearTimeout(t);
+    timers.delete(wc);
+  });
+  const win = hostWindow(wc);
+  if (win && !windows.has(win)) {
+    windows.add(win);
+    const shown = () => {
+      for (const p of live) if (!p.isDestroyed() && hostWindow(p) === win) schedule(p);
+    };
+    win.on('show', shown);
+    win.on('restore', shown);
+  }
   wc.debugger.on('detach', (_e, reason) => log(`wc${wc.id} debugger desligado: ${reason}`));
 }

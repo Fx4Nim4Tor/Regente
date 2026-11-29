@@ -438,6 +438,10 @@ function createWindow(): void {
   });
   // H27: voltar ao Regente (ou mexer na janela dele) encerra a edição no lugar de um app de criação.
   for (const ev of ['focus', 'move', 'resize', 'minimize', 'hide'] as const) win.on(ev as 'focus', endCraftEdit);
+  // B3: minimizada ou na bandeja, a janela não recebe a tela do Android (quadros RGBA a até 30 fps).
+  win.on('minimize', () => android.setPaused(true));
+  win.on('hide', () => android.setPaused(true));
+  for (const ev of ['restore', 'show'] as const) win.on(ev as 'show', () => win && android.setPaused(win.isMinimized() || !win.isVisible()));
   win.on('closed', () => (win = null));
   void win.loadFile(join(OUT, 'renderer', 'index.html'));
 }
