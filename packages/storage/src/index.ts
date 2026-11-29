@@ -33,8 +33,11 @@ export {
   SavedNode,
   SavedRect,
   SavedViewport,
+  atomicWrite,
+  atomicWriteAsync,
   canvasFile,
   readCanvas,
+  serializeCanvas,
   writeCanvas,
 } from './canvas-file.ts';
 export {
@@ -46,4 +49,4 @@ export {
   TemplateFile,
   parseTemplate,
 } from './template-file.ts';
-export { WorkspaceIndex, readWorkspaceIndex, workspaceIndexFile, writeWorkspaceIndex } from './workspace-index.ts';
+export { WorkspaceIndex, readWorkspaceIndex, serializeWorkspaceIndex, workspaceIndexFile, writeWorkspaceIndex } from './workspace-index.ts';

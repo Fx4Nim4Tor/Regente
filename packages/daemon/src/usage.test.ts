@@ -50,19 +50,19 @@ describe('UsageTally', () => {
 });
 
 describe('SessionUsage', () => {
-  it('acha o arquivo da sessão em qualquer pasta de projeto e lê só o que cresceu', () => {
+  it('acha o arquivo da sessão em qualquer pasta de projeto e lê só o que cresceu', async () => {
     dir = mkdtempSync(join(tmpdir(), 'regente-usage-'));
     const sid = '11111111-2222-3333-4444-555555555555';
     const proj = join(dir, 'projects', 'C--algum-projeto');
     const u = new SessionUsage(sid, dir);
-    expect(u.poll(10_000)).toBe(false);
+    expect(await u.poll(10_000)).toBe(false);
     mkdirSync(proj, { recursive: true });
     writeFileSync(join(proj, `${sid}.jsonl`), line('m1', { input_tokens: 3, output_tokens: 4 }));
-    expect(u.poll(20_000)).toBe(true);
+    expect(await u.poll(20_000)).toBe(true);
     expect(u.value!.total).toBe(7);
-    expect(u.poll(21_000)).toBe(false);
+    expect(await u.poll(21_000)).toBe(false);
     appendFileSync(join(proj, `${sid}.jsonl`), line('m2', { input_tokens: 1, output_tokens: 1 }));
-    expect(u.poll(22_000)).toBe(true);
+    expect(await u.poll(22_000)).toBe(true);
     expect(u.value!.total).toBe(9);
   });
 });

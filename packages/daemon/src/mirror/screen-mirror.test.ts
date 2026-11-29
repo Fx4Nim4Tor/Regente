@@ -135,3 +135,48 @@ describe('check e remoção de segredos', () => {
     expect(checkScreen(m, { lines: 0 }).split('\n')).toHaveLength(1);
   });
 });
+
+describe('ScreenMirror: versão e leituras guardadas', () => {
+  it('a versão muda a cada escrita e redimensionamento; settled só com tudo interpretado', async () => {
+    const m = await screen('a');
+    const v = m.version;
+    expect(m.settled).toBe(true);
+    m.write('b');
+    expect(m.version).toBe(v + 1);
+    expect(m.settled).toBe(false);
+    await m.flush();
+    expect(m.settled).toBe(true);
+    m.resize(30, 6);
+    expect(m.version).toBe(v + 2);
+  });
+
+  it('mesma versão devolve a mesma leitura; escrita nova relê', async () => {
+    const m = await screen('linha 1\r\n> rascunho');
+    const text = m.text();
+    const prompt = m.findPrompt(/^> /);
+    expect(m.text()).toBe(text);
+    expect(m.findPrompt(/^> /)).toBe(prompt); // o mesmo objeto: não releu a tela
+    expect(m.bodyText()).toBe(m.bodyText());
+    m.write('!');
+    await m.flush();
+    expect(m.text()).toBe('linha 1\n> rascunho!');
+    expect(m.findPrompt(/^> /)!.draft).toBe('rascunho!');
+    expect(m.findPrompt(/^> /)).not.toBe(prompt);
+  });
+
+  it('não guarda leitura feita no meio da interpretação', async () => {
+    const m = await screen('a');
+    m.write('bc');
+    // Ainda não interpretado: a leitura não fica guardada para a versão nova.
+    m.text();
+    await m.flush();
+    expect(m.text()).toBe('abc');
+  });
+
+  it('findLastRow com limite olha só as últimas linhas do buffer', async () => {
+    const m = await screen(`ALVO\r\n${Array.from({ length: 30 }, (_, i) => `l${i}`).join('\r\n')}`, 40, 6);
+    expect(m.findLastRow('ALVO')).toBe(0);
+    expect(m.findLastRow('ALVO', 10)).toBeNull();
+    expect(m.findLastRow('l29', 10)).not.toBeNull();
+  });
+});

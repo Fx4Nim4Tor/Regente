@@ -1,5 +1,5 @@
-import { execFile, execFileSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 
 /**
@@ -10,14 +10,15 @@ import { dirname, join, relative } from 'node:path';
 
 export class FloorError extends Error {}
 
-function git(cwd: string, args: string[]): string {
-  try {
-    return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
-  } catch (e) {
-    const err = e as { stderr?: string; code?: string; message: string };
-    if (err.code === 'ENOENT') throw new FloorError('git não encontrado neste computador');
-    throw new FloorError((err.stderr || err.message).trim().split('\n')[0] ?? 'git falhou');
-  }
+/** `git -C cwd …` sem bloquear o daemon (cada chamada leva dezenas de ms no Windows). */
+function git(cwd: string, args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true }, (e, stdout, stderr) => {
+      if (!e) return resolve(stdout.trim());
+      if ((e as { code?: unknown }).code === 'ENOENT') return reject(new FloorError('git não encontrado neste computador'));
+      reject(new FloorError((stderr || e.message).trim().split('\n')[0] ?? 'git falhou'));
+    });
+  });
 }
 
 /** "Correção do Login" → "correcao-do-login" (nome de branch seguro). */
@@ -38,10 +39,10 @@ export function slugify(name: string): string {
  * Devolve o branch e a pasta equivalente a `folder` dentro do worktree (a pasta pode ser uma
  * subpasta do repositório).
  */
-export function createFloor(folder: string, path: string, name: string): { branch: string; folder: string } {
+export async function createFloor(folder: string, path: string, name: string): Promise<{ branch: string; folder: string }> {
   let top: string;
   try {
-    top = git(folder, ['rev-parse', '--show-toplevel']);
+    top = await git(folder, ['rev-parse', '--show-toplevel']);
   } catch (e) {
     if (e instanceof FloorError && /not a git repository|não é um repositório/i.test(e.message)) {
       throw new FloorError(`a pasta do projeto não é um repositório git: ${folder}`);
@@ -49,21 +50,21 @@ export function createFloor(folder: string, path: string, name: string): { branc
     throw e;
   }
   try {
-    git(top, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+    await git(top, ['rev-parse', '--verify', '--quiet', 'HEAD']);
   } catch {
     throw new FloorError('o repositório ainda não tem nenhum commit; faça o primeiro antes de criar um andar');
   }
   const base = `regente/${slugify(name)}`;
   let branch = base;
-  for (let i = 2; branchExists(top, branch); i++) branch = `${base}-${i}`;
-  mkdirSync(dirname(path), { recursive: true });
-  git(top, ['worktree', 'add', '-b', branch, path]);
+  for (let i = 2; await branchExists(top, branch); i++) branch = `${base}-${i}`;
+  await mkdir(dirname(path), { recursive: true });
+  await git(top, ['worktree', 'add', '-b', branch, path]);
   return { branch, folder: join(path, relative(top, folder)) };
 }
 
-function branchExists(top: string, branch: string): boolean {
+async function branchExists(top: string, branch: string): Promise<boolean> {
   try {
-    git(top, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
+    await git(top, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
     return true;
   } catch {
     return false;
@@ -71,18 +72,18 @@ function branchExists(top: string, branch: string): boolean {
 }
 
 /** Repositório principal de um worktree (`fallback` se o worktree sumiu). */
-export function floorRepo(path: string, fallback: string | null): string | null {
+export async function floorRepo(path: string, fallback: string | null): Promise<string | null> {
   try {
-    return dirname(git(path, ['rev-parse', '--path-format=absolute', '--git-common-dir']));
+    return dirname(await git(path, ['rev-parse', '--path-format=absolute', '--git-common-dir']));
   } catch {
     return fallback;
   }
 }
 
 /** Mudanças não salvas no git (inclusive arquivos novos)? Worktree que sumiu: nada a perder. */
-export function floorDirty(path: string): boolean {
+export async function floorDirty(path: string): Promise<boolean> {
   try {
-    return git(path, ['status', '--porcelain']) !== '';
+    return (await git(path, ['status', '--porcelain'])) !== '';
   } catch {
     return false;
   }

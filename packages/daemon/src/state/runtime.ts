@@ -1,7 +1,8 @@
-import type { AgentProfile } from '@regente/adapters';
+import type { AgentProfile, DialogRule } from '@regente/adapters';
 import { parseHeader, renderDelivery, renderHeader, type Envelope, type HookEvent, type NodeState, type SelfStatus } from '@regente/protocol';
 import { realClock, type Clock, type MessageBus } from '../bus/bus.ts';
 import { checkScreen } from '../mirror/check.ts';
+import type { PromptMatch } from '../mirror/screen-mirror.ts';
 import type { PtySession } from '../pty/session.ts';
 import { applyHumanInput, submitsPrompt } from './human-draft.ts';
 import { nextState, type StateSignal } from './machine.ts';
@@ -82,6 +83,15 @@ interface Pending {
   retried: boolean;
 }
 
+/** Linhas de histórico, além da tela, onde procurar o cabeçalho enviado (ack sem hooks). */
+const SUBMIT_SCAN_LINES = 200;
+
+interface ScreenRead {
+  dialog: DialogRule | null;
+  atCursor: PromptMatch | null;
+  body: string;
+}
+
 interface Inference {
   askId: string;
   dueAt: number;
@@ -118,6 +128,12 @@ export class NodeRuntime {
   #commands: string[] = [];
   /** Comando digitado, esperando o Enter. */
   #commandEnterAt: number | null = null;
+  /**
+   * O que o tick lê da tela, na versão `#screenVersion` do espelho. Tela sem saída nova (o caso
+   * de quase todo tick de um agente parado) não é relida: só os relógios andam.
+   */
+  #screen: ScreenRead | null = null;
+  #screenVersion = -1;
 
   constructor(opts: RuntimeOptions) {
     this.node = opts.node;
@@ -249,12 +265,8 @@ export class NodeRuntime {
     else this.#streakStart ??= now;
 
     this.#progressDelivery(now);
-    this.#checkDialogs();
-
-    // Prompt na linha lógica do cursor (um rascunho longo quebra em várias linhas).
-    const mirror = this.#session.mirror;
-    const lookback = mirror.cursorRow - mirror.logicalStart(mirror.cursorRow);
-    const atCursor = mirror.findPrompt(this.profile.prompt, { lookback });
+    const { dialog, atCursor, body } = this.#readScreen();
+    this.#checkDialogs(dialog);
 
     // A tela só desfaz o rascunho se já mostra o efeito da última tecla do humano
     // (mudou depois dela e teve tempo de assentar); senão um tick logo após a
@@ -265,7 +277,6 @@ export class NodeRuntime {
       this.#setDraft(false);
     }
 
-    const body = mirror.bodyText();
     if (body !== this.#body) {
       this.#body = body;
       // A mudança veio com a última saída (o tick pode chegar bem depois dela).
@@ -356,7 +367,8 @@ export class NodeRuntime {
    */
   #screenShowsSubmitted(m: Envelope): boolean {
     const mirror = this.#session.mirror;
-    const row = mirror.findLastRow(renderHeader(m));
+    // O cabeçalho enviado fica logo acima do prompt: basta olhar a tela e um pouco do histórico.
+    const row = mirror.findLastRow(renderHeader(m), mirror.rows + SUBMIT_SCAN_LINES);
     return row !== null && row < mirror.logicalStart(mirror.cursorRow);
   }
 
@@ -378,9 +390,21 @@ export class NodeRuntime {
 
   // ───────────────────────────── tela, conflitos, resposta inferida
 
-  #checkDialogs(): void {
-    const screen = this.#session.mirror.text();
-    const rule = this.profile.dialogs.find((d) => d.pattern.test(screen));
+  /** Diálogo, prompt na linha do cursor e corpo da tela; relidos só quando a tela muda. */
+  #readScreen(): ScreenRead {
+    const mirror = this.#session.mirror;
+    if (this.#screen && this.#screenVersion === mirror.version && mirror.settled) return this.#screen;
+    const screen = mirror.text();
+    const dialog = this.profile.dialogs.find((d) => d.pattern.test(screen)) ?? null;
+    // Prompt na linha lógica do cursor (um rascunho longo quebra em várias linhas).
+    const lookback = mirror.cursorRow - mirror.logicalStart(mirror.cursorRow);
+    const atCursor = mirror.findPrompt(this.profile.prompt, { lookback });
+    this.#screen = { dialog, atCursor, body: mirror.bodyText() };
+    this.#screenVersion = mirror.settled ? mirror.version : -1;
+    return this.#screen;
+  }
+
+  #checkDialogs(rule: DialogRule | null): void {
     if (rule && !this.#dialog) {
       this.#dialog = { prev: this.#status.state };
       this.#apply({ kind: 'dialog' }, rule.reason);

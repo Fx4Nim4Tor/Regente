@@ -232,6 +232,24 @@ describe('ponte da UI: terminais, estados e mensagens', () => {
     }
   });
 
+  it('junta a saída do terminal em poucas mensagens, na ordem, e tudo chega antes do pty.exit', async () => {
+    const t = await start();
+    const info = t.daemon.addFromPreset({ preset: 'fake', name: 'Dev' });
+    const c = await connected(t.ui.url, t.ui.token);
+    await c.call('ui.subscribe');
+    await c.note('pty.snapshot', (p) => p.node === info.ref.node);
+    const at = c.notes.length;
+    for (let i = 0; i < 200; i++) t.ptys[0]!.emit(`c${i};`);
+    t.ptys[0]!.emitExit(0);
+    await c.note('pty.exit', (p) => p.node === info.ref.node);
+    const after = c.notes.slice(at);
+    const exitAt = after.findIndex((n) => n.method === 'pty.exit');
+    const data = after.filter((n) => n.method === 'pty.data');
+    expect(data.length).toBeLessThan(5);
+    expect(after.slice(exitAt).some((n) => n.method === 'pty.data')).toBe(false);
+    expect(data.map((n) => (n.params as { data: string }).data).join('')).toBe(Array.from({ length: 200 }, (_, i) => `c${i};`).join(''));
+  });
+
   it('pergunta como o humano e vê a mensagem e a mudança de status na lista', async () => {
     const t = await start();
     t.daemon.addFromPreset({ preset: 'fake', name: 'Dev' });
