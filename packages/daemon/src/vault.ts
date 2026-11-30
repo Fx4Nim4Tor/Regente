@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { dirname, join, posix, relative, sep } from 'node:path';
-import { VAULT_PAGE_MAX, type VaultHit, type VaultPage } from '@regente/protocol';
+import { VAULT_PAGE_MAX, resolveVaultLink, vaultLinkTargets, type VaultGraph, type VaultHit, type VaultPage } from '@regente/protocol';
 import { atomicWrite } from '@regente/storage';
 
 /**
@@ -76,9 +76,18 @@ function summaryOf(meta: Record<string, string>, body: string): string {
   for (const line of body.split(/\r?\n/)) {
     const l = line.trim();
     if (!l || l.startsWith('#') || l === '---') continue;
-    return oneLine(l.replace(/^[-*>]\s*/, ''), 200);
+    return oneLine(plain(l.replace(/^[-*>]\s*/, '')), 200);
   }
   return '';
+}
+
+/** Texto sem a marcação: `[[pág|texto]]` → texto, `[texto](x)` → texto, sem `**`/`` ` ``. */
+function plain(s: string): string {
+  return s
+    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
+    .replace(/\[\[([^\]]+)\]\]/g, '$1')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/[*_`]+/g, '');
 }
 
 export class VaultStore {
@@ -193,6 +202,8 @@ export class VaultStore {
     const next = parseFrontmatter(text);
     const body = opts.mode === 'append' && old ? `${prev.body.replace(/\s+$/, '')}\n${next.body.replace(/^\s+/, '')}` : next.body;
     const meta: Record<string, string> = { ...prev.meta, ...next.meta };
+    // Página reescrita sem título no cabeçalho: o título vem do novo `# ` (não fica o antigo).
+    if (opts.mode !== 'append' && !next.meta['title']) delete meta['title'];
     meta['title'] = titleOf(meta, body, rel);
     if (!next.meta['summary'] && !(opts.mode === 'append' && prev.meta['summary'])) meta['summary'] = summaryOf({}, body);
     if (opts.author) meta['author'] = opts.author;
@@ -215,6 +226,73 @@ export class VaultStore {
     rmSync(abs, { force: true });
     this.reindex();
     this.#onChange();
+  }
+
+  /**
+   * Muda o nome ou a pasta de uma página e atualiza os `[[links]]` das outras páginas que
+   * apontavam para ela (como o Obsidian faz).
+   */
+  rename(path: string, to: string): VaultPage {
+    const from = this.resolve(path);
+    const dest = this.resolve(to);
+    if (from.rel === INDEX || dest.rel === INDEX) throw new VaultError('o index.md é feito pelo Regente', 'read_only');
+    if (from.rel === dest.rel) return this.read(from.rel).page;
+    if (existsSync(dest.abs)) throw new VaultError(`já existe ${dest.rel}`, 'invalid');
+    let text: string;
+    try {
+      text = readFileSync(from.abs, 'utf8');
+    } catch {
+      throw new VaultError(`página inexistente: ${from.rel}`, 'not_found');
+    }
+    const paths = this.list0().map((p) => p.path);
+    const newName = dest.rel.replace(/\.md$/, '');
+    mkdirSync(dirname(dest.abs), { recursive: true });
+    atomicWrite(dest.abs, text);
+    rmSync(from.abs, { force: true });
+    // Quem citava a página antiga passa a citar a nova (pelo caminho, que não fica ambíguo).
+    for (const p of paths) {
+      if (p === INDEX || p === from.rel) continue;
+      const abs = this.resolve(p).abs;
+      let t: string;
+      try {
+        t = readFileSync(abs, 'utf8');
+      } catch {
+        continue;
+      }
+      const next = t.replace(/\[\[([^\]|#\n]+)((?:#[^\]|\n]*)?(?:\|[^\]\n]*)?)\]\]/g, (all, target: string, rest: string) =>
+        resolveVaultLink(target, paths, p) === from.rel ? `[[${newName}${rest}]]` : all,
+      );
+      if (next !== t) atomicWrite(abs, next);
+    }
+    this.reindex();
+    this.#onChange();
+    return this.#page(dest.rel, dest.abs);
+  }
+
+  /** Páginas e links entre elas (o grafo e o "mencionado em" da janela). */
+  graph(): VaultGraph {
+    const pages = this.list0().filter((p) => p.path !== INDEX);
+    const paths = pages.map((p) => p.path);
+    const links: VaultGraph['links'] = [];
+    const missing: VaultGraph['missing'] = [];
+    const seen = new Set<string>();
+    for (const p of pages) {
+      let body: string;
+      try {
+        body = parseFrontmatter(readFileSync(this.resolve(p.path).abs, 'utf8')).body;
+      } catch {
+        continue;
+      }
+      for (const target of vaultLinkTargets(body)) {
+        const to = resolveVaultLink(target, paths, p.path);
+        if (!to) missing.push({ from: p.path, target });
+        else if (to !== p.path && !seen.has(`${p.path}>${to}`)) {
+          seen.add(`${p.path}>${to}`);
+          links.push({ from: p.path, to });
+        }
+      }
+    }
+    return { pages: pages.map((p) => ({ path: p.path, title: p.title })), links, missing };
   }
 
   /** Busca por palavras (sem IA): título vale mais que resumo, que vale mais que o texto. */
