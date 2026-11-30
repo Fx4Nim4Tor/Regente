@@ -1,7 +1,5 @@
 {
-  "1": "Barramento de mensagens e diretório",
   "2": "Compartilhamento: host e convidado",
-  "3": "Adaptadores de agentes (Claude, Codex, MCP)",
   "5": "Terminais, skills e layout do canvas",
   "6": "Sessão da tela e bloco Android",
   "7": "Espelho de tela e PTY",
@@ -44,7 +42,6 @@
   "70": "Dependências de desenvolvimento",
   "73": "Arquivos AGENT.md",
   "79": "Downloads do portal",
-  "80": "Painel de Markdown",
   "82": "Autoatualização da CLI",
   "89": "Scripts npm",
   "92": "Agrupador de saída do PTY",
