@@ -95,4 +95,19 @@ describe('cofre do workspace (H32)', () => {
     expect(index).toContain('Conversa de Mestre com Dev');
     expect(index).not.toContain('arquivo-2026');
   });
+
+  it('grafo: links entre páginas, os que ainda não existem; renomear atualiza quem citava (H33)', () => {
+    const { v } = open();
+    v.write('projeto.md', '# Projeto\n\nDecisões em [[banco]] e [[deploy]].');
+    v.write('decisoes/banco.md', '# Banco\n\nVolta ao [[projeto|projeto]].');
+    const g = v.graph();
+    expect(g.pages.map((p) => p.path).sort()).toEqual(['decisoes/banco.md', 'projeto.md']);
+    expect(g.links).toEqual(expect.arrayContaining([{ from: 'projeto.md', to: 'decisoes/banco.md' }, { from: 'decisoes/banco.md', to: 'projeto.md' }]));
+    expect(g.missing).toEqual([{ from: 'projeto.md', target: 'deploy' }]);
+    const r = v.rename('decisoes/banco.md', 'decisoes/postgres.md');
+    expect(r.path).toBe('decisoes/postgres.md');
+    expect(v.read('projeto.md').text).toContain('[[decisoes/postgres]]');
+    expect(() => v.read('decisoes/banco.md')).toThrow(/inexistente/);
+    expect(() => v.rename('projeto.md', 'decisoes/postgres.md')).toThrow(/já existe/);
+  });
 });

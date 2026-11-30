@@ -2334,12 +2334,40 @@ ${String(e)}`);
     await term(page, 'Dev').click();
     await page.keyboard.insertText('regente vault write decisoes/2026-11-29-teste.md "Decidimos usar o teste"');
     await page.keyboard.press('Enter');
-    await page.click('#toggle-vault');
-    const item = page.locator('.vault-panel [data-vault="decisoes/2026-11-29-teste.md"]');
+    // H33: o cofre (estilo Obsidian) abre pelo botão ao lado do nome do workspace.
+    const vaultBtn = page.locator('.top-left #toggle-vault');
+    await vaultBtn.click();
+    const app = page.locator('.vault-app');
+    await app.waitFor();
+    // Começa no índice; a pasta "decisões" mostra a página nova.
+    await expect.poll(() => app.locator('.vault-read').innerText(), { timeout: 20_000 }).toContain('Índice do cofre');
+    const item = app.locator('[data-vault="decisoes/2026-11-29-teste.md"]');
     await expect.poll(() => item.count(), { timeout: 20_000 }).toBe(1);
-    expect(await item.innerText()).toContain('Decidimos usar o teste');
-    await item.locator('.md-open').click();
-    await expect.poll(() => page.locator('.vault-panel textarea').inputValue()).toContain('author: Dev');
+    await item.click();
+    await expect.poll(() => app.locator('.vault-read').innerText()).toContain('Decidimos usar o teste');
+    expect(await app.locator('.vault-props').innerText()).toMatch(/autor\s+Dev/);
+    // Página nova com [[link]] para a decisão: no modo de leitura, o link abre a outra página.
+    await app.locator('button[aria-label="Nova página"]').click();
+    await app.locator('.vault-new').fill('conhecimento/guia');
+    await app.locator('.vault-new').press('Enter');
+    const editor = app.locator('.vault-edit');
+    await editor.waitFor();
+    await editor.fill('# Guia\n\nVeja a [[2026-11-29-teste|decisão]].');
+    await app.locator('.vault-bar .md-btn.primary').click();
+    await app.locator('.vault-modes button', { hasText: 'Ler' }).click();
+    await app.locator('a.wikilink', { hasText: 'decisão' }).click();
+    await expect.poll(() => app.locator('.vault-crumb').inputValue()).toBe('decisoes/2026-11-29-teste');
+    // "Mencionado em" mostra o guia.
+    await expect.poll(() => app.locator('.vault-links').innerText()).toContain('Guia');
+    // O grafo mostra as páginas.
+    await app.locator('button[aria-label="Grafo"]').click();
+    await expect.poll(() => app.locator('[data-vault-node]').count()).toBeGreaterThanOrEqual(2);
+    await shot(page, 'h33-cofre-grafo');
+    await app.locator('[data-vault-node="conhecimento/guia.md"] circle').click();
+    await expect.poll(() => app.locator('.vault-read').innerText()).toContain('Veja a decisão');
+    await shot(page, 'h33-cofre');
+    await vaultBtn.click();
+    await app.waitFor({ state: 'detached' });
   }, 180_000);
 });
 

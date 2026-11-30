@@ -715,12 +715,24 @@ class UiConnection {
         return { proposals: d.team.pending() };
       case 'vault.list':
       case 'vault.read':
-      case 'vault.write': {
+      case 'vault.write':
+      case 'vault.graph':
+      case 'vault.remove':
+      case 'vault.rename': {
         const { ws } = params as { ws?: string };
         const v = d.vault(ws ?? this.#active());
         try {
           if (method === 'vault.list') return { root: v.dir, pages: v.list() };
           if (method === 'vault.read') return v.read((params as UiParamsOf<'vault.read'>).path);
+          if (method === 'vault.graph') return v.graph();
+          if (method === 'vault.remove') {
+            v.remove((params as UiParamsOf<'vault.remove'>).path);
+            return { ok: true };
+          }
+          if (method === 'vault.rename') {
+            const r = params as UiParamsOf<'vault.rename'>;
+            return { page: v.rename(r.path, r.to) };
+          }
           const p = params as UiParamsOf<'vault.write'>;
           return { page: v.write(p.path, p.text, { author: d.humanName }) };
         } catch (e) {

@@ -198,9 +198,9 @@
     "semantic_hash": "7ddaad106d9b0f9d2472379377f98076"
   },
   "apps/desktop/src/renderer/App.tsx": {
-    "mtime": 1796004876.539579,
-    "seen": 1796004949.3398957,
-    "ast_hash": "1aed6b0bf18be9e2ca7a351dda98d014",
+    "mtime": 1796005308.2897372,
+    "seen": 1796006069.4966376,
+    "ast_hash": "0d06022e2c67ea6549ccf98e1edde45a",
     "semantic_hash": ""
   },
   "apps/desktop/src/renderer/AttachmentNode.tsx": {
@@ -252,9 +252,9 @@
     "semantic_hash": "6175162eb8bed2757220499c3499e290"
   },
   "apps/desktop/src/renderer/Icon.tsx": {
-    "mtime": 1796004876.540578,
-    "seen": 1796004949.3398957,
-    "ast_hash": "9dd7e4f0f1daaa27d6c135d0b6153e37",
+    "mtime": 1796005297.542741,
+    "seen": 1796006069.4966376,
+    "ast_hash": "831893b5d2d52ab4dec88ba7c4a4feb6",
     "semantic_hash": ""
   },
   "apps/desktop/src/renderer/Links.tsx": {
@@ -522,9 +522,9 @@
     "semantic_hash": "8af677af34973cf7d5efa8326f1fccf9"
   },
   "e2e/desktop.e2e.test.ts": {
-    "mtime": 1796004876.554281,
-    "seen": 1796004949.3398957,
-    "ast_hash": "68d7099c7469f265fbe428e04c81e0bb",
+    "mtime": 1796005541.5630994,
+    "seen": 1796006069.4966376,
+    "ast_hash": "65ff9b10fb6681cc3b6228df25cfe7ba",
     "semantic_hash": ""
   },
   "eslint.config.js": {
@@ -720,9 +720,9 @@
     "semantic_hash": "23e0bb1dd1e786be5f54bee38cfd38fd"
   },
   "packages/daemon/src/api/ui-server.ts": {
-    "mtime": 1796004876.591709,
-    "seen": 1796004949.3398957,
-    "ast_hash": "884ab538641185f613058cb95ee30049",
+    "mtime": 1796005203.8136292,
+    "seen": 1796006069.4966376,
+    "ast_hash": "36d45a7556dd07dc413db1ccf2f0edb0",
     "semantic_hash": ""
   },
   "packages/daemon/src/attachments.ts": {
@@ -1098,9 +1098,9 @@
     "semantic_hash": "6fbbe1a8abbc89055ea7cccd4db141e2"
   },
   "packages/protocol/src/index.ts": {
-    "mtime": 1796004876.6020527,
-    "seen": 1796004949.3398957,
-    "ast_hash": "076fdb25124015cb0452fc0a0a1fd5f2",
+    "mtime": 1796005176.9799538,
+    "seen": 1796006069.4966376,
+    "ast_hash": "6ff7506ce2659835fd4f5ae8cd15ef07",
     "semantic_hash": ""
   },
   "packages/protocol/src/rpc.test.ts": {
@@ -1134,9 +1134,9 @@
     "semantic_hash": "c3500843c8e27bd8895d91659d6ba40b"
   },
   "packages/protocol/src/ui.ts": {
-    "mtime": 1796004876.6064246,
-    "seen": 1796004949.3398957,
-    "ast_hash": "d52f3f1ec65032aa67a98f3174442455",
+    "mtime": 1796005176.9809663,
+    "seen": 1796006069.4966376,
+    "ast_hash": "79f6ac4f21118aaccfc62965f5b26c35",
     "semantic_hash": ""
   },
   "packages/protocol/src/version.ts": {
@@ -1584,9 +1584,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/renderer/VaultPanel.tsx": {
-    "mtime": 1796004876.5468976,
-    "seen": 1796004949.3398957,
-    "ast_hash": "2926d5fc382bec1f9b6980bddf277fb2",
+    "mtime": 1796005573.8023753,
+    "seen": 1796006069.4966376,
+    "ast_hash": "85b81917082346ccf039fade44ded4d9",
     "semantic_hash": ""
   },
   "packages/daemon/src/team.test.ts": {
@@ -1602,15 +1602,15 @@
     "semantic_hash": ""
   },
   "packages/daemon/src/vault.test.ts": {
-    "mtime": 1796004876.5980492,
-    "seen": 1796004949.3398957,
-    "ast_hash": "1ce4eaabc57c0d05d0807fe1f1f9c809",
+    "mtime": 1796005413.2734644,
+    "seen": 1796006069.4966376,
+    "ast_hash": "318c7eefdd0c940f51bdcf29cebb6ac9",
     "semantic_hash": ""
   },
   "packages/daemon/src/vault.ts": {
-    "mtime": 1796004876.6000414,
-    "seen": 1796004949.3398957,
-    "ast_hash": "f529e29e33a2268bbfc74c9fd860754f",
+    "mtime": 1796005581.0241017,
+    "seen": 1796006069.4966376,
+    "ast_hash": "48f15465ccb7178f1c528a7fe1ef5e7c",
     "semantic_hash": ""
   },
   "packages/protocol/src/team.test.ts": {
@@ -1623,6 +1623,24 @@
     "mtime": 1796004876.6045556,
     "seen": 1796004949.3398957,
     "ast_hash": "9abb3d21cfef4a7a7a6f414ad3b0a57a",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/renderer/vault-markdown.ts": {
+    "mtime": 1796005362.9340758,
+    "seen": 1796006069.4966376,
+    "ast_hash": "81ed1a43d1fce7175cc49486b61b33b4",
+    "semantic_hash": ""
+  },
+  "packages/protocol/src/vault-links.test.ts": {
+    "mtime": 1796005401.2753806,
+    "seen": 1796006069.4966376,
+    "ast_hash": "2c06fb1fd4d7dddddf687a2bb51d5636",
+    "semantic_hash": ""
+  },
+  "packages/protocol/src/vault-links.ts": {
+    "mtime": 1796005176.0603817,
+    "seen": 1796006069.4966376,
+    "ast_hash": "0f4f13932f7e407021416de5119d0cc0",
     "semantic_hash": ""
   }
 }

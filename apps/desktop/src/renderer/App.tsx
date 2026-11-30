@@ -976,25 +976,28 @@ function Shell() {
             <Icon name="sidebar" />
           </button>
           <WorkspaceSwitch open={pop === 'menu'} onToggle={() => setPop((p) => (p === 'menu' ? null : 'menu'))} />
-        </div>
-        <Toolbar />
-        <div className="top-right no-drag">
+          {/* H33: o cofre (estilo Obsidian) abre daqui, ao lado do nome do workspace. */}
           <button
             id="toggle-vault"
-            className={`icon-btn${vault ? ' active' : ''}`}
-            title="Cofre do workspace (memória compartilhada dos agentes, abre no Obsidian)"
+            className={`icon-btn ws-vault-btn${vault ? ' active' : ''}`}
+            title="Cofre deste workspace: memória compartilhada dos agentes (como o Obsidian)"
             aria-label="Cofre"
             aria-pressed={vault}
+            aria-expanded={vault}
             onClick={() => {
               if (!vault) {
                 setChat(false);
                 toggleSkills(false);
+                setPop(null);
               }
               setVault((v) => !v);
             }}
           >
             <Icon name="vault" />
           </button>
+        </div>
+        <Toolbar />
+        <div className="top-right no-drag">
           <button
             id="toggle-skills"
             className={`icon-btn${skillsOpen ? ' active' : ''}`}

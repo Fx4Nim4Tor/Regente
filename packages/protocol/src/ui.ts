@@ -462,6 +462,11 @@ export const UiParams = {
   'vault.list': z.strictObject({ ws: WorkspaceId.optional() }),
   'vault.read': z.strictObject({ ws: WorkspaceId.optional(), path: VaultPath }),
   'vault.write': z.strictObject({ ws: WorkspaceId.optional(), path: VaultPath, text: z.string().max(VAULT_PAGE_MAX) }),
+  /** H33: páginas e links entre elas (grafo e "mencionado em"). */
+  'vault.graph': z.strictObject({ ws: WorkspaceId.optional() }),
+  'vault.remove': z.strictObject({ ws: WorkspaceId.optional(), path: VaultPath }),
+  /** Muda o nome/pasta de uma página (os links para ela são atualizados). */
+  'vault.rename': z.strictObject({ ws: WorkspaceId.optional(), path: VaultPath, to: VaultPath }),
   /** Desfazer (H17): volta itens apagados pela UI (agente, nota, navegador, anexo, pasta). */
   'trash.restore': z.strictObject({ ids: z.array(LayoutTarget).min(1).max(200) }),
   /** Compartilhar (C6): convite novo para o workspace (abre o servidor na primeira vez). */
