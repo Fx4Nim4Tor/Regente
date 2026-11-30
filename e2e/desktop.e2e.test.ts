@@ -674,17 +674,20 @@ describe('janela do Regente', () => {
       const diff = (a: number[], b: number[]) => a.reduce((t, x, k) => t + Math.abs(x - b[k]!), 0) / a.length;
       const before0 = await frame(0);
       const before1 = await frame(1);
-      await blocks.nth(0).locator('.craft-screen').click();
-      await expect.poll(() => blocks.nth(0).locator('.craft-status').innerText()).toContain('Editando');
-      await page.waitForTimeout(500);
-      // Tecla de verdade (pelo Windows): vai para a janela do FilmCraft que está em cima do bloco.
-      execFileSync('powershell.exe', ['-NoProfile', '-Command', "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('{END}')"]);
-      await page.waitForTimeout(1500);
-      await blocks.nth(0).locator('button', { hasText: 'Concluir' }).click();
-      await page.waitForTimeout(2500);
-      const after0 = await frame(0);
+      // A tecla pelo Windows chega quando a janela do app já tem o foco: tenta até 3 vezes.
+      let after0 = before0;
+      for (let k = 0; k < 3 && diff(before0, after0) <= 0.5; k++) {
+        await blocks.nth(0).locator('.craft-screen').click();
+        await expect.poll(() => blocks.nth(0).locator('.craft-status').innerText()).toContain('Editando');
+        await page.waitForTimeout(800);
+        // Tecla de verdade (pelo Windows): vai para a janela do FilmCraft que está em cima do bloco.
+        execFileSync('powershell.exe', ['-NoProfile', '-Command', "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('{END}')"]);
+        await page.waitForTimeout(1500);
+        await blocks.nth(0).locator('button', { hasText: 'Concluir' }).click();
+        await page.waitForTimeout(2500);
+        after0 = await frame(0);
+      }
       const after1 = await frame(1);
-
       await shot(page, 'h42-um-mexido');
       expect(diff(before0, after0)).toBeGreaterThan(0.5);
       expect(diff(before1, after1)).toBeLessThan(0.5);

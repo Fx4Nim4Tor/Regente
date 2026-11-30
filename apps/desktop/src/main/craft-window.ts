@@ -56,6 +56,7 @@ public static class RegWin {
   [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int cb; public RECT rcMonitor, rcWork; public uint dwFlags; }
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static extern IntPtr SetWindowLongPtr(IntPtr h, int i, IntPtr v);
+  [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
   [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool attach);
@@ -148,11 +149,13 @@ public static class RegWin {
     MONITORINFO mi = new MONITORINFO(); mi.cb = Marshal.SizeOf(typeof(MONITORINFO));
     if (mon == IntPtr.Zero || !GetMonitorInfo(mon, ref mi)) return;
     RECT m = mi.rcMonitor;
+    // H43: primeiro embaixo e à direita: a janela cresce para baixo e para a direita (o app muda de
+    // tamanho sozinho às vezes), e assim crescer a afasta da tela em vez de entrar nela.
     int[][] tries = new int[][] {
-      new int[] { m.L, m.T - hh - 64 },
       new int[] { m.L, m.B + 64 },
-      new int[] { m.L - w - 64, m.T },
       new int[] { m.R + 64, m.T },
+      new int[] { m.L, m.T - hh - 64 },
+      new int[] { m.L - w - 64, m.T },
     };
     foreach (int[] t in tries) {
       RECT r; r.L = t[0]; r.T = t[1]; r.R = t[0] + w; r.B = t[1] + hh;
@@ -169,6 +172,16 @@ public static class RegWin {
     RECT w; GetWindowRect(h, out w);
     int x, y; ParkPos(w.R - w.L, w.B - w.T, out x, out y);
     SetWindowPos(h, IntPtr.Zero, x, y, 0, 0, 0x0001 | 0x0004 | 0x0010);
+  }
+
+  // H43: fora da edição (sem dona), a janela escondida nunca fica em nenhuma tela: se entrou (o app
+  // cresceu ou mudou de escala), volta para fora. Devolve true se precisou mover.
+  public static bool KeepParked(IntPtr h) {
+    if (!IsWindow(h) || GetWindowLongPtr(h, -8) != IntPtr.Zero) return false;
+    RECT r; GetWindowRect(h, out r);
+    if (MonitorFromRect(ref r, 0) == IntPtr.Zero) return false;
+    Park(h);
+    return true;
   }
 
   // H40: põe a janela exatamente no retângulo dado (pixels de tela), sem ativar.
@@ -237,7 +250,10 @@ public static class Catcher {
   [DllImport("user32.dll")] static extern int GetMessage(out MSG m, IntPtr h, uint a, uint b);
   [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr hook);
   [DllImport("user32.dll")] static extern bool PostThreadMessage(uint tid, uint m, IntPtr w, IntPtr l);
-  const uint HOOK_ON = 0x8001, HOOK_OFF = 0x8002;
+  const uint HOOK_ON = 0x8001, HOOK_OFF = 0x8002, WATCH_PID = 0x8003;
+  // H43: movimentos/tamanho só das janelas do app escondido (barato: um processo, não o Windows todo).
+  static readonly WinEventProc moveProc = OnMove;
+  static readonly System.Collections.Generic.HashSet<uint> watched = new System.Collections.Generic.HashSet<uint>();
   static IntPtr objHook = IntPtr.Zero;
   static volatile uint hookTid;
   [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG m);
@@ -332,6 +348,11 @@ public static class Catcher {
         hooked.Set();
         continue;
       }
+      if (m.h == IntPtr.Zero && m.m == WATCH_PID) {
+        uint pid = (uint)m.w.ToInt64();
+        if (watched.Add(pid)) SetWinEventHook(0x800B, 0x800B, IntPtr.Zero, moveProc, pid, 0, 0x0000 | 0x0002);
+        continue;
+      }
       if (m.h == IntPtr.Zero && m.m == HOOK_OFF) {
         if (objHook != IntPtr.Zero && !Armed) { UnhookWinEvent(objHook); objHook = IntPtr.Zero; }
         continue;
@@ -341,6 +362,29 @@ public static class Catcher {
   }
 
   public static bool Hooked { get { return objHook != IntPtr.Zero; } }
+
+  // H43: vigia as janelas deste processo: escondida que entrou numa tela volta para fora na hora.
+  public static void Watch(uint pid) {
+    if (hookThread == null) {
+      hookThread = new System.Threading.Thread(HookLoop);
+      hookThread.IsBackground = true;
+      hookThread.Start();
+      hooked.WaitOne(3000);
+    }
+    PostThreadMessage(hookTid, WATCH_PID, new IntPtr(pid), IntPtr.Zero);
+  }
+
+  static readonly System.Collections.Generic.HashSet<long> fixing = new System.Collections.Generic.HashSet<long>();
+  static void OnMove(IntPtr hook, uint ev, IntPtr h, int obj, int child, uint thread, uint time) {
+    if (obj != 0 || child != 0 || h == IntPtr.Zero) return;
+    if (RegWin.GetWindow(h, 4) != IntPtr.Zero || !RegWin.IsWindowVisible(h)) return;
+    long k = h.ToInt64();
+    lock (fixing) { if (!fixing.Add(k)) return; }
+    System.Threading.ThreadPool.QueueUserWorkItem(_ => {
+      try { RegWin.KeepParked(h); } catch { }
+      lock (fixing) fixing.Remove(k);
+    });
+  }
 
   static void OnEvent(IntPtr hook, uint ev, IntPtr h, int obj, int child, uint thread, uint time) {
     if (obj != 0 || child != 0 || h == IntPtr.Zero) return;
@@ -477,13 +521,16 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'place' { [RegWin]::Place($h, [int]$a[2], [int]$a[3], [int]$a[4], [int]$a[5]); [Console]::Out.WriteLine([RegWin]::Info($h)) }
       'anchor' { [RegWin]::AX = [int]$a[1]; [RegWin]::AY = [int]$a[2]; [RegWin]::HasAnchor = $true; [Console]::Out.WriteLine('{"ok":true}') }
       'hooked' { [Console]::Out.WriteLine("{""hooked"":$([Catcher]::Hooked.ToString().ToLower())}") }
-      'size' { [RegWin]::Size($h, [int]$a[2], [int]$a[3]); [Console]::Out.WriteLine([RegWin]::Info($h)) }
+      'size' { [RegWin]::Size($h, [int]$a[2], [int]$a[3]); [RegWin]::KeepParked($h) | Out-Null; [Console]::Out.WriteLine([RegWin]::Info($h)) }
+      'keep' { $m = [RegWin]::KeepParked($h); [Console]::Out.WriteLine("{""moved"":$($m.ToString().ToLower())}") }
+      'watch' { [Catcher]::Watch([uint32]$a[1]); [Console]::Out.WriteLine('{"ok":true}') }
       'arm' { [Catcher]::Arm($line.Substring(4, $line.LastIndexOf(' ') - 4), [int]$a[-1]); [Console]::Out.WriteLine('{"ok":true}') }
       'tick' {
         # Vigia numa ida e volta: tick <hwnd> <pid> <cx> <cy> <tab 0|1>
         if (-not [RegWin]::IsWindow($h)) { [Console]::Out.WriteLine('{"alive":false}') }
         else {
           $f = [RegWin]::Guard($h, $a[5] -eq '1')
+          if ([RegWin]::KeepParked($h)) { $f = $true }
           $m = [RegWin]::Dialogs([uint32]$a[2], $h, [int]$a[3], [int]$a[4])
           [Console]::Out.WriteLine("{""alive"":true,""fixed"":$($f.ToString().ToLower()),""moved"":$m}")
         }
@@ -566,6 +613,8 @@ export class CraftWindows {
     }
     if (!hwnd) return null;
     this.#pids.add(Math.trunc(pid));
+    // H43: se o app mudar de tamanho ou de lugar sozinho, a janela escondida não entra na tela.
+    await this.#ask(`watch ${Math.trunc(pid)}`);
     const info = (await this.#ask(`hide ${hwnd} ${Math.max(CRAFT_MIN_PX.w, Math.round(w))} ${Math.max(CRAFT_MIN_PX.h, Math.round(h))}`)) as unknown as CraftWindowInfo;
     return { hwnd, info };
   }
@@ -597,6 +646,11 @@ export class CraftWindows {
     return { alive: r['alive'] === true, fixed: r['fixed'] === true, moved: Number(r['moved'] ?? 0) };
   }
 
+  /** Onde está a janela (pixels de tela) e se ainda existe; não mexe nela. */
+  async info(hwnd: number): Promise<CraftWindowInfo> {
+    return (await this.#ask(`info ${Math.trunc(hwnd)}`)) as unknown as CraftWindowInfo;
+  }
+
   async alive(hwnd: number): Promise<boolean> {
     return (await this.#ask(`info ${Math.trunc(hwnd)}`))['alive'] === true;
   }
@@ -621,6 +675,11 @@ export class CraftWindows {
   /** H40: onde está a janela do Regente (pixels de tela): as escondidas ficam junto ao monitor dela. */
   async anchor(x: number, y: number): Promise<void> {
     await this.#ask(`anchor ${Math.round(x)} ${Math.round(y)}`);
+  }
+
+  /** H43: a janela escondida entrou numa tela? Volta para fora (true se moveu). */
+  async keepParked(hwnd: number): Promise<boolean> {
+    return (await this.#ask(`keep ${Math.trunc(hwnd)}`))['moved'] === true;
   }
 
   /** Testes: o gancho das janelas (pesado) está ligado? */
