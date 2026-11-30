@@ -762,6 +762,11 @@ class UiConnection {
         }
       case 'craft.remove':
         return { ok: await d.trashItem((params as UiParamsOf<'craft.remove'>).craft) };
+      case 'craft.blank': {
+        const { craft } = params as UiParamsOf<'craft.blank'>;
+        if (!d.crafts.has(craft)) throw new UiFailure(RpcErrorCode.NOT_FOUND, `app inexistente: ${craft}`);
+        return { stepped: d.crafts.blank(craft) };
+      }
       case 'craft.update':
       case 'craft.open':
       case 'craft.close': {

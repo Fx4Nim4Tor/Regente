@@ -88,6 +88,29 @@ function recapture(hwnd: number): Promise<MediaStream | null> {
 const stopStream = (s: MediaStream | null) => s?.getTracks().forEach((t) => t.stop());
 const isLive = (s: MediaStream | null) => !!s && s.getVideoTracks().some((t) => t.readyState === 'live');
 
+/** Processos de app já reabertos por tela em branco (uma vez por processo). */
+const blankAsked = new Set<number>();
+let probe: CanvasRenderingContext2D | null = null;
+
+/** O quadro do vídeo tem no máximo 3 cores (em 16 tons por canal): nada desenhado. */
+function isBlank(v: HTMLVideoElement): boolean {
+  if (!probe) {
+    const cv = document.createElement('canvas');
+    cv.width = 48;
+    cv.height = 27;
+    probe = cv.getContext('2d', { willReadFrequently: true });
+    if (!probe) return false;
+  }
+  probe.drawImage(v, 0, 0, 48, 27);
+  const d = probe.getImageData(0, 0, 48, 27).data;
+  const seen = new Set<number>();
+  for (let i = 0; i < d.length; i += 4) {
+    seen.add(((d[i]! >> 4) << 8) | ((d[i + 1]! >> 4) << 4) | (d[i + 2]! >> 4));
+    if (seen.size > 3) return false;
+  }
+  return true;
+}
+
 /** A página está à vista (janela do Regente não minimizada nem escondida). */
 function usePageVisible(): boolean {
   const [v, setV] = useState(() => document.visibilityState === 'visible');
@@ -213,6 +236,29 @@ export function CraftNode({ data, selected, width, height, positionAbsoluteX, po
       stop = true;
     };
   }, [hwnd, wantLive]);
+
+  // Tela em branco (H29): o driver aceitou o modo de desenho e não desenha nada (o OpenGL da Intel
+  // UHD fez isso). Vídeo de uma cor só por 12 s seguidos: o daemon reabre num modo mais simples.
+  const pid = c.pid;
+  useEffect(() => {
+    if (!hwnd || !wantLive || !pid || blankAsked.has(pid)) return;
+    let since = 0;
+    const t = setInterval(() => {
+      const v = video.current;
+      if (!v || v.readyState < 2 || !isLive(stream.current)) return;
+      if (!isBlank(v)) {
+        since = -1;
+        return;
+      }
+      if (since < 0) return;
+      since ||= Date.now();
+      if (Date.now() - since < 12_000) return;
+      clearInterval(t);
+      blankAsked.add(pid);
+      session.request('craft.blank', { craft: c.id }).catch(() => {});
+    }, 2000);
+    return () => clearInterval(t);
+  }, [hwnd, wantLive, pid, c.id]);
 
   const edit = async () => {
     if (!app.current || editing) return;
