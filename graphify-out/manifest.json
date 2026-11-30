@@ -168,8 +168,8 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/main/main.ts": {
-    "mtime": 1796048590.699572,
-    "seen": 1796049012.363461,
+    "mtime": 1796049454.1482995,
+    "seen": 1796049478.2658129,
     "ast_hash": "1336ee2ca837ae6bfd2898505a6ca37b",
     "semantic_hash": ""
   },
@@ -186,8 +186,8 @@
     "semantic_hash": "7d68a55f4a568753df0fb025b225e090"
   },
   "apps/desktop/src/preload/preload.ts": {
-    "mtime": 1796048467.0117264,
-    "seen": 1796049012.363461,
+    "mtime": 1796049454.1494732,
+    "seen": 1796049478.2658129,
     "ast_hash": "218564d5310ea3e563c3d19ce26aae46",
     "semantic_hash": ""
   },
@@ -300,8 +300,8 @@
     "semantic_hash": "6e6c4ef2ece36f313b622e7781ebc1a6"
   },
   "apps/desktop/src/renderer/Share.tsx": {
-    "mtime": 1796048467.0117264,
-    "seen": 1796049012.363461,
+    "mtime": 1796049454.1506658,
+    "seen": 1796049478.2658129,
     "ast_hash": "d41bda8e56e914d165557ca146109c43",
     "semantic_hash": ""
   },
@@ -390,8 +390,8 @@
     "semantic_hash": "179c115fe9feb095fd8eb106f6d0251c"
   },
   "apps/desktop/src/renderer/session.ts": {
-    "mtime": 1796048481.690302,
-    "seen": 1796049012.363461,
+    "mtime": 1796049454.1516683,
+    "seen": 1796049478.2658129,
     "ast_hash": "4da8c92c6dbeb5e98a91cf6de071a2d2",
     "semantic_hash": ""
   },
@@ -522,8 +522,8 @@
     "semantic_hash": "8af677af34973cf7d5efa8326f1fccf9"
   },
   "e2e/desktop.e2e.test.ts": {
-    "mtime": 1796048857.7550435,
-    "seen": 1796049012.363461,
+    "mtime": 1796049454.155136,
+    "seen": 1796049478.2658129,
     "ast_hash": "5d2e4e353e266b0ba2bf027789f59c44",
     "semantic_hash": ""
   },
@@ -612,8 +612,8 @@
     "semantic_hash": "c483a82722ffad6f177d16103923a116"
   },
   "packages/cli/src/commands.ts": {
-    "mtime": 1796048640.8541248,
-    "seen": 1796049012.363461,
+    "mtime": 1796049454.187546,
+    "seen": 1796049478.2658129,
     "ast_hash": "3304121c61e243a9a24295efee494f50",
     "semantic_hash": ""
   },
@@ -828,8 +828,8 @@
     "semantic_hash": "d19a4ee6751b18eaa99f2610f01f05eb"
   },
   "packages/daemon/src/daemon.ts": {
-    "mtime": 1796048568.3693552,
-    "seen": 1796049012.363461,
+    "mtime": 1796049454.1905787,
+    "seen": 1796049478.2658129,
     "ast_hash": "c277153002ca9c546666eda37e52cc95",
     "semantic_hash": ""
   },
@@ -1110,8 +1110,8 @@
     "semantic_hash": ""
   },
   "packages/protocol/src/rpc.ts": {
-    "mtime": 1796048559.6427627,
-    "seen": 1796049012.363461,
+    "mtime": 1796049454.192629,
+    "seen": 1796049478.2658129,
     "ast_hash": "a3cac62639a9bba9e3a9ca49559bab4b",
     "semantic_hash": ""
   },
@@ -1206,8 +1206,8 @@
     "semantic_hash": ""
   },
   "packages/skills/src/regente-skill.ts": {
-    "mtime": 1796048628.327322,
-    "seen": 1796049012.363461,
+    "mtime": 1796049454.1970558,
+    "seen": 1796049478.2658129,
     "ast_hash": "a19b8063b40412d2d75939e9d4542da9",
     "semantic_hash": ""
   },
@@ -1578,8 +1578,8 @@
     "semantic_hash": "2635766042e0477fa0c829ebd4f2abe8"
   },
   "apps/desktop/src/renderer/TeamProposal.tsx": {
-    "mtime": 1796048733.9231064,
-    "seen": 1796049012.363461,
+    "mtime": 1796049454.1516683,
+    "seen": 1796049478.2658129,
     "ast_hash": "0eb40db52cc63343279f78b7adb47f04",
     "semantic_hash": ""
   },
@@ -1590,8 +1590,8 @@
     "semantic_hash": ""
   },
   "packages/daemon/src/team.test.ts": {
-    "mtime": 1796048807.372317,
-    "seen": 1796049012.363461,
+    "mtime": 1796049454.19163,
+    "seen": 1796049478.2658129,
     "ast_hash": "9ed89171052a447ff29f40cb98b80c80",
     "semantic_hash": ""
   },
@@ -1614,14 +1614,14 @@
     "semantic_hash": ""
   },
   "packages/protocol/src/team.test.ts": {
-    "mtime": 1796048826.5428212,
-    "seen": 1796049012.363461,
+    "mtime": 1796049454.194629,
+    "seen": 1796049478.2658129,
     "ast_hash": "96377ba97bc088d4b603af6f72c42a4b",
     "semantic_hash": ""
   },
   "packages/protocol/src/team.ts": {
-    "mtime": 1796048539.8296626,
-    "seen": 1796049012.363461,
+    "mtime": 1796049454.1957383,
+    "seen": 1796049478.2658129,
     "ast_hash": "bb4aac5569ff5c96935ae6b8ec49e67a",
     "semantic_hash": ""
   },
