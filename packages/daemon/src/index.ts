@@ -64,3 +64,4 @@ export {
   type ExtraPreset,
 } from './daemon.ts';
 export { UiServer, isAllowedOrigin, toUiMessage, toUiNode } from './api/ui-server.ts';
+export { GPU_CRASH_RULE } from './craft/store.ts';

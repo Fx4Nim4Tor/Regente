@@ -40,11 +40,21 @@ const direct: CraftCommand = (exe) => ({ command: exe, args: [] });
 /** Queda causada pela placa de vídeo (o desenho do app: egui-wgpu, wgpu, DirectX). */
 export const GPU_CRASH = /staging buffer|egui.wgpu|wgpu|device (was )?lost|DXGI|D3D12|surface/i;
 
+/**
+ * H41: queda depois de o app já estar rodando bem (o driver "perdeu" a placa, 0x887A0005: comum em
+ * Intel UHD com driver antigo). Não quer dizer que a placa não serve: reabre no mesmo modo. Só desce
+ * para um modo mais lento se cair logo ao abrir ou várias vezes seguidas.
+ */
+export const GPU_CRASH_RULE = { earlyMs: 90_000, count: 3, windowMs: 30 * 60_000 };
+
 export class CraftStore {
   readonly #items = new Map<string, CraftItem>();
   readonly #errors = new Map<string, string | null>();
   /** Blocos fechados para reabrir num modo de desenho mais simples (tela em branco). */
   readonly #reopen = new Set<string>();
+  /** H41: desde quando cada bloco está aberto e as quedas pela placa recentes de cada app. */
+  readonly #runningSince = new Map<string, number>();
+  readonly #gpuCrashes = new Map<CraftApp, number[]>();
   readonly #catalog = new Map<CraftApp, { latest: string | null; progress: { done: number; total: number } | null; error: string | null }>();
   readonly #installing = new Map<CraftApp, Promise<void>>();
   readonly #listeners = new Set<(e: CraftEvent) => void>();
@@ -88,7 +98,8 @@ export class CraftStore {
         void this.open(e.id).catch(() => {});
         return;
       }
-      if (e.crashed && GPU_CRASH.test(e.error ?? '')) this.#stepDown(item.app, e.error ?? '');
+      if (e.state === 'running') this.#runningSince.set(e.id, Date.now());
+      if (e.crashed && GPU_CRASH.test(e.error ?? '')) this.#gpuCrash(e.id, item.app, e.error ?? '');
       if (e.crashed && this.#mayRestart(e.id)) {
         this.#errors.set(e.id, null);
         void this.open(e.id).catch(() => {});
@@ -295,8 +306,19 @@ export class CraftStore {
    */
   graphicsMode(app: CraftApp): GraphicsMode {
     const modes = CRAFT[app].graphics;
-    const name = this.installer.settings(app).graphics;
-    return modes.find((m) => m.name === name) ?? modes[0]!;
+    const s = this.installer.settings(app);
+    // H41: quem foi rebaixado ao último modo (o lento) por uma queda no meio do uso volta ao de
+    // antes, uma vez: a regra nova só rebaixa se a queda se repetir.
+    if ((s.graphicsRev ?? 1) < 2 && modes.length > 1 && s.graphics === modes[modes.length - 1]!.name && GPU_CRASH.test(s.reason ?? '')) {
+      const back = modes[modes.length - 2]!;
+      try {
+        this.installer.saveSettings(app, { graphics: back.name, graphicsRev: 2, reason: `voltou ao modo ${back.name} (H41): ${s.reason ?? ''}`.slice(0, 300) });
+      } catch {
+        // sem gravar: tenta de novo na próxima
+      }
+      return back;
+    }
+    return modes.find((m) => m.name === s.graphics) ?? modes[0]!;
   }
 
   /**
@@ -317,6 +339,19 @@ export class CraftStore {
     return true;
   }
 
+  /** H41: queda pela placa. Desce de modo só se foi logo ao abrir ou se repete; senão, reabre igual. */
+  #gpuCrash(id: string, app: CraftApp, error: string): void {
+    const now = Date.now();
+    const up = now - (this.#runningSince.get(id) ?? now);
+    const recent = (this.#gpuCrashes.get(app) ?? []).filter((t) => now - t < GPU_CRASH_RULE.windowMs);
+    recent.push(now);
+    this.#gpuCrashes.set(app, recent);
+    if (up < GPU_CRASH_RULE.earlyMs || recent.length >= GPU_CRASH_RULE.count) {
+      this.#stepDown(app, error);
+      this.#gpuCrashes.set(app, []);
+    }
+  }
+
   /** Desce um degrau na escada de modos; `false` se já está no último. */
   #stepDown(app: CraftApp, reason: string): boolean {
     const modes = CRAFT[app].graphics;
@@ -324,7 +359,7 @@ export class CraftStore {
     const next = modes[i + 1];
     if (!next) return false;
     try {
-      this.installer.saveSettings(app, { graphics: next.name, reason: reason.slice(0, 300) });
+      this.installer.saveSettings(app, { graphics: next.name, graphicsRev: 2, reason: reason.slice(0, 300) });
     } catch {
       return false;
     }

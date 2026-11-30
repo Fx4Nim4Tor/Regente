@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { Daemon } from '@regente/daemon';
+import { Daemon, GPU_CRASH_RULE } from '@regente/daemon';
 import { ExitCode, newId } from '@regente/protocol';
 import { FAKE_CRAFT } from '@regente/testkit';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -252,12 +252,46 @@ describe('app de criação que cai (H27)', () => {
       expect(daemon.crafts.installer.settings('filmcraft')).toMatchObject({ graphics: 'software' });
       const launches = readFileSync(log, 'utf8').split(/\r?\n/).filter((l) => l.startsWith('app ')).slice(-4);
       expect(launches[0]).toMatch(/^app \d+ --control \d+.*\[WGPU_BACKEND=gl\]$/);
-      expect(launches[1]).toMatch(/^app \d+ --control \d+$/);
+      expect(launches[1]).toMatch(/^app \d+ --graphics default --control \d+$/);
       expect(launches[2]).toMatch(/^app \d+ --graphics software --control \d+/);
       expect(launches[3]).toMatch(/^app \d+ --graphics software --control \d+/);
     } finally {
       delete process.env['FAKE_CRAFT_CRASH_MS'];
     }
+  });
+
+  it('H41: queda da placa no meio do uso reabre no MESMO modo (rápido); só desce se repetir', async () => {
+    const craft = await installAndPlace();
+    daemon.crafts.installer.saveSettings('filmcraft', { graphics: 'auto', graphicsRev: 2 });
+    const rule = { ...GPU_CRASH_RULE };
+    GPU_CRASH_RULE.earlyMs = 500;
+    process.env['FAKE_CRAFT_CRASH_MS'] = '1500';
+    const launches = () => (existsSync(log) ? readFileSync(log, 'utf8') : '').split(/\r?\n/).filter((l) => l.startsWith('app '));
+    const before = launches().length;
+    try {
+      await daemon.crafts.open(craft.id);
+      // Caiu depois de 1,5 s rodando (mais que o "logo ao abrir" do teste): reabre no modo auto.
+      await expect.poll(() => launches().length - before, { timeout: 20_000 }).toBeGreaterThanOrEqual(3);
+      const mine = launches().slice(before);
+      expect(mine[0]).toMatch(/--graphics default/);
+      expect(mine[1]).toMatch(/--graphics default/);
+      expect(mine[2]).toMatch(/--graphics default/);
+      // A terceira queda seguida rebaixa (o modo rápido não está aguentando).
+      await expect.poll(() => daemon.crafts.installer.settings('filmcraft').graphics, { timeout: 20_000 }).toBe('software');
+    } finally {
+      delete process.env['FAKE_CRAFT_CRASH_MS'];
+      Object.assign(GPU_CRASH_RULE, rule);
+      daemon.crafts.close(craft.id);
+    }
+  });
+
+  it('H41: quem ficou no modo lento por uma queda no meio do uso volta ao rápido (uma vez)', () => {
+    daemon.crafts.installer.saveSettings('filmcraft', { graphics: 'software', reason: 'o FilmCraft fechou com erro (código 101): Failed to create staging buffer for index data' });
+    expect(daemon.crafts.graphicsMode('filmcraft').name).toBe('auto');
+    expect(daemon.crafts.installer.settings('filmcraft')).toMatchObject({ graphics: 'auto', graphicsRev: 2 });
+    // Rebaixado de novo pela regra nova: fica.
+    daemon.crafts.installer.saveSettings('filmcraft', { graphics: 'software', reason: 'Failed to create staging buffer' });
+    expect(daemon.crafts.graphicsMode('filmcraft').name).toBe('software');
   });
 
   it('instalação no desenho seguro antigo (H27) volta a tentar o OpenGL', async () => {
