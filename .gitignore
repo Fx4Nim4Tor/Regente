@@ -13,3 +13,9 @@ Thumbs.db
 !.env.example
 .claude/settings.local.json
 e2e/out/
+
+# graphify: copias automaticas e registros locais
+graphify-out/20*/
+graphify-out/cache/hook_sessions/
+graphify-out/cache/last_query_stamp
+graphify-out/.graphify_python
