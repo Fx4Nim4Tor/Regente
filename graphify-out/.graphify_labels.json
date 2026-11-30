@@ -1,5 +1,4 @@
 {
-  "0": "Canvas e posicionamento (App)",
   "1": "Barramento de mensagens e diretório",
   "2": "Compartilhamento: host e convidado",
   "3": "Adaptadores de agentes (Claude, Codex, MCP)",
@@ -33,7 +32,6 @@
   "47": "Visão do portal no Electron",
   "48": "Modelo de mensagens e pares ativos",
   "49": "Empacotamento do desktop",
-  "52": "Loja de anexos",
   "55": "Conexão da UI (UiServer)",
   "56": "Loja de notas",
   "58": "Publicação de versões",
@@ -42,7 +40,6 @@
   "63": "Janela dos editores (Catcher)",
   "64": "Configuração base do TypeScript",
   "65": "Dependências da CLI",
-  "66": "Loja de pastas",
   "67": "Dependências do protótipo L0",
   "68": "Navegador falso de teste",
   "69": "Pacote raiz",
