@@ -61,6 +61,7 @@ export const USAGE = `regente ${REGENTE_VERSION} — talk to other agents throug
   regente vault read <page> [--json]
   regente vault write|append <page> [text] [--stdin|--file F]
   regente vault search <words> [--limit N] [--json]
+  regente team show [--json]                      (Mestre) everything already in the workspace (ids to reuse)
   regente team propose [file.json] [--stdin] [--timeout 30m] [--json]
                                                   (Mestre) propose a team; the human approves it on the canvas
   regente attach [list] [--json]                  files attached to the canvas and connected to you
@@ -356,7 +357,41 @@ const COMMANDS: Record<string, Command> = {
   /** H32: o Mestre propõe uma equipe; espera o humano aprovar no canvas. */
   async team(client, args, io) {
     const [sub, ...rest] = args;
-    if (sub !== 'propose') throw new CliError(ExitCode.USAGE, 'usage: regente team propose [file.json] [--stdin] [--timeout 30m]');
+    // H40: tudo o que já está no workspace (para aproveitar antes de propor).
+    if (sub === 'show') {
+      const { values } = parse(rest, JSON_OPT);
+      const r = await client.call('team.show', {});
+      if (values['json']) {
+        printJson(io, r);
+        return ExitCode.OK;
+      }
+      const name = new Map<string, string>([...r.agents.map((a) => [a.id, a.name] as const), ...r.notes.map((n) => [n.id, `note "${n.title}"`] as const), ...r.crafts.map((c) => [c.id, c.app] as const)]);
+      io.stdout(`agents (${r.agents.length}):
+`);
+      for (const a of r.agents) {
+        const tags = [a.self ? 'you' : a.mine ? 'created by you' : 'existing', a.preset, a.model, a.state].filter(Boolean).join(', ');
+        io.stdout(`  ${a.id}	${a.name}	${a.role ?? '-'}	(${tags})
+`);
+      }
+      io.stdout(`notes (${r.notes.length}):
+`);
+      for (const n of r.notes) io.stdout(`  ${n.id}	${n.title}
+`);
+      io.stdout(`creation apps (${r.crafts.length}):
+`);
+      for (const c of r.crafts) io.stdout(`  ${c.id}	${c.app}
+`);
+      io.stdout(`links (${r.connections.length}):
+`);
+      for (const l of r.connections) {
+        const [a, b] = [name.get(l.a) ?? l.a, name.get(l.b) ?? l.b];
+        io.stdout(l.lead ? `  ${name.get(l.lead) ?? l.lead} -> ${l.lead === l.a ? b : a} (leads)
+` : `  ${a} <-> ${b}
+`);
+      }
+      return ExitCode.OK;
+    }
+    if (sub !== 'propose') throw new CliError(ExitCode.USAGE, 'usage: regente team show [--json] | regente team propose [file.json] [--stdin] [--timeout 30m]');
     const { values, positionals } = parse(rest, { ...TEXT_OPTS, ...JSON_OPT, timeout: { type: 'string' } });
     const file = positionals[0] && positionals[0] !== '-' ? positionals[0] : typeof values['file'] === 'string' ? values['file'] : null;
     let raw: string;
@@ -384,6 +419,7 @@ const COMMANDS: Record<string, Command> = {
       for (const [ref, id] of Object.entries(r.crafts ?? {})) io.stdout(`app ${ref}: ${id}\n`);
       for (const ref of r.installing ?? []) io.stdout(`app ${ref}: installing (appears on the canvas when done)\n`);
       for (const id of r.removed) io.stdout(`removed: ${id}\n`);
+      for (const id of r.updated ?? []) io.stdout(`updated role: ${id}\n`);
     }
     return r.decision === 'approved' || r.decision === 'edited' ? ExitCode.OK : r.decision === 'timeout' ? ExitCode.TIMEOUT : ExitCode.REJECTED;
   },

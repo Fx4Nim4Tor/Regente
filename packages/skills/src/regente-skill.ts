@@ -172,6 +172,18 @@ canvas, then coordinate it. You do not do the whole job alone when a team is fas
 Ask the human at most 2-3 short questions, only if the answer changes the team. Read only what you
 need (the project folder, \`regente vault search\`).
 
+## 1b. Look at what already exists — ALWAYS, before every proposal
+Run \`regente team show\`: every agent (yours and the human's), note, creation app and link in this
+workspace, with ids. The workspace may already have most of the team. REUSE it:
+- An existing agent that fits the job keeps working: link it by its id (\`"n_..."\`) in
+  \`connections\` (or a note's/app's \`connect\`), give it a new role/instructions in \`update\`
+  (\`{ "id": "n_...", "role": "...", "instructions": "..." }\`) if its job changes, and send it the
+  task with \`regente ask\`. Existing notes (\`o_...\`) and apps (\`k_...\`) are linked the same way.
+- Propose NEW agents only for work nobody on the canvas can do. Never remove an agent to create an
+  equivalent one (that throws away its context and the human's setup).
+- \`remove\` only agents you created that are truly no longer needed, or when the human asks.
+- If everything needed already exists, do not propose at all: just delegate with \`regente ask\`.
+
 ## 2. Propose the team (nothing is created without the human)
 Write a JSON proposal and run \`regente team propose --stdin\` (or a file path). The human sees it in
 a dialog on the canvas, may remove agents or rename them, and approves or cancels; the command

@@ -150,9 +150,9 @@
     "semantic_hash": "a25f35237b0dba89d13823afb52b8228"
   },
   "apps/desktop/src/main/craft-window.ts": {
-    "mtime": 1796004876.5354574,
-    "seen": 1796004949.3398957,
-    "ast_hash": "773d0e26bc48a7e4e591bfedb254161a",
+    "mtime": 1796054285.9875574,
+    "seen": 1796055328.1561763,
+    "ast_hash": "f3e842f3bfc00d90a4e43214119ec7eb",
     "semantic_hash": ""
   },
   "apps/desktop/src/main/daemon-process.test.ts": {
@@ -168,9 +168,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/main/main.ts": {
-    "mtime": 1796049454.1482995,
-    "seen": 1796049478.2658129,
-    "ast_hash": "1336ee2ca837ae6bfd2898505a6ca37b",
+    "mtime": 1796054307.852605,
+    "seen": 1796055328.1561763,
+    "ast_hash": "ad8d58d08476d2088bd4dd50db170189",
     "semantic_hash": ""
   },
   "apps/desktop/src/main/update.test.ts": {
@@ -522,9 +522,9 @@
     "semantic_hash": "8af677af34973cf7d5efa8326f1fccf9"
   },
   "e2e/desktop.e2e.test.ts": {
-    "mtime": 1796049454.155136,
-    "seen": 1796049478.2658129,
-    "ast_hash": "5d2e4e353e266b0ba2bf027789f59c44",
+    "mtime": 1796054846.2407568,
+    "seen": 1796055328.1561763,
+    "ast_hash": "5705a5267a1f8aeee969c544dc6935e6",
     "semantic_hash": ""
   },
   "eslint.config.js": {
@@ -612,9 +612,9 @@
     "semantic_hash": "c483a82722ffad6f177d16103923a116"
   },
   "packages/cli/src/commands.ts": {
-    "mtime": 1796049454.187546,
-    "seen": 1796049478.2658129,
-    "ast_hash": "3304121c61e243a9a24295efee494f50",
+    "mtime": 1796054610.319785,
+    "seen": 1796055328.1561763,
+    "ast_hash": "a2b90d59be9a736a3083beddda33e290",
     "semantic_hash": ""
   },
   "packages/cli/src/index.test.ts": {
@@ -684,9 +684,9 @@
     "semantic_hash": "80541304f0ddc01c789a189cb9cb06a8"
   },
   "packages/daemon/src/api/dispatch.ts": {
-    "mtime": 1796037179.1157155,
-    "seen": 1796037205.4538312,
-    "ast_hash": "e83a111926405980fba7311b5ca49447",
+    "mtime": 1796054517.6295948,
+    "seen": 1796055328.1561763,
+    "ast_hash": "381fc2bbd4101204a63891f62512eaa3",
     "semantic_hash": ""
   },
   "packages/daemon/src/api/pty-batch.test.ts": {
@@ -828,9 +828,9 @@
     "semantic_hash": "d19a4ee6751b18eaa99f2610f01f05eb"
   },
   "packages/daemon/src/daemon.ts": {
-    "mtime": 1796049454.1905787,
-    "seen": 1796049478.2658129,
-    "ast_hash": "c277153002ca9c546666eda37e52cc95",
+    "mtime": 1796055095.6428268,
+    "seen": 1796055328.1561763,
+    "ast_hash": "6b998f43ebbd936b8c026c83b3a1fb08",
     "semantic_hash": ""
   },
   "packages/daemon/src/floors.ts": {
@@ -1104,15 +1104,15 @@
     "semantic_hash": ""
   },
   "packages/protocol/src/rpc.test.ts": {
-    "mtime": 1796004876.6020527,
-    "seen": 1796004949.3398957,
-    "ast_hash": "b0ac4fd52a18333fbbeb17eac9662ed9",
+    "mtime": 1796055128.9123356,
+    "seen": 1796055328.1561763,
+    "ast_hash": "bfb498f9d1379cdfb39e9cbbc3fd025e",
     "semantic_hash": ""
   },
   "packages/protocol/src/rpc.ts": {
-    "mtime": 1796049454.192629,
-    "seen": 1796049478.2658129,
-    "ast_hash": "a3cac62639a9bba9e3a9ca49559bab4b",
+    "mtime": 1796054478.4408317,
+    "seen": 1796055328.1561763,
+    "ast_hash": "6cba19c92cff2f6f75b6a63b26b43ddc",
     "semantic_hash": ""
   },
   "packages/protocol/src/share.ts": {
@@ -1206,9 +1206,9 @@
     "semantic_hash": ""
   },
   "packages/skills/src/regente-skill.ts": {
-    "mtime": 1796049454.1970558,
-    "seen": 1796049478.2658129,
-    "ast_hash": "a19b8063b40412d2d75939e9d4542da9",
+    "mtime": 1796054619.9259808,
+    "seen": 1796055328.1561763,
+    "ast_hash": "87024a7ddb15502d79e157bf770199e6",
     "semantic_hash": ""
   },
   "packages/storage/package.json": {
@@ -1578,9 +1578,9 @@
     "semantic_hash": "2635766042e0477fa0c829ebd4f2abe8"
   },
   "apps/desktop/src/renderer/TeamProposal.tsx": {
-    "mtime": 1796049454.1516683,
-    "seen": 1796049478.2658129,
-    "ast_hash": "0eb40db52cc63343279f78b7adb47f04",
+    "mtime": 1796055201.5404086,
+    "seen": 1796055328.1561763,
+    "ast_hash": "1011fbe25436e01c89827925bad5e66f",
     "semantic_hash": ""
   },
   "apps/desktop/src/renderer/VaultPanel.tsx": {
@@ -1590,9 +1590,9 @@
     "semantic_hash": ""
   },
   "packages/daemon/src/team.test.ts": {
-    "mtime": 1796049454.19163,
-    "seen": 1796049478.2658129,
-    "ast_hash": "9ed89171052a447ff29f40cb98b80c80",
+    "mtime": 1796054711.7626247,
+    "seen": 1796055328.1561763,
+    "ast_hash": "44beb0b3564e6536dd7dfab5a7b1b27c",
     "semantic_hash": ""
   },
   "packages/daemon/src/team.ts": {
@@ -1614,15 +1614,15 @@
     "semantic_hash": ""
   },
   "packages/protocol/src/team.test.ts": {
-    "mtime": 1796049454.194629,
-    "seen": 1796049478.2658129,
-    "ast_hash": "96377ba97bc088d4b603af6f72c42a4b",
+    "mtime": 1796055115.4112737,
+    "seen": 1796055328.1561763,
+    "ast_hash": "519915f9355b9778ab488fb355f81e69",
     "semantic_hash": ""
   },
   "packages/protocol/src/team.ts": {
-    "mtime": 1796049454.1957383,
-    "seen": 1796049478.2658129,
-    "ast_hash": "bb4aac5569ff5c96935ae6b8ec49e67a",
+    "mtime": 1796055017.839248,
+    "seen": 1796055328.1561763,
+    "ast_hash": "2fabfb0b7e4317ac239cabfd55980e15",
     "semantic_hash": ""
   },
   "apps/desktop/src/renderer/vault-markdown.ts": {
@@ -1665,6 +1665,12 @@
     "mtime": 1796046067.8473265,
     "seen": 1796046102.387453,
     "ast_hash": "bcb21b285f092d58b8950a967f82b0f5",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/main/craft-window.test.ts": {
+    "mtime": 1796054386.6234994,
+    "seen": 1796055328.1561763,
+    "ast_hash": "eb69c79e37ec0a54b3d4fe7cf076b322",
     "semantic_hash": ""
   }
 }

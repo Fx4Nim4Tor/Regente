@@ -72,7 +72,7 @@ describe('parseRequest', () => {
 describe('catálogo de métodos', () => {
   it('cobre os métodos do MVP da tarefa 3, as notas da L6, os portais da C4 os anexos da C5 e as pastas da H8, as ordens da H20, os apps de criação da H25 e o Mestre e o cofre da H32', () => {
     expect(METHOD_NAMES.sort()).toEqual(
-      ['ask', 'hook', 'inbox.list', 'inbox.read', 'inbox.wait', 'list', 'orders', 'note.list', 'note.read', 'note.write', 'attach.list', 'attach.read', 'folder.list', 'folder.read', 'portal.do', 'portal.list', 'reply', 'say', 'status.set', 'wait', 'whoami', 'craft.linked', 'craft.open', 'team.propose', 'vault.list', 'vault.read', 'vault.write', 'vault.search'].sort(),
+      ['ask', 'hook', 'inbox.list', 'inbox.read', 'inbox.wait', 'list', 'orders', 'note.list', 'note.read', 'note.write', 'attach.list', 'attach.read', 'folder.list', 'folder.read', 'portal.do', 'portal.list', 'reply', 'say', 'status.set', 'wait', 'whoami', 'craft.linked', 'craft.open', 'team.propose', 'team.show', 'vault.list', 'vault.read', 'vault.write', 'vault.search'].sort(),
     );
   });
 
