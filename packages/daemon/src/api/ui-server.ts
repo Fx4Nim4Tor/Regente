@@ -69,6 +69,8 @@ export function toUiNode(daemon: Daemon, info: NodeInfo): UiNode {
     ...(info.runtime && daemon.isForeign(info.ref.ws) && { local: true }),
     ...(info.skills?.length && { skills: info.skills }),
     ...(daemon.compactedAt(info.ref.node) && { compactedAt: daemon.compactedAt(info.ref.node)! }),
+    ...(info.model && { model: info.model }),
+    ...(info.effort && { effort: info.effort as UiNode['effort'] }),
   };
 }
 
@@ -312,6 +314,7 @@ class UiConnection {
       case 'node.md.add':
       case 'node.md.remove':
       case 'node.md.include':
+      case 'node.model':
       case 'node.restart':
       case 'node.autocompact': {
         if (idLink(p['node'])) throw new UiFailure(RpcErrorCode.REJECTED, 'os MDs de um agente de outra pessoa ficam no computador dela');
@@ -590,6 +593,16 @@ class UiConnection {
           return toUiNode(d, await d.setNodeSkills(node, skills));
         } catch (e) {
           throw new UiFailure(RpcErrorCode.INVALID_PARAMS, e instanceof Error ? e.message : String(e));
+        }
+      }
+      // H34: modelo e esforço do agente (reinicia mantendo a conversa).
+      case 'node.model': {
+        const q = params as UiParamsOf<'node.model'>;
+        if (!d.node(q.node)) throw new UiFailure(RpcErrorCode.NOT_FOUND, `nó inexistente: ${q.node}`);
+        try {
+          return toUiNode(d, await d.setNodeModel(q.node, q.model || null, q.effort));
+        } catch (e) {
+          throw new UiFailure(RpcErrorCode.REJECTED, (e as Error).message);
         }
       }
       case 'node.md.list':

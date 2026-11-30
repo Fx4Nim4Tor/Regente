@@ -14,6 +14,10 @@ describe('adaptador Codex (H22)', () => {
     ]);
     expect(codexArgs({ cwd: '/p', instructions: 'x', notify: ['r'], resume: 'th-1', model: 'gpt-x' }).slice(0, 2)).toEqual(['resume', 'th-1']);
     expect(codexArgs({ cwd: '/p', instructions: 'x', notify: ['r'], model: 'gpt-x' })).toContain('gpt-x');
+    // H34: esforço do Codex (até high; acima disso, high).
+    expect(codexArgs({ cwd: '/p', instructions: 'x', notify: ['r'], effort: 'medium' })).toContain('model_reasoning_effort="medium"');
+    expect(codexArgs({ cwd: '/p', instructions: 'x', notify: ['r'], effort: 'max' })).toContain('model_reasoning_effort="high"');
+    expect(codexArgs({ cwd: '/p', instructions: 'x', notify: ['r'] }).join(' ')).not.toContain('model_reasoning_effort');
   });
 
   it('notify: o JSON do fim de resposta vira o hook Stop; em desenvolvimento a CLI roda pelo Node', () => {

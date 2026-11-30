@@ -28,6 +28,7 @@ import { PortalView } from './PortalLayer.tsx';
 /** Portal de navegador (o Android desenha a tela no próprio nó). */
 const isWebPortal = (n: Node): n is PortalFlowNode => n.type === 'portal' && (n as PortalFlowNode).data.portal.device !== 'android';
 import { toggleMdPanel } from './md-store.ts';
+import { AgentModelButton, choosesModel } from './AgentModel.tsx';
 import { SKILL_MIME, acceptsSkills, installSkill, loadCatalog, removeSkill, showSkill, skillById, useSkills } from './skills-store.ts';
 
 export type TermData = {
@@ -102,6 +103,8 @@ export function TerminalNode({ data, selected }: NodeProps<TermFlowNode>) {
           <span className="dot" />
           <span className="panel-name">{n.name}</span>
           <span className="panel-preset">{n.owner ? `de ${n.owner}` : preset}</span>
+          {/* H34: modelo e esforço, à mão no cabeçalho. */}
+          {choosesModel(n) && !data.remote && <AgentModelButton node={n} />}
           {skills.length > 0 && (
             <span className="panel-skills nodrag" aria-label={`Skills de ${n.name}`}>
               {skills.slice(0, 6).map((s) => (

@@ -2371,6 +2371,51 @@ ${String(e)}`);
   }, 180_000);
 });
 
+describe('H34: modelo e esforço no cabeçalho do agente', () => {
+  it('o botão mostra o modelo; trocar para Opus e Alto reinicia o agente com --model e --effort', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'regente-e2e-model-'));
+    // Um `claude` falso que mostra com o que foi chamado e espera.
+    const fake = join(base, 'claude.cmd');
+    writeFileSync(fake, '@echo off\r\necho ARGS %*\r\n"' + process.execPath + '" -e "setInterval(()=>{},1e6)"\r\n');
+    try {
+      const page = await launch(false, { REGENTE_TEST_CLAUDE_PATH: fake });
+      await page.click('button[aria-label="Novo terminal"]');
+      await page.locator('.place-capture').click({ position: { x: 240, y: 200 } });
+      await page.fill('#add-name', 'Dev');
+      await page.selectOption('#add-preset', 'claude-code');
+      await page.fill('#add-cwd', base);
+      await page.selectOption('#add-model', 'sonnet');
+      await page.selectOption('#add-effort', 'low');
+      await page.click('#add-submit');
+      await panel(page, 'Dev').waitFor();
+      // A linha é longa e o terminal quebra em várias: junta antes de comparar.
+      const out = async () => (await term(page, 'Dev').locator('.xterm-rows').innerText()).replace(/\r?\n/g, '');
+      await expect.poll(out, { timeout: 20_000 }).toMatch(/--model sonnet --effort low/);
+      const btn = panel(page, 'Dev').locator('.panel-model');
+      expect(await btn.innerText()).toBe('Sonnet 5.5 · Baixo');
+
+      await btn.click();
+      const picker = page.locator('.model-picker');
+      await picker.waitFor();
+      await picker.locator('[data-model="opus"]').click();
+      await picker.locator('[data-effort="high"]').click();
+      await shot(page, 'h34-modelo');
+      await picker.locator('.mp-apply').click();
+      await picker.waitFor({ state: 'detached' });
+      await expect.poll(() => btn.innerText(), { timeout: 20_000 }).toBe('Opus 5.5 · Alto');
+      await expect.poll(out, { timeout: 20_000 }).toMatch(/--resume|--session-id/);
+      await expect.poll(out, { timeout: 20_000 }).toMatch(/--model opus --effort high/);
+    } finally {
+      // A pasta é a do agente, ainda aberto: apaga quando der (a temporária some de qualquer jeito).
+      try {
+        rmSync(base, { recursive: true, force: true });
+      } catch {
+        // em uso
+      }
+    }
+  }, 120_000);
+});
+
 describe('C6: compartilhar ao vivo (duas janelas, mesma máquina)', () => {
   it('convite para editar: o convidado vê, edita a nota, digita com liberação, traz o próprio agente; parar derruba', async () => {
     const host = await launch();

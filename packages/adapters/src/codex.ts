@@ -39,6 +39,8 @@ export const CODEX_MODELS: readonly string[] = [];
 export const tomlString = (s: string): string => JSON.stringify(s);
 
 export interface CodexArgsOptions {
+  /** H34: esforço de raciocínio (o Codex aceita até high). */
+  effort?: string | undefined;
   cwd: string;
   /** Texto das instruções do Regente para este agente. */
   instructions: string;
@@ -61,6 +63,8 @@ export function codexArgs(o: CodexArgsOptions): string[] {
     '--ask-for-approval',
     'on-request',
     ...(o.model ? ['--model', o.model] : []),
+    // H34: o Codex vai até "high"; acima disso fica no máximo dele.
+    ...(o.effort ? ['-c', `model_reasoning_effort=${tomlString(o.effort === 'xhigh' || o.effort === 'max' ? 'high' : o.effort)}`] : []),
     '-c',
     `developer_instructions=${tomlString(o.instructions)}`,
     '-c',

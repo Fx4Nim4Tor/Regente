@@ -203,6 +203,8 @@ export interface AddNodeInput {
   /** Id de um nó salvo que está sendo recriado (as threads já o conhecem). */
   id?: string;
   model?: string;
+  /** H34: esforço de raciocínio. */
+  effort?: string;
 }
 
 export interface AddClaudeCodeInput {
@@ -234,12 +236,16 @@ export interface AddClaudeCodeInput {
   systemExtra?: string;
   /** H32: papel e instruções, gravados uma vez em `papel.md`. */
   instructions?: string;
+  /** H34: esforço de raciocínio (`--effort`). */
+  effort?: string;
 }
 
 /** O que recria um agente salvo ou reiniciado: mesmo id e, no Claude, a mesma conversa. */
 export interface NodeRestore {
   id: string;
   sessionId?: string;
+  /** H34: esforço de raciocínio. */
+  effort?: string;
   skills?: string[];
   mdExcludes?: string[];
   autoCompactPct?: number | null;
@@ -1296,7 +1302,7 @@ export class Daemon {
       try {
         this.addFromPreset(
           { ws, preset: n.preset, name: n.name, ...(n.cwd && { cwd: n.cwd }), ...(n.model && { model: n.model }) },
-          { id: n.id, ...(n.sessionId && { sessionId: n.sessionId }), ...(n.skills && { skills: n.skills }), ...(n.mdExcludes && { mdExcludes: n.mdExcludes }), ...(n.autoCompactPct !== undefined && { autoCompactPct: n.autoCompactPct }) },
+          { id: n.id, ...(n.effort && { effort: n.effort }), ...(n.sessionId && { sessionId: n.sessionId }), ...(n.skills && { skills: n.skills }), ...(n.mdExcludes && { mdExcludes: n.mdExcludes }), ...(n.autoCompactPct !== undefined && { autoCompactPct: n.autoCompactPct }) },
         );
         if (n.layout) this.#layout.set(n.id, n.layout);
       } catch (e) {
@@ -1403,6 +1409,7 @@ export class Daemon {
         preset: info.preset,
         cwd: info.cwd ?? null,
         ...(info.model && { model: info.model }),
+        ...(info.effort && { effort: info.effort as 'low' }),
         ...(info.sessionId && { sessionId: info.sessionId }),
         ...(layout && { layout }),
         ...(info.skills?.length && { skills: info.skills }),
@@ -1485,6 +1492,7 @@ export class Daemon {
       runtime,
       ...(input.sessionId && { sessionId: input.sessionId }),
       ...(input.model && { model: input.model }),
+      ...(input.effort && { effort: input.effort }),
       ...(spec.cwd && { cwd: spec.cwd }),
     };
     this.#nodes.set(ref.node, info);
@@ -1725,6 +1733,8 @@ export class Daemon {
     const id = restore ? { id: restore.id } : {};
     // Papel (H32): o dado agora ou o gravado em `papel.md` (agente recriado).
     const role = team.role ?? (restore ? this.#savedRole(restore.id) : null);
+    // H34: o esforço pedido agora ou o gravado.
+    const effort = input.effort ?? restore?.effort;
     if (input.preset === 'claude-code' || input.preset === 'mestre') {
       const master = input.preset === 'mestre';
       const claudePath = this.#claude();
@@ -1742,6 +1752,7 @@ export class Daemon {
         ...(!master && role && { role }),
         ...(team.instructions && role && { instructions: roleText(role, team.instructions) }),
         ...(input.model && { model: input.model }),
+        ...(effort && { effort }),
         ...(restore?.skills && { skills: restore.skills }),
         ...(restore?.mdExcludes && { mdExcludes: restore.mdExcludes }),
         ...(restore?.autoCompactPct !== undefined && { autoCompactPct: restore.autoCompactPct }),
@@ -1757,6 +1768,7 @@ export class Daemon {
         cwd,
         codex,
         ...(input.model && { model: input.model }),
+        ...(effort && { effort }),
         ...(restore?.sessionId && { resume: restore.sessionId }),
         ...(role && { role }),
         ...(team.instructions && role && { instructions: roleText(role, team.instructions) }),
@@ -1863,7 +1875,7 @@ export class Daemon {
    * resposta chega pelo `notify` (vira o hook `Stop`, com a resposta e o id da conversa). O resto do
    * estado é pela tela. Usa o login do seu Codex.
    */
-  addCodexNode(input: { id?: string; name: string; ws: string; cwd: string; codex: CodexCommand; model?: string; resume?: string; role?: string; instructions?: string }): NodeInfo {
+  addCodexNode(input: { id?: string; name: string; ws: string; cwd: string; codex: CodexCommand; model?: string; resume?: string; role?: string; instructions?: string; effort?: string }): NodeInfo {
     // Instruções lidas a cada início (H32): o papel (papel.md, editável) e o resumo do cofre.
     const instructionsFor = (ref: NodeRef) => {
       const rules = agentRulesDir(this.skills.agentDir(ref.node));
@@ -1889,6 +1901,7 @@ export class Daemon {
       ws: input.ws,
       preset: 'codex',
       role: input.role ?? null,
+      ...(input.effort && { effort: input.effort }),
       profile: CODEX_PROFILE,
       spawn: (ref) => ({
         file: input.codex.file,
@@ -1899,6 +1912,7 @@ export class Daemon {
             instructions: instructionsFor(ref),
             notify: codexNotify(this.#opts.cliPath),
             model: input.model,
+            effort: input.effort,
             resume: input.resume,
             mcp: { ...regenteMcpServer(this.#opts.cliPath), envVars: REGENTE_MCP_ENV_VARS },
           }),
@@ -1933,6 +1947,7 @@ export class Daemon {
     const info = this.addNode({
       ...(input.id && { id: input.id }),
       ...(input.model && { model: input.model }),
+      ...(input.effort && { effort: input.effort }),
       name: input.name,
       ws: input.ws,
       preset: input.preset ?? 'claude-code',
@@ -1979,6 +1994,7 @@ ${input.systemExtra}` : REGENTE_SYSTEM_PROMPT);
             mcpConfigFile,
             ...(input.resumeSessionId && { resume: true }),
             ...(input.model && { model: input.model }),
+            ...(input.effort && { effort: input.effort }),
             ...(input.extraArgs && { extraArgs: input.extraArgs }),
           }),
           cwd: input.cwd,
@@ -2144,6 +2160,7 @@ ${input.systemExtra}` : REGENTE_SYSTEM_PROMPT);
   #restoreOf(info: NodeInfo): NodeRestore {
     return {
       id: info.ref.node,
+      ...(info.effort && { effort: info.effort }),
       ...(info.sessionId && { sessionId: info.sessionId }),
       ...(info.skills?.length && { skills: [...info.skills] }),
       ...(info.mdExcludes?.length && { mdExcludes: [...info.mdExcludes] }),
@@ -2242,11 +2259,28 @@ ${input.systemExtra}` : REGENTE_SYSTEM_PROMPT);
   }
 
   /**
+   * Modelo e esforço do agente (H34): grava e reinicia mantendo a conversa (`--resume`), como no
+   * "Aplicar" dos MDs. Nulo volta ao padrão da CLI.
+   */
+  async setNodeModel(node: string, model: string | null, effort: string | null): Promise<NodeInfo> {
+    const info = this.#nodes.get(node);
+    if (!info) throw new Error(`agente inexistente: ${node}`);
+    if (!isClaude(info.preset) && info.preset !== 'codex') throw new Error(`${info.ref.name} não tem modelo para escolher (só Claude Code e Codex)`);
+    if (model) info.model = model;
+    else delete info.model;
+    if (effort) info.effort = effort;
+    else delete info.effort;
+    this.#scheduleSave();
+    return this.restartNode(node);
+  }
+
+  /**
    * Reinicia o agente mantendo a conversa (H18): o Claude relê os MDs e o ambiente ao voltar com
    * `--resume` (conferido no `claude` 2.1). Mesmo id, lugar, ligações e skills.
    */
   async restartNode(node: string): Promise<NodeInfo> {
-    const info = this.#claudeNode(node);
+    const info = this.#nodes.get(node)?.preset === 'codex' ? this.#nodes.get(node)! : this.#claudeNode(node);
+    if (!info.runtime || info.proxy) throw new Error('só agentes deste computador reiniciam');
     const input = { ws: info.ref.ws, preset: info.preset, name: info.ref.name, ...(info.cwd && { cwd: info.cwd }), ...(info.model && { model: info.model }) };
     const restore = this.#restoreOf(info);
     const layout = this.#layout.get(node);

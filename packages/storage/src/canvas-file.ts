@@ -27,6 +27,8 @@ export const SavedNode = z.strictObject({
   preset: z.string().min(1).max(64),
   cwd: z.string().max(4096).nullable(),
   model: z.string().max(128).optional(),
+  /** H34: esforço de raciocínio (`--effort`). */
+  effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional(),
   /** Claude Code: sessão para `--resume`. */
   sessionId: z.string().max(128).optional(),
   layout: SavedRect.optional(),

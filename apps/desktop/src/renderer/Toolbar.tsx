@@ -6,6 +6,7 @@ import { expectTerminal, setTerminalPlacement, useTerminalPlacement, type Termin
 import { session, useSession } from './session.ts';
 import { isDrawTool, setTool, useTool } from './tool-store.ts';
 import { CraftPanel } from './CraftNode.tsx';
+import { CLAUDE_MODELS, EFFORTS } from './AgentModel.tsx';
 
 const SOON = 'Em breve';
 
@@ -92,6 +93,7 @@ function AddPopover({ placement, onClose }: { placement: TerminalPlacement; onCl
   const [preset, setPreset] = useState('');
   const [cwd, setCwd] = useState('');
   const [model, setModel] = useState('');
+  const [effort, setEffort] = useState('');
   const [busy, setBusy] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
 
@@ -121,6 +123,7 @@ function AddPopover({ placement, onClose }: { placement: TerminalPlacement; onCl
     if (active) params['ws'] = active;
     if (current.needsCwd && dir.trim()) params['cwd'] = dir.trim();
     if ((current.id === 'claude-code' || current.id === 'mestre') && model) params['model'] = model;
+    if ((current.id === 'claude-code' || current.id === 'mestre' || current.id === 'codex') && effort) params['effort'] = effort;
     setBusy(true);
     // O nó nasce no retângulo escolhido (o canvas o pega quando o daemon anunciar o nó).
     const forget = active ? expectTerminal(active, params['name']!, placement.rect) : () => {};
@@ -185,9 +188,24 @@ function AddPopover({ placement, onClose }: { placement: TerminalPlacement; onCl
           Modelo
           <select id="add-model" value={model} onChange={(e) => setModel(e.target.value)}>
             <option value="">modelo padrão</option>
-            <option value="haiku">haiku</option>
-            <option value="sonnet">sonnet</option>
-            <option value="opus">opus</option>
+            {CLAUDE_MODELS.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label} — {m.hint}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {(current?.id === 'claude-code' || current?.id === 'mestre' || current?.id === 'codex') && !current.missing && (
+        <label>
+          Esforço
+          <select id="add-effort" value={effort} onChange={(e) => setEffort(e.target.value)}>
+            <option value="">esforço padrão</option>
+            {(current.id === 'codex' ? EFFORTS.slice(0, 3) : EFFORTS).map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.label}
+              </option>
+            ))}
           </select>
         </label>
       )}

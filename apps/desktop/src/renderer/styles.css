@@ -4584,3 +4584,107 @@ button.danger-solid:hover:not(:disabled) {
 .vg-node.dim {
   opacity: 0.25;
 }
+
+/* Modelo e esforço do agente (H34): o botão do cabeçalho e a escolha. */
+.panel-model {
+  flex-shrink: 0;
+  max-width: 150px;
+  padding: 1px 8px;
+  font-size: 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.panel-model:hover,
+.panel-model.open {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.model-picker {
+  position: fixed;
+  z-index: 120;
+  width: 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  animation: confirm-in 120ms ease-out;
+}
+
+.model-picker h4 {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.mp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mp-opt {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mp-opt small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.mp-opt.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+
+.mp-seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.mp-seg button {
+  padding: 5px 9px;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.mp-seg button.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+
+.mp-hint {
+  margin: 6px 0 0;
+  font-size: 11px;
+  color: var(--muted);
+}
