@@ -249,8 +249,8 @@ export interface AddClaudeCodeInput {
   instructions?: string;
   /** H34: esforço de raciocínio (`--effort`). */
   effort?: string;
-  /** H35: a conta não está logada: o terminal roda `claude auth login` antes. */
-  loginFirst?: boolean;
+  /** H37: preparar antes (instalar o Claude Code se faltar e entrar na conta pelo navegador). */
+  setup?: boolean;
 }
 
 /** O que recria um agente salvo ou reiniciado: mesmo id e, no Claude, a mesma conversa. */
@@ -295,7 +295,28 @@ const TEAM_NODE_W = 560;
 const TEAM_NODE_H = 360;
 const TEAM_GAP = 40;
 
-export const isClaude =(preset: string | undefined): boolean => preset === 'claude-code' || preset === 'mestre';
+/**
+ * H37: o terminal que instala a CLI do agente (aparece no bloco dele, com o andamento). No
+ * Windows, PowerShell: Claude Code pelo instalador oficial; Codex pelo npm (com o Node.js pelo
+ * winget antes, se faltar).
+ */
+export function installSpec(kind: 'claude' | 'codex', cwd: string): SpawnSpec {
+  if (process.platform !== 'win32') {
+    const sh = kind === 'claude' ? 'curl -fsSL https://claude.ai/install.sh | bash' : 'npm install -g @openai/codex';
+    return { file: '/bin/sh', args: ['-c', `echo "Instalando (só desta vez)..."; ${sh}`], cwd };
+  }
+  const ps = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script =
+    kind === 'claude'
+      ? "Write-Host 'Instalando o Claude Code (só desta vez)...' -ForegroundColor Cyan; irm https://claude.ai/install.ps1 | iex; Write-Host 'Pronto. Agora entre na sua conta pelo navegador.' -ForegroundColor Green"
+      : "Write-Host 'Instalando o Codex (só desta vez)...' -ForegroundColor Cyan; " +
+        "if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { Write-Host 'Instalando o Node.js...'; winget install -e --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements --silent; " +
+        "$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User') }; " +
+        "npm install -g @openai/codex; Write-Host 'Pronto. Agora entre na sua conta pelo navegador.' -ForegroundColor Green";
+  return { file: existsSync(ps) ? ps : 'powershell.exe', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script], cwd };
+}
+
+export const isClaude = (preset: string | undefined): boolean => preset === 'claude-code' || preset === 'mestre';
 
 /** Papel e instruções de um agente (H32): `agents/<nó>/.claude/rules/papel.md` (o Claude lê como memória). */
 const ROLE_FILE = 'papel.md';
@@ -1777,16 +1798,19 @@ export class Daemon {
   /** Tipos de nó que a UI pode criar agora. */
   presets(): UiPreset[] {
     const list: UiPreset[] = [];
-    if (this.#claude()) {
-      list.push({ id: 'claude-code', label: 'Claude Code', needsCwd: true });
+    // H37: sempre na lista; sem a CLI no computador, ela é instalada ao adicionar o agente (no
+    // terminal dele) e depois abre o login no navegador. Sem a preparação (testes), diz como instalar.
+    const auto = this.#checkLogin();
+    if (this.#claude() || auto) {
+      const later = this.#claude() ? '' : ' (instala ao adicionar)';
+      list.push({ id: 'claude-code', label: `Claude Code${later}`, needsCwd: true });
       // H32: o Mestre monta a equipe do workspace (com a sua aprovação).
-      list.push({ id: 'mestre', label: 'Mestre (monta a equipe)', needsCwd: true });
+      list.push({ id: 'mestre', label: `Mestre (monta a equipe)${later}`, needsCwd: true });
     } else {
-      // H35: sempre na lista; sem ele, diz como instalar (como o Codex).
       list.push({ id: 'claude-code', label: 'Claude Code — não instalado', needsCwd: true, missing: CLAUDE_MISSING });
     }
-    // Codex: sempre na lista; sem ele instalado, diz como instalar (H22).
     if (this.#codex()) list.push({ id: 'codex', label: 'Codex (OpenAI)', needsCwd: true });
+    else if (auto) list.push({ id: 'codex', label: 'Codex (OpenAI) (instala ao adicionar)', needsCwd: true });
     else list.push({ id: 'codex', label: 'Codex (OpenAI) — não instalado', needsCwd: true, missing: CODEX_MISSING });
     list.push({ id: 'shell', label: 'Terminal', needsCwd: false });
     for (const p of this.#opts.extraPresets ?? []) list.push(p.preset);
@@ -1809,10 +1833,11 @@ export class Daemon {
     const effort = input.effort ?? restore?.effort;
     if (input.preset === 'claude-code' || input.preset === 'mestre') {
       const master = input.preset === 'mestre';
-      const claudePath = this.#claude();
-      if (!claudePath) throw new Error('Claude Code não encontrado neste computador');
-      // H35: agente novo sem conta logada: o terminal faz o login (abre o navegador) e depois volta como agente.
-      const loginFirst = !restore && this.#checkLogin() && !claudeLoggedIn(claudePath);
+      const found = this.#claude();
+      // H37: sem o Claude Code, o próprio terminal do agente instala (e depois faz o login).
+      if (!found && !this.#checkLogin()) throw new Error('Claude Code não encontrado neste computador');
+      const claudePath = found ?? 'claude';
+      const setup = this.#checkLogin() && (!restore || !found);
       // Conversa no disco: retoma. Sem ela (o agente ainda não conversou): sessão nova com o mesmo id.
       const resume = restore?.sessionId ? (claudeSessionExists(restore.sessionId) ? { resumeSessionId: restore.sessionId } : { sessionId: restore.sessionId }) : {};
       return this.addClaudeCodeNode({
@@ -1822,7 +1847,7 @@ export class Daemon {
         ws,
         cwd,
         claudePath,
-        ...(loginFirst && { loginFirst }),
+        ...(setup && { setup }),
         ...(master && { preset: 'mestre', capabilities: MAESTRO_CAPABILITIES, systemExtra: MASTER_SKILL, role: role ?? 'Mestre' }),
         ...(!master && role && { role }),
         ...(team.instructions && role && { instructions: roleText(role, team.instructions) }),
@@ -1834,9 +1859,10 @@ export class Daemon {
       });
     }
     if (input.preset === 'codex') {
-      const codex = this.#codex();
-      if (!codex) throw new Error('Codex não encontrado neste computador (instale com npm i -g @openai/codex)');
-      const loginFirst = !restore && this.#checkLogin() && !codexLoggedIn();
+      const foundCodex = this.#codex();
+      if (!foundCodex && !this.#checkLogin()) throw new Error('Codex não encontrado neste computador (instale com npm i -g @openai/codex)');
+      const codex = foundCodex ?? { file: 'codex', prefix: [] };
+      const setup = this.#checkLogin() && (!restore || !foundCodex);
       return this.addCodexNode({
         ...id,
         name: input.name,
@@ -1845,7 +1871,7 @@ export class Daemon {
         codex,
         ...(input.model && { model: input.model }),
         ...(effort && { effort }),
-        ...(loginFirst && { loginFirst }),
+        ...(setup && { setup }),
         ...(restore?.sessionId && { resume: restore.sessionId }),
         ...(role && { role }),
         ...(team.instructions && role && { instructions: roleText(role, team.instructions) }),
@@ -1934,17 +1960,56 @@ export class Daemon {
     return this.#opts.checkLogin ?? !this.#opts.spawner;
   }
 
-  /** O terminal de login (H35) terminou: o agente volta de verdade, no mesmo lugar e com as mesmas ligações. */
-  #afterLogin(node: string): void {
+  /** H37: agentes ainda se preparando (instalar a CLI, entrar na conta) e quantas vezes tentou cada coisa. */
+  #setup = new Set<string>();
+  #setupTries = new Map<string, { install: number; login: number }>();
+
+  /**
+   * A fase de preparação do agente (H37), ou nulo se ele já pode rodar: primeiro instala a CLI
+   * (Claude Code pelo instalador oficial; Codex pelo npm, com o Node.js antes se faltar), depois
+   * abre o login no navegador. Cada fase roda no terminal do agente; ao terminar, ele reinicia e
+   * passa para a próxima. Duas tentativas de cada; depois disso, segue (a CLI mostra o erro).
+   */
+  #setupPhase(node: string, kind: 'claude' | 'codex', cwd: string, configDir?: string): SpawnSpec | null {
+    if (!this.#setup.has(node)) return null;
+    const tries = this.#setupTries.get(node) ?? { install: 0, login: 0 };
+    this.#setupTries.set(node, tries);
+    const done = () => {
+      this.#setup.delete(node);
+      this.#setupTries.delete(node);
+      return null;
+    };
+    const claude = kind === 'claude' ? this.#claude() : null;
+    const codex = kind === 'codex' ? this.#codex() : null;
+    if (!claude && !codex) {
+      if (tries.install >= 2) return done();
+      tries.install++;
+      this.#afterSetupPhase(node);
+      return installSpec(kind, cwd);
+    }
+    const logged = claude ? claudeLoggedIn(claude) : codexLoggedIn();
+    if (!logged && tries.login < 2) {
+      tries.login++;
+      this.#afterSetupPhase(node);
+      if (claude) return { file: claude, args: ['auth', 'login'], cwd, env: claudeEnv(process.env, configDir) };
+      return { file: codex!.file, args: [...codex!.prefix, 'login'], cwd, env: codexEnv(process.env) };
+    }
+    return done();
+  }
+
+  /** A fase terminou: procura a CLI de novo (acabou de ser instalada) e reinicia o agente. */
+  #afterSetupPhase(node: string): void {
     setTimeout(() => {
       void this.manager
         .get(node)
         ?.whenExited()
         .then(() => {
+          this.#claudePath = undefined;
+          this.#codexPath = undefined;
           if (this.#nodes.get(node)?.runtime) return this.restartNode(node);
           return undefined;
         })
-        .catch((e: unknown) => console.error(`regented: agente depois do login (${node}):`, e));
+        .catch((e: unknown) => console.error(`regented: preparando o agente (${node}):`, e));
     }, 0);
   }
 
@@ -1990,8 +2055,8 @@ export class Daemon {
    * resposta chega pelo `notify` (vira o hook `Stop`, com a resposta e o id da conversa). O resto do
    * estado é pela tela. Usa o login do seu Codex.
    */
-  addCodexNode(input: { id?: string; name: string; ws: string; cwd: string; codex: CodexCommand; model?: string; resume?: string; role?: string; instructions?: string; effort?: string; loginFirst?: boolean }): NodeInfo {
-    let loginOnce = !!input.loginFirst;
+  addCodexNode(input: { id?: string; name: string; ws: string; cwd: string; codex: CodexCommand; model?: string; resume?: string; role?: string; instructions?: string; effort?: string; setup?: boolean }): NodeInfo {
+    let setup = !!input.setup;
     // Instruções lidas a cada início (H32): o papel (papel.md, editável) e o resumo do cofre.
     const instructionsFor = (ref: NodeRef) => {
       const rules = agentRulesDir(this.skills.agentDir(ref.node));
@@ -2020,16 +2085,18 @@ export class Daemon {
       ...(input.effort && { effort: input.effort }),
       profile: CODEX_PROFILE,
       spawn: (ref) => {
-        // H35: sem conta, primeiro o login (abre o navegador); ao terminar, o agente volta como Codex.
-        if (loginOnce) {
-          loginOnce = false;
-          this.#afterLogin(ref.node);
-          return { file: input.codex.file, args: [...input.codex.prefix, 'login'], cwd: input.cwd, env: codexEnv(process.env) };
+        // H37: instalar (se faltar) e entrar na conta pelo navegador, antes de ser o Codex.
+        if (setup) {
+          setup = false;
+          this.#setup.add(ref.node);
         }
+        const phase = this.#setupPhase(ref.node, 'codex', input.cwd);
+        if (phase) return phase;
+        const codex = this.#codex() ?? input.codex;
         return {
-        file: input.codex.file,
+        file: codex.file,
         args: [
-          ...input.codex.prefix,
+          ...codex.prefix,
           ...codexArgs({
             cwd: input.cwd,
             instructions: instructionsFor(ref),
@@ -2053,7 +2120,7 @@ export class Daemon {
    * env sem as marcas da sessão de quem lançou o daemon.
    */
   addClaudeCodeNode(input: AddClaudeCodeInput): NodeInfo {
-    const claude = input.claudePath ?? findClaude();
+    const claude = input.claudePath ?? findClaude() ?? (input.setup ? 'claude' : null);
     if (!claude) throw new Error('Claude Code não encontrado (instale ou passe claudePath)');
     const pluginDir = writeClaudePlugin(join(this.root, 'runtime', 'claude-plugin'));
     const sessionId = input.resumeSessionId ?? input.sessionId ?? randomUUID();
@@ -2068,7 +2135,7 @@ export class Daemon {
     }
     const skills = [...(input.skills ?? [])];
     let missing: string[] = [];
-    let loginOnce = !!input.loginFirst;
+    let setup = !!input.setup;
     const info = this.addNode({
       ...(input.id && { id: input.id }),
       ...(input.model && { model: input.model }),
@@ -2081,12 +2148,13 @@ export class Daemon {
       profile: CLAUDE_CODE_PROFILE,
       sessionId,
       spawn: (ref) => {
-        // H35: sem conta, primeiro `claude auth login` (abre o navegador); ao terminar, o agente volta.
-        if (loginOnce) {
-          loginOnce = false;
-          this.#afterLogin(ref.node);
-          return { file: claude, args: ['auth', 'login'], cwd: input.cwd, env: claudeEnv(process.env, input.configDir) };
+        // H37: instalar o Claude Code (se faltar) e entrar na conta pelo navegador, antes de ser o agente.
+        if (setup) {
+          setup = false;
+          this.#setup.add(ref.node);
         }
+        const phase = this.#setupPhase(ref.node, 'claude', input.cwd, input.configDir);
+        if (phase) return phase;
         const dir = join(runDir(this.root), ref.node);
         mkdirSync(dir, { recursive: true });
         const settingsFile = join(dir, 'settings.json');
