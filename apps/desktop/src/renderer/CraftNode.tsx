@@ -296,7 +296,7 @@ export function CraftNode({ data, selected, width, height, positionAbsoluteX, po
   return (
     <>
       <NodeResizer isVisible={!!selected} minWidth={min.w} minHeight={min.h} handleClassName="resize-handle" lineClassName="resize-line" />
-      <div className={`craft${c.running ? ' on' : ''}${c.error && !c.running ? ' failed' : ''}`} data-craft={c.id} data-app={c.app} data-running={c.running ? '1' : '0'} data-attached={attached ? '1' : '0'}>
+      <div className={`craft${c.running ? ' on' : ''}${c.error && !c.running ? ' failed' : ''}`} data-craft={c.id} data-app={c.app} data-running={c.running ? '1' : '0'} data-attached={attached ? '1' : '0'} data-pid={c.pid ?? ''} data-hwnd={attached?.hwnd ?? ''}>
         <div className="craft-head">
           <img className="craft-head-icon" src={craftIcon(c.app)} alt="" draggable={false} />
           <span className="craft-name">{title}</span>

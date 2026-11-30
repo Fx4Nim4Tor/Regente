@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { daemonInfoFile } from '@regente/storage';
@@ -613,6 +613,95 @@ describe('janela do Regente', () => {
       rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  // H42: com o FilmCraft DE VERDADE instalado nesta máquina (~/.regente/apps/filmcraft): dois blocos
+  // abertos ao mesmo tempo, cada um com a própria janela, o próprio vídeo e a edição no lugar.
+  const realFilm = join(homedir(), '.regente', 'apps', 'filmcraft', 'current.json');
+  it.runIf(process.platform === 'win32' && existsSync(realFilm))(
+    'H42: dois FilmCraft de verdade abertos ao mesmo tempo, cada um no seu bloco',
+    async () => {
+      root = mkdtempSync(join(tmpdir(), 'regente-e2e-'));
+      mkdirSync(join(root, 'apps', 'filmcraft'), { recursive: true });
+      writeFileSync(join(root, 'apps', 'filmcraft', 'current.json'), readFileSync(realFilm));
+      writeFileSync(join(root, 'apps', 'filmcraft', 'regente.json'), JSON.stringify({ graphics: 'auto', graphicsRev: 2 }));
+      const page = await launch(true);
+      for (let i = 0; i < 6; i++) await page.locator('button[aria-label="Menos zoom"]').click();
+      await settle(page);
+      await page.click('button[aria-label^="Criação"]');
+      const film = page.locator('.craft-tile[data-app="filmcraft"]');
+      await expect.poll(() => film.locator('button.craft-btn').innerText(), { timeout: 15_000 }).toBe('Usar');
+      await film.locator('button', { hasText: 'Usar' }).click();
+      await page.locator('.place-capture').click({ position: { x: 80, y: 120 } });
+      await page.locator('.craft[data-app="filmcraft"]').first().waitFor();
+      const first = (await page.locator('.craft[data-app="filmcraft"]').first().boundingBox())!;
+      await page.click('button[aria-label^="Criação"]');
+      await film.locator('button', { hasText: 'Usar' }).click();
+      await page.locator('.place-capture').click({ position: { x: Math.round(first.x + first.width + 40), y: Math.round(first.y) } });
+      const blocks = page.locator('.craft[data-app="filmcraft"]');
+      await expect.poll(() => blocks.count()).toBe(2);
+      await settle(page);
+
+      // Abre os dois, um logo depois do outro.
+      await blocks.nth(0).locator('button', { hasText: 'Abrir' }).click();
+      await blocks.nth(1).locator('button', { hasText: 'Abrir' }).click();
+      for (const i of [0, 1]) await expect.poll(() => blocks.nth(i).getAttribute('data-attached'), { timeout: 90_000 }).toBe('1');
+      const pids = await Promise.all([0, 1].map((i) => blocks.nth(i).getAttribute('data-pid')));
+      const hwnds = await Promise.all([0, 1].map((i) => blocks.nth(i).getAttribute('data-hwnd')));
+      expect(new Set(pids).size).toBe(2);
+      expect(new Set(hwnds).size).toBe(2);
+      // Cada bloco com vídeo andando.
+      for (const i of [0, 1]) {
+        const v = blocks.nth(i).locator('video');
+        await expect.poll(() => v.evaluate((x: HTMLVideoElement) => x.videoWidth), { timeout: 20_000 }).toBeGreaterThan(0);
+      }
+      // De qual janela vem o vídeo de cada bloco (a captura diz o id da janela: window:<hwnd>:0).
+      const sources = await Promise.all(
+        [0, 1].map((i) => blocks.nth(i).locator('video').evaluate((x: HTMLVideoElement) => JSON.stringify((x.srcObject as MediaStream).getVideoTracks()[0]!.getSettings()))),
+      );
+      for (const i of [0, 1]) expect(sources[i]).toContain(`"deviceId":"window:${hwnds[i]}:0"`);
+      await shot(page, 'h42-dois-filmcraft');
+      // O vídeo de cada bloco é da sua janela: mexer no primeiro (linha do tempo para o fim) muda só
+      // o vídeo dele; o do segundo fica igual.
+      const frame = (i: number) =>
+        blocks.nth(i).locator('video').evaluate((v: HTMLVideoElement) => {
+          const c = document.createElement('canvas');
+          c.width = 160;
+          c.height = 90;
+          const g = c.getContext('2d')!;
+          g.drawImage(v, 0, 0, 160, 90);
+          return Array.from(g.getImageData(0, 0, 160, 90).data);
+        });
+      const diff = (a: number[], b: number[]) => a.reduce((t, x, k) => t + Math.abs(x - b[k]!), 0) / a.length;
+      const before0 = await frame(0);
+      const before1 = await frame(1);
+      await blocks.nth(0).locator('.craft-screen').click();
+      await expect.poll(() => blocks.nth(0).locator('.craft-status').innerText()).toContain('Editando');
+      await page.waitForTimeout(500);
+      // Tecla de verdade (pelo Windows): vai para a janela do FilmCraft que está em cima do bloco.
+      execFileSync('powershell.exe', ['-NoProfile', '-Command', "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('{END}')"]);
+      await page.waitForTimeout(1500);
+      await blocks.nth(0).locator('button', { hasText: 'Concluir' }).click();
+      await page.waitForTimeout(2500);
+      const after0 = await frame(0);
+      const after1 = await frame(1);
+
+      await shot(page, 'h42-um-mexido');
+      expect(diff(before0, after0)).toBeGreaterThan(0.5);
+      expect(diff(before1, after1)).toBeLessThan(0.5);
+      expect(diff(after0, after1)).toBeGreaterThan(0.5);
+      // Ainda os dois vivos depois de um tempo (nenhum derrubou o outro).
+      await page.waitForTimeout(8000);
+      for (const i of [0, 1]) expect(await blocks.nth(i).getAttribute('data-running')).toBe('1');
+      // Editar no lugar o segundo e voltar.
+      await blocks.nth(1).locator('.craft-screen').click();
+      await expect.poll(() => blocks.nth(1).locator('.craft-status').innerText()).toContain('Editando');
+      await blocks.nth(1).locator('button', { hasText: 'Concluir' }).click();
+      await expect.poll(() => blocks.nth(1).locator('.craft-status').innerText()).toContain('clique na tela para mexer');
+      for (const i of [0, 1]) await blocks.nth(i).locator('button', { hasText: 'Fechar' }).click();
+      for (const i of [0, 1]) await expect.poll(() => blocks.nth(i).getAttribute('data-running'), { timeout: 20_000 }).toBe('0');
+    },
+    240_000,
+  );
 
   it('canvas: ligar dois agentes, ver as mensagens da ligação e desligar', async () => {
     const page = await launch();

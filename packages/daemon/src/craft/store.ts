@@ -102,7 +102,8 @@ export class CraftStore {
       if (e.crashed && GPU_CRASH.test(e.error ?? '')) this.#gpuCrash(e.id, item.app, e.error ?? '');
       if (e.crashed && this.#mayRestart(e.id)) {
         this.#errors.set(e.id, null);
-        void this.open(e.id).catch(() => {});
+        // H42: reaberto depois de cair: recupera o que não estava salvo, sem perguntar.
+        void this.open(e.id, { recover: true }).catch(() => {});
         return;
       }
       this.#errors.set(e.id, e.error);
@@ -279,7 +280,7 @@ export class CraftStore {
     return true;
   }
 
-  async open(id: string): Promise<UiCraft> {
+  async open(id: string, how: { recover?: boolean } = {}): Promise<UiCraft> {
     const c = this.#items.get(id);
     if (!c) throw new CraftError(`app inexistente: ${id}`);
     const inst = this.installer.installed(c.app);
@@ -290,7 +291,7 @@ export class CraftStore {
     for (;;) {
       const mode = this.graphicsMode(c.app);
       try {
-        await this.runner.open(id, c.app, { dir: inst.dir, root, files: c.project ? [c.project] : [], extraArgs: mode.args, extraEnv: mode.env });
+        await this.runner.open(id, c.app, { dir: inst.dir, root, files: c.project ? [c.project] : [], extraArgs: mode.args, extraEnv: mode.env, ...(how.recover && { recover: true }) });
         return this.ui(id)!;
       } catch (e) {
         const msg = (e as Error).message;

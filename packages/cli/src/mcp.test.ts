@@ -251,10 +251,11 @@ describe('app de criação que cai (H27)', () => {
       // (OpenGL → o do próprio app → processador) e fica no último.
       expect(daemon.crafts.installer.settings('filmcraft')).toMatchObject({ graphics: 'software' });
       const launches = readFileSync(log, 'utf8').split(/\r?\n/).filter((l) => l.startsWith('app ')).slice(-4);
-      expect(launches[0]).toMatch(/^app \d+ --control \d+.*\[WGPU_BACKEND=gl\]$/);
-      expect(launches[1]).toMatch(/^app \d+ --graphics default --control \d+$/);
-      expect(launches[2]).toMatch(/^app \d+ --graphics software --control \d+/);
-      expect(launches[3]).toMatch(/^app \d+ --graphics software --control \d+/);
+      // H42: pasta de dados própria do bloco; as reaberturas depois de cair recuperam sem perguntar.
+      expect(launches[0]).toMatch(/^app \d+ --control \d+ --data-dir \S+k_\w+\.data\b(?!.*--recover).*\[WGPU_BACKEND=gl\]$/);
+      expect(launches[1]).toMatch(/^app \d+ --graphics default --control \d+ --data-dir \S+ --recover$/);
+      expect(launches[2]).toMatch(/^app \d+ --graphics software --control \d+ --data-dir \S+ --recover/);
+      expect(launches[3]).toMatch(/^app \d+ --graphics software --control \d+ --data-dir \S+ --recover/);
     } finally {
       delete process.env['FAKE_CRAFT_CRASH_MS'];
     }
