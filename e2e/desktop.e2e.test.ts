@@ -116,6 +116,12 @@ const panel = (page: Page, name: string) => page.locator('.panel', { has: page.l
 const term = (page: Page, name: string) => page.locator(`.term-box[data-name="${name}"]`);
 
 /** Liga dois agentes arrastando da bolinha direita de um até o meio do outro (o nó todo é alvo, C2). */
+/** H31: ao ligar dois agentes aparece a escolha de como conversam; aqui, conversa livre. */
+async function pickFree(page: Page): Promise<void> {
+  const choice = page.locator('#choose');
+  if (await choice.waitFor({ timeout: 2000 }).then(() => true, () => false)) await choice.locator('.choose-option').first().click();
+}
+
 async function link(page: Page, from: string, to: string): Promise<void> {
   const edges = await page.locator('.react-flow__edge.link').count();
   await settle(page); // um enquadramento animado em curso mudaria as posições no meio do arrasto
@@ -127,6 +133,7 @@ async function link(page: Page, from: string, to: string): Promise<void> {
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 12 });
   await page.waitForTimeout(120);
   await page.mouse.up();
+  await pickFree(page);
   await expect.poll(() => page.locator('.react-flow__edge.link').count()).toBe(edges + 1);
 }
 
@@ -294,6 +301,7 @@ describe('janela do Regente', () => {
       await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 14 });
       await page.waitForTimeout(120);
       await page.mouse.up();
+      await pickFree(page);
       await expect.poll(() => edges.count()).toBe(n + 1);
     };
     await dropOn('Alfa', 'top', 'Beta');

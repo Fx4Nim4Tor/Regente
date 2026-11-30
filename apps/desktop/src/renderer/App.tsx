@@ -53,9 +53,9 @@ import { NODE_H, NODE_W, onStage } from './canvas-layout.ts';
 import { TerminalLayer, TerminalNode, type TermFlowNode } from './TerminalNode.tsx';
 import { Toolbar } from './Toolbar.tsx';
 import { NewWorkspace, WorkspaceMenu, WorkspaceRail, WorkspaceSwitch } from './Workspaces.tsx';
-import { session, useSession } from './session.ts';
+import { openCraft, session, useSession } from './session.ts';
 import { useTheme } from './theme.ts';
-import { ConfirmDialog, ask } from './Confirm.tsx';
+import { ConfirmDialog, ask, choose } from './Confirm.tsx';
 import { SkillsSidebar } from './SkillsSidebar.tsx';
 import { MdPanel } from './MdPanel.tsx';
 import { toggleSkills, useSkills } from './skills-store.ts';
@@ -185,7 +185,7 @@ function Shell() {
     for (const c of craftsNow.current) {
       if (c.ws !== active || c.running || c.starting || autoOpened.current.has(c.id) || !installed.has(c.app)) continue;
       autoOpened.current.add(c.id);
-      session.request('craft.open', { craft: c.id }).catch(() => {});
+      openCraft(c.id).catch(() => {});
     }
   }, [active, craftsLoaded]);
   const remote = s.workspaces.find((w) => w.id === active)?.remote;
@@ -850,7 +850,30 @@ function Shell() {
 
   const onConnect = useCallback((c: Connection) => {
     if (c.source === c.target) return;
-    session.request('connection.add', { a: c.source, b: c.target }).catch((e: Error) => session.say(`não consegui ligar: ${e.message}`));
+    const a = c.source;
+    const b = c.target;
+    const fail = (e: Error) => session.say(`não consegui ligar: ${e.message}`);
+    const now = sessionNow.current;
+    const na = now.nodes.find((n) => n.id === a);
+    const nb = now.nodes.find((n) => n.id === b);
+    // Só agentes conversam: os outros blocos (nota, navegador, app...) ligam direto.
+    if (!na || !nb || now.connections.some((x) => pairKey(x.a, x.b) === pairKey(a, b))) {
+      session.request('connection.add', { a, b }).catch(fail);
+      return;
+    }
+    // H31: ao ligar dois agentes, pergunta logo como vão conversar (a seta mostra quem manda).
+    void choose(`Como ${na.name} e ${nb.name} vão conversar?`, [
+      { label: 'Conversa livre', hint: 'Os dois conversam de igual para igual.' },
+      { label: `${na.name} manda em ${nb.name}`, hint: `${nb.name} obedece, responde e só pergunta para tirar dúvida.` },
+      { label: `${nb.name} manda em ${na.name}`, hint: `${na.name} obedece, responde e só pergunta para tirar dúvida.` },
+    ]).then((i) => {
+      if (i === null) return;
+      const lead = i === 1 ? a : i === 2 ? b : null;
+      session
+        .request('connection.add', { a, b })
+        .then(() => lead && session.request('connection.mode', { a, b, lead }))
+        .catch(fail);
+    });
   }, []);
 
   // Clique numa ligação: escolhe ela e abre a conversa do par; com Ctrl/Shift só soma (ou tira) da seleção.

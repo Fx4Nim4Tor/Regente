@@ -622,6 +622,9 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   void app.whenReady().then(() => {
+    // H31: o vigia das janelas dos apps de criação já pronto e armado antes de qualquer app abrir
+    // (o ajudante leva uns segundos para subir; os editores do workspace abrem sozinhos logo).
+    if (process.platform === 'win32') void craftWindows.arm(join(root, 'apps'), 120_000).catch(() => {});
     // Uma só exceção: a página do próprio app capturando a janela de um app de criação (H27,
     // só vídeo); qual janela é decidido abaixo, no setDisplayMediaRequestHandler.
     session.defaultSession.setPermissionRequestHandler((wc, perm, cb, details) => {

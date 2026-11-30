@@ -470,6 +470,16 @@ class Session {
 export const session = new Session();
 
 /**
+ * Abre um app de criação (H31): primeiro arma o vigia das janelas (a janela do app nasce já
+ * escondida, sem aparecer no Windows), depois pede ao daemon. Sem o vigia (fora do Windows ou
+ * se falhar), abre mesmo assim.
+ */
+export async function openCraft(id: string): Promise<unknown> {
+  await Promise.race([window.regente?.craftArm?.().catch(() => false), new Promise((r) => setTimeout(r, 8000))]);
+  return session.request('craft.open', { craft: id });
+}
+
+/**
  * O estado da sessão. Com nomes de campos (H28), o componente só redesenha quando um deles muda;
  * sem nomes, a cada mensagem do daemon (só para quem usa quase tudo, como o Shell).
  */

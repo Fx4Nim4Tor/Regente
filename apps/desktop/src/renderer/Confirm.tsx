@@ -10,9 +10,34 @@ interface Pending {
   ok: string;
   danger: boolean;
   resolve: (v: boolean) => void;
+  /** Escolha (H31): um botão por opção; `pick` recebe o índice. */
+  options?: { label: string; hint?: string }[];
+  pick?: (i: number) => void;
 }
 
 let current: Pending | null = null;
+
+/**
+ * Escolha no visual do app: uma pergunta e um botão por opção. Devolve o índice escolhido, ou
+ * `null` em "Cancelar", Esc ou clique fora.
+ */
+export function choose(message: string, options: { label: string; hint?: string }[]): Promise<number | null> {
+  current?.resolve(false);
+  return new Promise((resolve) => {
+    let picked: number | null = null;
+    current = {
+      message,
+      ok: '',
+      danger: false,
+      options,
+      pick: (i) => {
+        picked = i;
+      },
+      resolve: () => resolve(picked),
+    };
+    emit();
+  });
+}
 const listeners = new Set<() => void>();
 const emit = () => {
   for (const l of listeners) l();
@@ -56,6 +81,36 @@ export function ConfirmDialog() {
     return () => window.removeEventListener('keydown', onKey, true);
   }, [p]);
   if (!p) return null;
+  if (p.options)
+    return (
+      <div className="confirm-backdrop no-drag" onPointerDown={(e) => e.target === e.currentTarget && settle(false)}>
+        <div id="choose" className="confirm choose" role="dialog" aria-modal="true" aria-label={p.message}>
+          <p className="confirm-text">{p.message}</p>
+          <div className="choose-options">
+            {p.options.map((o, i) => (
+              <button
+                type="button"
+                key={i}
+                ref={i === 0 ? okRef : undefined}
+                className={`choose-option${i === 0 ? ' primary' : ''}`}
+                onClick={() => {
+                  p.pick?.(i);
+                  settle(true);
+                }}
+              >
+                <span className="choose-label">{o.label}</span>
+                {o.hint && <span className="choose-hint">{o.hint}</span>}
+              </button>
+            ))}
+          </div>
+          <div className="row end">
+            <button type="button" id="choose-cancel" onClick={() => settle(false)}>
+              Cancelar
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   return (
     <div className="confirm-backdrop no-drag" onPointerDown={(e) => e.target === e.currentTarget && settle(false)}>
       <div id="confirm" className="confirm" role="alertdialog" aria-modal="true" aria-label="Confirmar">
