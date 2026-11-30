@@ -150,8 +150,8 @@
     "semantic_hash": "a25f35237b0dba89d13823afb52b8228"
   },
   "apps/desktop/src/main/craft-window.ts": {
-    "mtime": 1796059316.1206138,
-    "seen": 1796059907.294964,
+    "mtime": 1796059933.3846674,
+    "seen": 1796059958.750554,
     "ast_hash": "9a88e894521b69d04940b983cd34aae6",
     "semantic_hash": ""
   },
@@ -522,8 +522,8 @@
     "semantic_hash": "8af677af34973cf7d5efa8326f1fccf9"
   },
   "e2e/desktop.e2e.test.ts": {
-    "mtime": 1796059592.501593,
-    "seen": 1796059907.294964,
+    "mtime": 1796059933.3874543,
+    "seen": 1796059958.750554,
     "ast_hash": "c9731eb21d0c919426c58be7985007f6",
     "semantic_hash": ""
   },
@@ -1668,8 +1668,8 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/main/craft-window.test.ts": {
-    "mtime": 1796059316.1196144,
-    "seen": 1796059907.294964,
+    "mtime": 1796059933.3826697,
+    "seen": 1796059958.750554,
     "ast_hash": "8c890b232fa4f4e353fd3de23451e9b7",
     "semantic_hash": ""
   }
