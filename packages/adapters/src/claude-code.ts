@@ -71,6 +71,8 @@ export function claudeSettings(opts: ClaudeSettingsOptions): Record<string, unkn
 }
 
 export interface ClaudeArgsOptions {
+  /** H34: esforço de raciocínio (low, medium, high, xhigh, max). */
+  effort?: string | undefined;
   sessionId: string;
   settingsFile: string;
   pluginDir: string;
@@ -94,6 +96,7 @@ export function claudeArgs(o: ClaudeArgsOptions): string[] {
     '--plugin-dir',
     o.pluginDir,
     ...(o.model ? ['--model', o.model] : []),
+    ...(o.effort ? ['--effort', o.effort] : []),
     ...(o.appendSystemPromptFile ? ['--append-system-prompt-file', o.appendSystemPromptFile] : []),
     ...(o.addDirs ?? []).flatMap((d) => ['--add-dir', d]),
     ...(o.mcpConfigFile ? ['--mcp-config', o.mcpConfigFile] : []),

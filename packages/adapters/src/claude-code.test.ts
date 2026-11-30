@@ -13,6 +13,13 @@ describe('adaptador Claude Code', () => {
     expect(claudeArgs({ ...base, resume: true }).slice(0, 2)).toEqual(['--resume', 'abc']);
   });
 
+  it('H34: esforço vai como --effort, junto do modelo', () => {
+    const base = { sessionId: 'abc', settingsFile: 's.json', pluginDir: 'p' };
+    const args = claudeArgs({ ...base, model: 'opus', effort: 'xhigh' });
+    expect(args.slice(args.indexOf('--model'), args.indexOf('--model') + 4)).toEqual(['--model', 'opus', '--effort', 'xhigh']);
+    expect(claudeArgs(base)).not.toContain('--effort');
+  });
+
   it('hooks chamam a CLI com caminho entre aspas e barras normais', () => {
     const s = claudeSettings({ cliPath: 'C:\\Program Files\\Regente\\regente.exe' }) as {
       hooks: Record<string, Array<{ hooks: Array<{ command: string; timeout: number }> }>>;

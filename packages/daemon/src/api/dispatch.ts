@@ -57,6 +57,8 @@ export interface NodeInfo {
   cwd?: string;
   /** Modelo pedido na criação (Claude Code), para recriar igual. */
   model?: string;
+  /** H34: esforço de raciocínio (`--effort`). */
+  effort?: string;
   /** Skills da biblioteca instaladas neste agente (F2). */
   skills?: string[];
   /** MDs tirados só deste agente (H18): `claudeMdExcludes`. */

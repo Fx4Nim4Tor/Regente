@@ -6,6 +6,10 @@ import { TeamSpec, type TeamProposal } from './team.ts';
 import { ShareRole, type PresenceView, type ShareStatus } from './share.ts';
 import { NodeState } from './states.ts';
 
+/** H34: esforço de raciocínio do agente (o `--effort` do Claude Code). */
+export const AgentEffort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
+export type AgentEffort = z.infer<typeof AgentEffort>;
+
 /**
  * Protocolo da UI (PLANO 2.4): JSON-RPC 2.0 sobre WebSocket em 127.0.0.1, com
  * token próprio, separado do token do humano na CLI (a UI digita nos terminais,
@@ -314,8 +318,11 @@ export const UiParams = {
     name: NodeName,
     cwd: z.string().max(4096).optional(),
     model: z.string().max(128).optional(),
+    effort: AgentEffort.optional(),
   }),
   'node.stop': z.strictObject({ node: NodeId }),
+  /** H34: troca o modelo e o esforço do agente (reinicia mantendo a conversa); nulo: o padrão. */
+  'node.model': z.strictObject({ node: NodeId, model: z.string().trim().max(128).nullable(), effort: AgentEffort.nullable() }),
   /** "Destravar" (G0): o agente está parado; o nó volta a ocioso e a fila anda. */
   'node.unstick': z.strictObject({ node: NodeId }),
   /** Skills de um agente (F2): a lista inteira (instala as novas, tira as que saíram). */
@@ -530,6 +537,9 @@ export const UiNode = z.strictObject({
   skills: z.array(z.string()).optional(),
   /** Quando foi compactado sozinho por último (H18), em ms desde 1970. */
   compactedAt: z.number().optional(),
+  /** H34: modelo e esforço pedidos (ausentes: os padrões da CLI). */
+  model: z.string().optional(),
+  effort: AgentEffort.optional(),
 });
 export type UiNode = z.infer<typeof UiNode>;
 
