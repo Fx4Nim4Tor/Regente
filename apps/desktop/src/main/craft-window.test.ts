@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -50,6 +50,25 @@ describe.runIf(process.platform === 'win32')('janelas dos apps de criação (H40
     expect({ x: placed.x, y: placed.y, cw: placed.cw, ch: placed.ch }).toEqual({ x: 50, y: 60, cw: 1000, ch: 640 });
     // Volta para fora das telas.
     await helper.park(hwnd);
+
+    // H43: escondida, ela nunca entra numa tela: nem crescendo (bloco maior)...
+    const onScreen = (r: { x: number; y: number; cw: number; ch: number }) =>
+      execFileSync(
+        'powershell.exe',
+        ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Screen]::AllScreens | ForEach-Object { $_.Bounds.IntersectsWith((New-Object System.Drawing.Rectangle ${r.x},${r.y},${r.cw},${r.ch})) }`],
+        { encoding: 'utf8' },
+      ).includes('True');
+    const grown = await helper.size(hwnd, 2600, 1700);
+    expect(onScreen(grown)).toBe(false);
+    // ...nem quando o próprio app se move para dentro da tela (outro processo, como o app faria).
+    execFileSync('powershell.exe', [
+      '-NoProfile',
+      '-Command',
+      `Add-Type -Name W -Namespace U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int hh, uint f);'; [U.W]::SetWindowPos([IntPtr]${hwnd}, [IntPtr]::Zero, 100, 100, 0, 0, 0x15) | Out-Null`,
+    ]);
+    await expect
+      .poll(async () => onScreen(await helper!.info(hwnd)), { timeout: 3000, interval: 200 })
+      .toBe(false);
     // Sem nenhum app abrindo, o gancho de "todas as janelas" fica desligado (pesa no PC inteiro).
     await helper.arm(root, 200);
     expect(await helper.hooked()).toBe(true);
