@@ -95,6 +95,8 @@ function AddPopover({ placement, onClose }: { placement: TerminalPlacement; onCl
   const [model, setModel] = useState('');
   const [effort, setEffort] = useState('');
   const [busy, setBusy] = useState(false);
+  // H38: o erro fica no formulário (a barra de baixo passava despercebida).
+  const [addError, setAddError] = useState('');
   const nameRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => nameRef.current?.focus(), []);
@@ -130,6 +132,7 @@ function AddPopover({ placement, onClose }: { placement: TerminalPlacement; onCl
     if ((current.id === 'claude-code' || current.id === 'mestre') && model) params['model'] = model;
     if ((current.id === 'claude-code' || current.id === 'mestre' || current.id === 'codex') && effort) params['effort'] = effort;
     setBusy(true);
+    setAddError('');
     // O nó nasce no retângulo escolhido (o canvas o pega quando o daemon anunciar o nó).
     const forget = active ? expectTerminal(active, params['name']!, placement.rect) : () => {};
     session
@@ -140,6 +143,7 @@ function AddPopover({ placement, onClose }: { placement: TerminalPlacement; onCl
       })
       .catch((err: Error) => {
         forget();
+        setAddError(err.message);
         session.say(`não consegui adicionar: ${err.message}`);
       })
       .finally(() => setBusy(false));
@@ -222,12 +226,17 @@ function AddPopover({ placement, onClose }: { placement: TerminalPlacement; onCl
           </select>
         </label>
       )}
+      {addError && (
+        <p id="add-error" className="add-missing" role="alert">
+          Não consegui adicionar: {addError}
+        </p>
+      )}
       <div className="row end">
         <button type="button" onClick={onClose}>
           Cancelar
         </button>
         <button type="submit" id="add-submit" className="primary" disabled={busy || !current || !!current.missing}>
-          Adicionar
+          {busy ? 'Adicionando…' : 'Adicionar'}
         </button>
       </div>
     </form>

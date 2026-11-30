@@ -1,4 +1,4 @@
-import { searchDirs } from './locate.ts';
+import { bundledClaude, searchDirs } from './locate.ts';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -184,5 +184,6 @@ export function findClaude(env: Record<string, string | undefined> = process.env
   for (const registry of [false, true]) {
     for (const d of searchDirs(env, registry)) for (const n of names) if (existsSync(join(d, n))) return join(d, n);
   }
-  return null;
+  // H38: o do app Claude ou de uma extensão de editor.
+  return bundledClaude(env);
 }

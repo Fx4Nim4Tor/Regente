@@ -316,6 +316,14 @@ export function installSpec(kind: 'claude' | 'codex', cwd: string): SpawnSpec {
   return { file: existsSync(ps) ? ps : 'powershell.exe', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script], cwd };
 }
 
+const isDir = (d: string): boolean => {
+  try {
+    return statSync(d).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
 export const isClaude = (preset: string | undefined): boolean => preset === 'claude-code' || preset === 'mestre';
 
 /** Papel e instruções de um agente (H32): `agents/<nó>/.claude/rules/papel.md` (o Claude lê como memória). */
@@ -1825,7 +1833,10 @@ export class Daemon {
     const w = this.#workspace(input.ws);
     const ws = w.id;
     // Sem pasta: a do projeto do workspace (num andar, o worktree dele) ou a do usuário.
-    const cwd = input.cwd?.trim() || w.folder || homedir();
+    // H38: pasta pedida que não existe neste computador: a do workspace, se existir (sem nenhuma,
+    // o terminal abre na pasta do usuário; ver `usableCwd`).
+    const asked = input.cwd?.trim() || w.folder || homedir();
+    const cwd = !isDir(asked) && w.folder && isDir(w.folder) ? w.folder : asked;
     const id = restore ? { id: restore.id } : {};
     // Papel (H32): o dado agora ou o gravado em `papel.md` (agente recriado).
     const role = team.role ?? (restore ? this.#savedRole(restore.id) : null);

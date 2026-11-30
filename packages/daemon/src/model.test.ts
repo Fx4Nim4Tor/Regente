@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { newId } from '@regente/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { Daemon, installSpec } from './daemon.ts';
 import { FakePty } from './pty/fake-pty.ts';
 import type { PtySpawner } from './pty/manager.ts';
+import { usableCwd } from './pty/node-pty.ts';
 
 const running: Daemon[] = [];
 let root: string | null = null;
@@ -134,6 +135,30 @@ describe('modelo e esforço do agente (H34)', () => {
     await expect.poll(() => ptys.length, { timeout: 5000 }).toBe(3);
     expect(ptys[2]!.args).toContain('--session-id');
     expect(d.nodes().find((n) => n.ref.node === a.ref.node)?.sessionId).toBe(a.sessionId);
+  });
+});
+
+describe('H38: pasta que não existe neste computador', () => {
+  it('o terminal abre na pasta do usuário em vez de falhar (erro 267 do Windows)', async () => {
+    root = mkdtempSync(join(tmpdir(), 'regente-model-'));
+    const cwds: string[] = [];
+    const spawner: PtySpawner = (_file, _args, opts) => {
+      cwds.push(opts.cwd);
+      return new FakePty(opts);
+    };
+    const d = new Daemon({ root, cliPath: join(root, 'regente.ts'), spawner, claudePath: 'claude', workspace: ws });
+    await d.start();
+    running.push(d);
+    d.addFromPreset({ ws, preset: 'claude-code', name: 'Dev', cwd: 'C:\\Users\\outra-pessoa\\Projeto-que-nao-existe' });
+    d.addFromPreset({ ws, preset: 'shell', name: 'Sh', cwd: join(root, 'sumiu') });
+    // O FakePty não abre terminal de verdade: a troca final para a pasta do usuário é no node-pty.
+    expect(cwds).toEqual(['C:\\Users\\outra-pessoa\\Projeto-que-nao-existe', join(root, 'sumiu')]);
+    // Com a pasta do workspace existindo, ela vale no lugar da que sumiu.
+    d.workspaces().find((w) => w.id === ws)!.folder = root;
+    d.addFromPreset({ ws, preset: 'shell', name: 'Sh2', cwd: join(root, 'sumiu') });
+    expect(cwds[2]).toBe(root);
+    expect(usableCwd(join(root, 'sumiu'))).toBe(homedir());
+    expect(usableCwd(root)).toBe(root);
   });
 });
 

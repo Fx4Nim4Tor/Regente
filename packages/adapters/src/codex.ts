@@ -1,4 +1,4 @@
-import { findNode, searchDirs } from './locate.ts';
+import { bundledCodex, envGet, findNode, searchDirs } from './locate.ts';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { AgentProfile } from './profile.ts';
@@ -134,6 +134,7 @@ export interface CodexCommand {
  * pacote direto pelo Node. Também aceita um `codex.exe` no PATH.
  */
 export function findCodex(env: Record<string, string | undefined> = process.env): CodexCommand | null {
+  let cmdFallback: string | undefined;
   // O PATH do Regente e as pastas comuns; se não achou, também o PATH atual do registro (H35).
   for (const registry of [false, true]) {
     const dirs = searchDirs(env, registry);
@@ -145,12 +146,18 @@ export function findCodex(env: Record<string, string | undefined> = process.env)
           const script = join(d, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
           const node = existsSync(join(d, 'node.exe')) ? join(d, 'node.exe') : (findNode(dirs, env) ?? findOnPath('node.exe', dirs));
           if (existsSync(script) && node) return { file: node, prefix: [script] };
+          // H38: instalado de outro jeito (pnpm, yarn, nvm...): o próprio .cmd, pelo cmd.
+          cmdFallback ??= join(d, 'codex.cmd');
         }
       }
       continue;
     }
     for (const d of dirs) if (existsSync(join(d, 'codex'))) return { file: join(d, 'codex'), prefix: [] };
   }
+  // H38: o da extensão do editor ou do app Codex; por último, o .cmd achado.
+  const bundled = bundledCodex(env);
+  if (bundled) return { file: bundled, prefix: [] };
+  if (cmdFallback) return { file: envGet(env, 'ComSpec') ?? 'cmd.exe', prefix: ['/d', '/c', cmdFallback] };
   return null;
 }
 
