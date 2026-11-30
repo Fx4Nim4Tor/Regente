@@ -529,7 +529,8 @@ describe('Codex como agente (H22, com um Codex de mentira)', () => {
 
 describe('Codex não instalado (H22)', () => {
   it('fica na lista dizendo como instalar, e criar dá um erro claro', async () => {
-    const d = new Daemon({ root: join(root, 'sem-codex'), cliPath: CLI_MAIN, codexPath: null });
+    // Sem a preparação automática (H37): o modo antigo, que só diz como instalar.
+    const d = new Daemon({ root: join(root, 'sem-codex'), cliPath: CLI_MAIN, codexPath: null, checkLogin: false });
     try {
       await d.start();
       const codex = d.presets().find((p) => p.id === 'codex');

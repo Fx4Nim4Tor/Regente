@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { newId } from '@regente/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
-import { Daemon } from './daemon.ts';
+import { spawnSync } from 'node:child_process';
+import { Daemon, installSpec } from './daemon.ts';
 import { FakePty } from './pty/fake-pty.ts';
 import type { PtySpawner } from './pty/manager.ts';
 
@@ -68,15 +69,43 @@ describe('modelo e esforço do agente (H34)', () => {
     await expect(d.setNodeModel(sh.ref.node, 'opus', 'high')).rejects.toThrow(/não tem modelo/);
   });
 
-  it('H35: sem o Claude Code, ele continua na lista, dizendo como instalar', async () => {
+  it('H37: sem o Claude Code, ele continua na lista sem aviso: instala ao adicionar', async () => {
     root = mkdtempSync(join(tmpdir(), 'regente-model-'));
-    const d = new Daemon({ root, cliPath: join(root, 'regente.ts'), claudePath: null, workspace: ws });
+    const d = new Daemon({ root, cliPath: join(root, 'regente.ts'), claudePath: null, codexPath: null, workspace: ws, checkLogin: true });
     await d.start();
     running.push(d);
     const claude = d.presets().find((p) => p.id === 'claude-code')!;
-    expect(claude.label).toMatch(/não instalado/);
-    expect(claude.missing).toMatch(/install\.ps1/);
-    expect(d.presets().some((p) => p.id === 'mestre')).toBe(false);
+    expect(claude.label).toBe('Claude Code (instala ao adicionar)');
+    expect(claude.missing).toBeUndefined();
+    expect(d.presets().find((p) => p.id === 'codex')).toMatchObject({ label: 'Codex (OpenAI) (instala ao adicionar)' });
+    expect(d.presets().find((p) => p.id === 'codex')!.missing).toBeUndefined();
+    expect(d.presets().some((p) => p.id === 'mestre')).toBe(true);
+  });
+
+  it('H37: adicionar sem o Claude Code: o terminal do agente instala (duas tentativas) e depois segue', async () => {
+    root = mkdtempSync(join(tmpdir(), 'regente-model-'));
+    const ptys: Array<{ file: string; args: string[]; pty: FakePty }> = [];
+    const spawner: PtySpawner = (file, args, opts) => {
+      const pty = new FakePty(opts);
+      ptys.push({ file, args, pty });
+      return pty;
+    };
+    const d = new Daemon({ root, cliPath: join(root, 'regente.ts'), spawner, claudePath: null, workspace: ws, checkLogin: true });
+    await d.start();
+    running.push(d);
+    d.addFromPreset({ ws, preset: 'claude-code', name: 'Dev', cwd: root });
+    const install = ptys[0]!.args.join(' ');
+    expect(install).toMatch(process.platform === 'win32' ? /claude\.ai\/install\.ps1/ : /claude\.ai\/install\.sh/);
+    await new Promise((r) => setTimeout(r, 20));
+    ptys[0]!.pty.emitExit(0);
+    // Ainda sem o Claude (o caminho é fixo no teste): tenta instalar de novo, uma vez.
+    await expect.poll(() => ptys.length, { timeout: 5000 }).toBe(2);
+    expect(ptys[1]!.args.join(' ')).toContain('install');
+    await new Promise((r) => setTimeout(r, 20));
+    ptys[1]!.pty.emitExit(1);
+    // Desiste de instalar e sobe como agente (a CLI mostra o erro).
+    await expect.poll(() => ptys.length, { timeout: 5000 }).toBe(3);
+    expect(ptys[2]!.args).toContain('--session-id');
   });
 
   it('H35: conta não logada: o terminal faz o login primeiro e, ao terminar, volta como agente (mesma conversa)', async () => {
@@ -97,8 +126,28 @@ describe('modelo e esforço do agente (H34)', () => {
     expect(ptys[0]!.args).toEqual(['auth', 'login']);
     await new Promise((r) => setTimeout(r, 20));
     ptys[0]!.pty.emitExit(0);
+    // Continua sem conta (o Claude falso diz sempre que não): abre o login de novo, uma vez.
     await expect.poll(() => ptys.length, { timeout: 5000 }).toBe(2);
-    expect(ptys[1]!.args).toContain('--session-id');
+    expect(ptys[1]!.args).toEqual(['auth', 'login']);
+    await new Promise((r) => setTimeout(r, 20));
+    ptys[1]!.pty.emitExit(0);
+    await expect.poll(() => ptys.length, { timeout: 5000 }).toBe(3);
+    expect(ptys[2]!.args).toContain('--session-id');
     expect(d.nodes().find((n) => n.ref.node === a.ref.node)?.sessionId).toBe(a.sessionId);
+  });
+});
+
+describe('H37: comandos de instalação', () => {
+  it.runIf(process.platform === 'win32')('o PowerShell entende os dois (só analisa, não roda)', () => {
+    for (const kind of ['claude', 'codex'] as const) {
+      const spec = installSpec(kind, 'C:/');
+      const args = spec.args ?? [];
+      const script = args[args.length - 1]!;
+      const r = spawnSync('powershell.exe', ['-NoProfile', '-Command', '$e=$null; [void][System.Management.Automation.Language.Parser]::ParseInput($env:REGENTE_TEST_SCRIPT,[ref]$null,[ref]$e); $e.Count'], {
+        encoding: 'utf8',
+        env: { ...process.env, REGENTE_TEST_SCRIPT: script },
+      });
+      expect(r.stdout.trim(), `${kind}: ${r.stderr}`).toBe('0');
+    }
   });
 });
