@@ -12,6 +12,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { connect } from 'node:net';
 import { parseArgs } from 'node:util';
 import { GENERIC_PROFILE, type AgentProfile } from '@regente/adapters';
 import { MAESTRO_CAPABILITIES, WorkspaceId, newId } from '@regente/protocol';
@@ -31,13 +32,32 @@ function isAlive(pid: number): boolean {
 }
 
 /** Outro daemon vivo nesta raiz? (Dois escrevendo os mesmos logs corromperiam as threads.) */
-function runningDaemon(root: string): number | null {
+/**
+ * Outro daemon vivo nesta raiz? Não basta o processo do `daemon.json` existir: depois de uma
+ * atualização ou de reiniciar o Windows, o mesmo número de processo pode ser de outro programa, e
+ * o Regente ficava sem daemon para sempre (H36). Só conta se o pipe dele responde.
+ */
+async function runningDaemon(root: string): Promise<number | null> {
+  let info: { pid?: unknown; sock?: unknown };
   try {
-    const info = JSON.parse(readFileSync(daemonInfoFile(root), 'utf8')) as { pid?: unknown };
-    return typeof info.pid === 'number' && info.pid !== process.pid && isAlive(info.pid) ? info.pid : null;
+    info = JSON.parse(readFileSync(daemonInfoFile(root), 'utf8')) as { pid?: unknown; sock?: unknown };
   } catch {
     return null;
   }
+  if (typeof info.pid !== 'number' || info.pid === process.pid || !isAlive(info.pid) || typeof info.sock !== 'string') return null;
+  const sock = info.sock;
+  const answers = await new Promise<boolean>((resolve) => {
+    const c = connect(sock);
+    const done = (v: boolean) => {
+      clearTimeout(timer);
+      c.destroy();
+      resolve(v);
+    };
+    const timer = setTimeout(() => done(false), 1500);
+    c.once('connect', () => done(true));
+    c.once('error', () => done(false));
+  });
+  return answers ? info.pid : null;
 }
 
 /** Workspace padrão da UI, estável entre execuções (as threads ficam nele). */
@@ -66,11 +86,13 @@ async function main(): Promise<number> {
       'parent-stdin': { type: 'boolean', default: false },
       fakeagent: { type: 'string' },
       node: { type: 'string' },
+      // H36: depois de falhar ao subir, o app tenta sem reabrir os agentes salvos.
+      safe: { type: 'boolean', default: false },
     },
     strict: true,
   });
   const root = values.root ?? regenteHome();
-  const other = runningDaemon(root);
+  const other = await runningDaemon(root);
   if (other) {
     console.error(`regented: já há um daemon rodando nesta raiz (pid ${other}): ${root}`);
     return 3;
@@ -128,6 +150,7 @@ async function main(): Promise<number> {
     requireConnections: true,
     persistCanvas: true,
     trustClaudeFolders: true,
+    ...(values.safe && { skipAgents: true }),
     ...(skillSource && { skillSource }),
     ...(testClaude && { claudePath: testClaude }),
     // Testes de ponta a ponta: o Claude/Codex são falsos; não pergunta a eles sobre login.
@@ -139,9 +162,24 @@ async function main(): Promise<number> {
 
   let stopping: Promise<void> | null = null;
   const stop = () => (stopping ??= daemon.stop().catch((e: unknown) => console.error('regented: erro ao encerrar:', e)));
-  const exit = (code: number) => void stop().then(() => process.exit(code));
+  const exit = (code: number) => {
+    // H36: o encerramento tem prazo: se travar, sai mesmo assim.
+    setTimeout(() => process.exit(code), 10_000).unref();
+    void stop().then(() => process.exit(code));
+  };
   process.on('SIGINT', () => exit(0));
   process.on('SIGTERM', () => exit(0));
+  // H36: um erro solto (num aviso, numa conexão, num agente) é registrado e o daemon continua;
+  // antes ele caía e o Regente ficava em "sem daemon, tentando de novo".
+  // Encerrando, um erro desses termina o processo (como antes), para não ficar preso.
+  process.on('uncaughtException', (e) => {
+    console.error('regented: erro não tratado (seguindo):', e);
+    if (stopping) process.exit(1);
+  });
+  process.on('unhandledRejection', (e) => {
+    console.error('regented: promessa rejeitada sem tratamento (seguindo):', e);
+    if (stopping) process.exit(1);
+  });
   if (values['parent-stdin']) {
     process.stdin.on('end', () => exit(0));
     process.stdin.on('close', () => exit(0));

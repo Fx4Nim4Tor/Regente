@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { daemonInfoFile } from '@regente/storage';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -72,5 +72,19 @@ describe('DaemonSupervisor', () => {
     root = mkdtempSync(join(tmpdir(), 'regente-sup-'));
     const s = new DaemonSupervisor({ root, script: MAIN, cliPath: join(root, 'nao-existe.exe'), execPath: process.execPath });
     await expect(s.connection()).rejects.toThrow(/CLI do Regente não encontrada/);
+  }, 30_000);
+
+  it('H36: daemon.json velho com o número de um processo que é de outro programa não trava: sobe um daemon novo', async () => {
+    const s = supervisor();
+    // O "dono" é este processo do teste (vivo, mas não é um daemon) e a ponte não responde.
+    const pipe = process.platform === 'win32' ? `\\.\\pipe\\regente-morto-${Date.now()}` : join(root!, 'morto.sock');
+    mkdirSync(dirname(daemonInfoFile(root!)), { recursive: true });
+    writeFileSync(
+      daemonInfoFile(root!),
+      JSON.stringify({ v: 1, pid: process.pid, sock: pipe, token: 'a'.repeat(64), version: '0.0.0', started_at: new Date().toISOString(), ui: { url: 'ws://127.0.0.1:1', token: 'b'.repeat(64) } }),
+    );
+    const conn = await s.connection();
+    expect(conn.url).not.toBe('ws://127.0.0.1:1');
+    expect(s.child).not.toBeNull();
   }, 30_000);
 });

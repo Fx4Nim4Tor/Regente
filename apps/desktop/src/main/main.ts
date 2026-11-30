@@ -6,7 +6,7 @@
  * não abre janelas e não recebe permissões do Chromium. Os dados do Chromium
  * ficam em `<raiz>/electron`, junto com o resto do Regente.
  */
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync as writeFileSyncFs } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync as writeFileSyncFs } from 'node:fs';
 import { spawn as spawnProcess } from 'node:child_process';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
@@ -186,8 +186,26 @@ function supervisorOptions(): ConstructorParameters<typeof DaemonSupervisor>[0] 
     cliPath: process.env['REGENTE_CLI_PATH'] ?? (app.isPackaged ? join(process.resourcesPath, 'cli', `regente${EXE}`) : join(REPO, 'dist', 'cli', `regente${EXE}`)),
     execPath: process.execPath,
     ...(dev && node && { fakeagent: { main: join(REPO, 'packages', 'testkit', 'src', 'fakeagent', 'main.ts'), node } }),
-    log: (line) => console.error(`[regented] ${line}`),
+    log: (line) => {
+      console.error(`[regented] ${line}`);
+      daemonLog(line);
+    },
   };
+}
+
+/**
+ * H36: o que o daemon escreve de erro fica em `run/daemon.log` (com data), para entender um
+ * daemon que não sobe em outro computador. Passou de 1 MB: começa de novo.
+ */
+function daemonLog(line: string): void {
+  try {
+    const file = join(regenteHome(), 'run', 'daemon.log');
+    mkdirSync(dirname(file), { recursive: true });
+    if (existsSync(file) && statSync(file).size > 1024 * 1024) rmSync(file, { force: true });
+    appendFileSync(file, `${new Date().toISOString()} ${line}\n`);
+  } catch {
+    // sem registro
+  }
 }
 
 /** Cores dos botões nativos da janela, iguais ao fundo do canvas de cada tema (styles.css). */
