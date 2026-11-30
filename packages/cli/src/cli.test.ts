@@ -504,7 +504,7 @@ describe('Codex como agente (H22, com um Codex de mentira)', () => {
     // O "Codex" grava os argumentos e o token que recebeu, e fica parado.
     const script = "require('fs').writeFileSync(process.env.CODEXTEST_OUT, JSON.stringify({ token: process.env.REGENTE_TOKEN, argv: process.argv.slice(1) })); setInterval(() => {}, 1e9)";
     process.env['CODEXTEST_OUT'] = out;
-    const d = new Daemon({ root: join(root, 'codex'), cliPath: CLI_MAIN, codexPath: { file: process.execPath, prefix: ['-e', script, '--'] } });
+    const d = new Daemon({ root: join(root, 'codex'), cliPath: CLI_MAIN, codexPath: { file: process.execPath, prefix: ['-e', script, '--'] }, checkLogin: false });
     try {
       await d.start();
       expect(d.presets().map((p) => p.id)).toContain('codex');

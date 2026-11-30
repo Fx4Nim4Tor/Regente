@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CLAUDE_CODE_PROFILE, claudeArgs, claudeEnv, claudeProjectKey, claudeSettings, cliCommand, trustClaudeFolder } from './claude-code.ts';
+import { CLAUDE_CODE_PROFILE, claudeArgs, claudeEnv, claudeProjectKey, claudeSettings, cliCommand, findClaude, trustClaudeFolder } from './claude-code.ts';
 
 describe('adaptador Claude Code', () => {
   it('monta a linha de comando de sessão nova e de retomada', () => {
@@ -113,5 +113,22 @@ describe('confiar na pasta do agente (C1)', () => {
   it('chave como o Claude Code grava: barras normais, drive maiúsculo, sem barra final', () => {
     if (process.platform === 'win32') expect(claudeProjectKey('c:\\Users\\Eu\\')).toBe('C:/Users/Eu');
     else expect(claudeProjectKey('/home/eu/')).toBe('/home/eu');
+  });
+
+  it('H35: acha o Claude fora do PATH (pasta do npm global)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'regente-find-'));
+    try {
+      const npm = join(dir, 'npm');
+      mkdirSync(npm);
+      const name = process.platform === 'win32' ? 'claude.cmd' : 'claude';
+      writeFileSync(join(npm, name), 'x');
+      // O instalador nativo (~/.local/bin) vem antes; sem ele neste computador, acha o do npm.
+      const found = findClaude({ PATH: '', APPDATA: dir });
+      const native = ['claude.exe', 'claude.cmd', 'claude'].some((n) => existsSync(join(homedir(), '.local', 'bin', n)) || existsSync(join(homedir(), '.claude', 'local', n)));
+      if (native) expect(found).toBeTruthy();
+      else expect(found).toBe(join(npm, name));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

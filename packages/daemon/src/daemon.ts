@@ -3,6 +3,8 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync,
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import {
+  claudeLoggedIn,
+  codexLoggedIn,
   CLAUDE_CODE_PROFILE,
   CODEX_PROFILE,
   GENERIC_PROFILE,
@@ -137,6 +139,11 @@ export interface DaemonOptions {
   extraPresets?: readonly ExtraPreset[];
   /** Caminho do Claude Code para o preset `claude-code` (padrão: `findClaude()`; `null` desliga o preset). */
   claudePath?: string | null;
+  /**
+   * H35: ao criar um agente Claude ou Codex, confere se a conta está logada e, se não, o terminal
+   * dele faz o login primeiro (abre o navegador). Padrão: ligado, menos com `spawner` (testes).
+   */
+  checkLogin?: boolean;
   /** Codex (H22): padrão `findCodex()`; `null` desliga o preset. */
   codexPath?: CodexCommand | null;
   /**
@@ -168,6 +175,8 @@ const FOLDER_SIZE = { w: 300, h: 260 } as const;
 const NOTE_W = 280;
 const NOTE_H = 240;
 /** Como instalar o Codex (aparece no formulário de agente novo). */
+const CLAUDE_MISSING =
+  'O Claude Code não foi encontrado neste computador. No PowerShell, rode: irm https://claude.ai/install.ps1 | iex — depois rode claude uma vez para entrar com a sua conta. O Regente acha sozinho em alguns segundos; abra este formulário de novo.';
 const CODEX_MISSING = 'O Codex não está instalado neste computador. No PowerShell, rode: npm i -g @openai/codex — depois rode codex uma vez para entrar com a sua conta da OpenAI. Então abra este formulário de novo.';
 /** Bloco de automação (H21). */
 const AUTOMATION_W = 300;
@@ -238,6 +247,8 @@ export interface AddClaudeCodeInput {
   instructions?: string;
   /** H34: esforço de raciocínio (`--effort`). */
   effort?: string;
+  /** H35: a conta não está logada: o terminal roda `claude auth login` antes. */
+  loginFirst?: boolean;
 }
 
 /** O que recria um agente salvo ou reiniciado: mesmo id e, no Claude, a mesma conversa. */
@@ -1507,6 +1518,61 @@ export class Daemon {
     return info;
   }
 
+  // ───────────────────────────── telas de agentes de outro computador (H35)
+
+  /**
+   * Agente de um convidado (roda no computador dele): a tela chega pela conexão e é guardada aqui
+   * (a última tela inteira e o que veio depois, até um limite) para a janela e os outros
+   * convidados verem ao vivo; o que alguém digita nele volta para o computador dele.
+   */
+  #remoteTerms = new Map<string, { data: string; cols: number; rows: number }>();
+  #remoteTermListeners = new Set<(node: string, kind: 'snapshot' | 'data' | 'exit', data: string, cols?: number, rows?: number) => void>();
+  #remoteInputs = new Map<string, (data: string) => void>();
+
+  remoteTerm(node: string, kind: 'snapshot' | 'data' | 'exit', data: string, cols?: number, rows?: number): void {
+    if (kind === 'exit') this.#remoteTerms.delete(node);
+    else if (kind === 'snapshot') this.#remoteTerms.set(node, { data, cols: cols ?? 80, rows: rows ?? 24 });
+    else {
+      const t = this.#remoteTerms.get(node);
+      if (!t) return;
+      t.data += data;
+      // Guarda no máximo ~1 MB: quem chega depois vê o fim (o começo já rolou para fora da tela).
+      if (t.data.length > 1_000_000) t.data = t.data.slice(-800_000);
+    }
+    for (const l of this.#remoteTermListeners) l(node, kind, data, cols, rows);
+    if (kind !== 'data') {
+      const info = this.#nodes.get(node);
+      if (info) for (const l of this.#nodeChangedListeners) l(info);
+    }
+  }
+
+  onRemoteTerm(listener: (node: string, kind: 'snapshot' | 'data' | 'exit', data: string, cols?: number, rows?: number) => void): () => void {
+    this.#remoteTermListeners.add(listener);
+    return () => this.#remoteTermListeners.delete(listener);
+  }
+
+  /** A tela guardada de um agente de outro computador (nulo: ele não mandou a tela). */
+  remoteTermOf(node: string): { data: string; cols: number; rows: number } | null {
+    return this.#remoteTerms.get(node) ?? null;
+  }
+
+  /** Quem leva o que se digita até o computador do dono do agente (nulo: tira). */
+  setRemoteInput(node: string, sink: ((data: string) => void) | null): void {
+    if (sink) this.#remoteInputs.set(node, sink);
+    else {
+      this.#remoteInputs.delete(node);
+      this.remoteTerm(node, 'exit', '');
+    }
+  }
+
+  /** Digitar num agente de outro computador; falso se ele não aceita. */
+  remoteInput(node: string, data: string): boolean {
+    const sink = this.#remoteInputs.get(node);
+    if (!sink) return false;
+    sink(data);
+    return true;
+  }
+
   // ───────────────────────────── Mestre e cofre (H32)
 
   /** O cofre de um workspace (a pasta nasce no primeiro uso). */
@@ -1712,6 +1778,9 @@ export class Daemon {
       list.push({ id: 'claude-code', label: 'Claude Code', needsCwd: true });
       // H32: o Mestre monta a equipe do workspace (com a sua aprovação).
       list.push({ id: 'mestre', label: 'Mestre (monta a equipe)', needsCwd: true });
+    } else {
+      // H35: sempre na lista; sem ele, diz como instalar (como o Codex).
+      list.push({ id: 'claude-code', label: 'Claude Code — não instalado', needsCwd: true, missing: CLAUDE_MISSING });
     }
     // Codex: sempre na lista; sem ele instalado, diz como instalar (H22).
     if (this.#codex()) list.push({ id: 'codex', label: 'Codex (OpenAI)', needsCwd: true });
@@ -1739,6 +1808,8 @@ export class Daemon {
       const master = input.preset === 'mestre';
       const claudePath = this.#claude();
       if (!claudePath) throw new Error('Claude Code não encontrado neste computador');
+      // H35: agente novo sem conta logada: o terminal faz o login (abre o navegador) e depois volta como agente.
+      const loginFirst = !restore && this.#checkLogin() && !claudeLoggedIn(claudePath);
       // Conversa no disco: retoma. Sem ela (o agente ainda não conversou): sessão nova com o mesmo id.
       const resume = restore?.sessionId ? (claudeSessionExists(restore.sessionId) ? { resumeSessionId: restore.sessionId } : { sessionId: restore.sessionId }) : {};
       return this.addClaudeCodeNode({
@@ -1748,6 +1819,7 @@ export class Daemon {
         ws,
         cwd,
         claudePath,
+        ...(loginFirst && { loginFirst }),
         ...(master && { preset: 'mestre', capabilities: MAESTRO_CAPABILITIES, systemExtra: MASTER_SKILL, role: role ?? 'Mestre' }),
         ...(!master && role && { role }),
         ...(team.instructions && role && { instructions: roleText(role, team.instructions) }),
@@ -1761,6 +1833,7 @@ export class Daemon {
     if (input.preset === 'codex') {
       const codex = this.#codex();
       if (!codex) throw new Error('Codex não encontrado neste computador (instale com npm i -g @openai/codex)');
+      const loginFirst = !restore && this.#checkLogin() && !codexLoggedIn();
       return this.addCodexNode({
         ...id,
         name: input.name,
@@ -1769,6 +1842,7 @@ export class Daemon {
         codex,
         ...(input.model && { model: input.model }),
         ...(effort && { effort }),
+        ...(loginFirst && { loginFirst }),
         ...(restore?.sessionId && { resume: restore.sessionId }),
         ...(role && { role }),
         ...(team.instructions && role && { instructions: roleText(role, team.instructions) }),
@@ -1853,8 +1927,35 @@ export class Daemon {
     }
   }
 
+  #checkLogin(): boolean {
+    return this.#opts.checkLogin ?? !this.#opts.spawner;
+  }
+
+  /** O terminal de login (H35) terminou: o agente volta de verdade, no mesmo lugar e com as mesmas ligações. */
+  #afterLogin(node: string): void {
+    setTimeout(() => {
+      void this.manager
+        .get(node)
+        ?.whenExited()
+        .then(() => {
+          if (this.#nodes.get(node)?.runtime) return this.restartNode(node);
+          return undefined;
+        })
+        .catch((e: unknown) => console.error(`regented: agente depois do login (${node}):`, e));
+    }, 0);
+  }
+
+  #claudeLookedAt = 0;
+  /**
+   * Acha o Claude Code; sem ele, procura de novo a cada pouco (H35): instalar ou entrar com o
+   * Regente aberto passa a valer sem reabrir. Um caminho dado nas opções (testes) vale sempre.
+   */
   #claude(): string | null {
-    if (this.#claudePath === undefined) this.#claudePath = findClaude();
+    if (this.#opts.claudePath !== undefined) return this.#opts.claudePath;
+    if (this.#claudePath === undefined || (this.#claudePath === null && Date.now() - this.#claudeLookedAt > 3000)) {
+      this.#claudeLookedAt = Date.now();
+      this.#claudePath = findClaude();
+    }
     return this.#claudePath;
   }
 
@@ -1875,7 +1976,8 @@ export class Daemon {
    * resposta chega pelo `notify` (vira o hook `Stop`, com a resposta e o id da conversa). O resto do
    * estado é pela tela. Usa o login do seu Codex.
    */
-  addCodexNode(input: { id?: string; name: string; ws: string; cwd: string; codex: CodexCommand; model?: string; resume?: string; role?: string; instructions?: string; effort?: string }): NodeInfo {
+  addCodexNode(input: { id?: string; name: string; ws: string; cwd: string; codex: CodexCommand; model?: string; resume?: string; role?: string; instructions?: string; effort?: string; loginFirst?: boolean }): NodeInfo {
+    let loginOnce = !!input.loginFirst;
     // Instruções lidas a cada início (H32): o papel (papel.md, editável) e o resumo do cofre.
     const instructionsFor = (ref: NodeRef) => {
       const rules = agentRulesDir(this.skills.agentDir(ref.node));
@@ -1903,7 +2005,14 @@ export class Daemon {
       role: input.role ?? null,
       ...(input.effort && { effort: input.effort }),
       profile: CODEX_PROFILE,
-      spawn: (ref) => ({
+      spawn: (ref) => {
+        // H35: sem conta, primeiro o login (abre o navegador); ao terminar, o agente volta como Codex.
+        if (loginOnce) {
+          loginOnce = false;
+          this.#afterLogin(ref.node);
+          return { file: input.codex.file, args: [...input.codex.prefix, 'login'], cwd: input.cwd, env: codexEnv(process.env) };
+        }
+        return {
         file: input.codex.file,
         args: [
           ...input.codex.prefix,
@@ -1919,7 +2028,8 @@ export class Daemon {
         ],
         cwd: input.cwd,
         env: codexEnv(process.env),
-      }),
+        };
+      },
     });
   }
 
@@ -1944,6 +2054,7 @@ export class Daemon {
     }
     const skills = [...(input.skills ?? [])];
     let missing: string[] = [];
+    let loginOnce = !!input.loginFirst;
     const info = this.addNode({
       ...(input.id && { id: input.id }),
       ...(input.model && { model: input.model }),
@@ -1956,6 +2067,12 @@ export class Daemon {
       profile: CLAUDE_CODE_PROFILE,
       sessionId,
       spawn: (ref) => {
+        // H35: sem conta, primeiro `claude auth login` (abre o navegador); ao terminar, o agente volta.
+        if (loginOnce) {
+          loginOnce = false;
+          this.#afterLogin(ref.node);
+          return { file: claude, args: ['auth', 'login'], cwd: input.cwd, env: claudeEnv(process.env, input.configDir) };
+        }
         const dir = join(runDir(this.root), ref.node);
         mkdirSync(dir, { recursive: true });
         const settingsFile = join(dir, 'settings.json');

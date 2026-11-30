@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { newId } from '@regente/protocol';
@@ -66,5 +66,39 @@ describe('modelo e esforço do agente (H34)', () => {
     const { d } = await open();
     const sh = d.addFromPreset({ ws, preset: 'shell', name: 'Sh', cwd: root });
     await expect(d.setNodeModel(sh.ref.node, 'opus', 'high')).rejects.toThrow(/não tem modelo/);
+  });
+
+  it('H35: sem o Claude Code, ele continua na lista, dizendo como instalar', async () => {
+    root = mkdtempSync(join(tmpdir(), 'regente-model-'));
+    const d = new Daemon({ root, cliPath: join(root, 'regente.ts'), claudePath: null, workspace: ws });
+    await d.start();
+    running.push(d);
+    const claude = d.presets().find((p) => p.id === 'claude-code')!;
+    expect(claude.label).toMatch(/não instalado/);
+    expect(claude.missing).toMatch(/install\.ps1/);
+    expect(d.presets().some((p) => p.id === 'mestre')).toBe(false);
+  });
+
+  it('H35: conta não logada: o terminal faz o login primeiro e, ao terminar, volta como agente (mesma conversa)', async () => {
+    root = mkdtempSync(join(tmpdir(), 'regente-model-'));
+    // Um "claude" que diz que não há conta logada.
+    const fake = join(root, process.platform === 'win32' ? 'claude.cmd' : 'claude');
+    writeFileSync(fake, process.platform === 'win32' ? '@echo {"loggedIn": false}\r\n' : `#!/bin/sh\necho '{"loggedIn": false}'\n`, { mode: 0o755 });
+    const ptys: Array<{ args: string[]; pty: FakePty }> = [];
+    const spawner: PtySpawner = (_file, args, opts) => {
+      const pty = new FakePty(opts);
+      ptys.push({ args, pty });
+      return pty;
+    };
+    const d = new Daemon({ root, cliPath: join(root, 'regente.ts'), spawner, claudePath: fake, workspace: ws, checkLogin: true });
+    await d.start();
+    running.push(d);
+    const a = d.addFromPreset({ ws, preset: 'claude-code', name: 'Dev', cwd: root });
+    expect(ptys[0]!.args).toEqual(['auth', 'login']);
+    await new Promise((r) => setTimeout(r, 20));
+    ptys[0]!.pty.emitExit(0);
+    await expect.poll(() => ptys.length, { timeout: 5000 }).toBe(2);
+    expect(ptys[1]!.args).toContain('--session-id');
+    expect(d.nodes().find((n) => n.ref.node === a.ref.node)?.sessionId).toBe(a.sessionId);
   });
 });

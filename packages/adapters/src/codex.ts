@@ -1,6 +1,6 @@
+import { findNode, searchDirs } from './locate.ts';
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { AgentProfile } from './profile.ts';
 
 /**
@@ -134,23 +134,23 @@ export interface CodexCommand {
  * pacote direto pelo Node. Também aceita um `codex.exe` no PATH.
  */
 export function findCodex(env: Record<string, string | undefined> = process.env): CodexCommand | null {
-  const pathVar = Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
-  const dirs = (pathVar ? (env[pathVar] ?? '') : '').split(delimiter).filter(Boolean);
-  if (process.platform === 'win32') {
-    const appData = env['APPDATA'];
-    if (appData) dirs.push(join(appData, 'npm'));
-    for (const d of dirs) {
-      if (existsSync(join(d, 'codex.exe'))) return { file: join(d, 'codex.exe'), prefix: [] };
-      if (existsSync(join(d, 'codex.cmd'))) {
-        const script = join(d, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
-        const node = existsSync(join(d, 'node.exe')) ? join(d, 'node.exe') : findOnPath('node.exe', dirs);
-        if (existsSync(script) && node) return { file: node, prefix: [script] };
+  // O PATH do Regente e as pastas comuns; se não achou, também o PATH atual do registro (H35).
+  for (const registry of [false, true]) {
+    const dirs = searchDirs(env, registry);
+    if (process.platform === 'win32') {
+      for (const d of dirs) {
+        if (existsSync(join(d, 'codex.exe'))) return { file: join(d, 'codex.exe'), prefix: [] };
+        if (existsSync(join(d, 'codex.cmd'))) {
+          // O script do pacote ao lado do .cmd (npm global) roda direto pelo Node.
+          const script = join(d, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+          const node = existsSync(join(d, 'node.exe')) ? join(d, 'node.exe') : (findNode(dirs, env) ?? findOnPath('node.exe', dirs));
+          if (existsSync(script) && node) return { file: node, prefix: [script] };
+        }
       }
+      continue;
     }
-    return null;
+    for (const d of dirs) if (existsSync(join(d, 'codex'))) return { file: join(d, 'codex'), prefix: [] };
   }
-  dirs.push(join(homedir(), '.local', 'bin'));
-  for (const d of dirs) if (existsSync(join(d, 'codex'))) return { file: join(d, 'codex'), prefix: [] };
   return null;
 }
 
