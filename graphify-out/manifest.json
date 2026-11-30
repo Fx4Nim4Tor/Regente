@@ -522,9 +522,9 @@
     "semantic_hash": "8af677af34973cf7d5efa8326f1fccf9"
   },
   "e2e/desktop.e2e.test.ts": {
-    "mtime": 1796039223.102095,
-    "seen": 1796039247.348771,
-    "ast_hash": "feaa28cc62032b91ae39edcc260a5123",
+    "mtime": 1796042247.0364912,
+    "seen": 1796042334.3923748,
+    "ast_hash": "07f7bbc0dc43b73773a645b0421f0340",
     "semantic_hash": ""
   },
   "eslint.config.js": {
@@ -600,9 +600,9 @@
     "semantic_hash": "2ade748fcd62fb2b7a36736a65afb506"
   },
   "packages/cli/src/cli.test.ts": {
-    "mtime": 1796039223.137633,
-    "seen": 1796039247.348771,
-    "ast_hash": "e129f2dffa38de5409f58ec326363768",
+    "mtime": 1796042247.0379975,
+    "seen": 1796042334.3923748,
+    "ast_hash": "ae931502c468f7016fcde76cd1ce30f0",
     "semantic_hash": ""
   },
   "packages/cli/src/client.ts": {
@@ -828,9 +828,9 @@
     "semantic_hash": "d19a4ee6751b18eaa99f2610f01f05eb"
   },
   "packages/daemon/src/daemon.ts": {
-    "mtime": 1796041224.9580367,
-    "seen": 1796041248.5255861,
-    "ast_hash": "0eaad14aadbad49eadefa45d02685ea4",
+    "mtime": 1796041773.12474,
+    "seen": 1796042334.3923748,
+    "ast_hash": "0caac0456c315f4aa36239d1ace6d382",
     "semantic_hash": ""
   },
   "packages/daemon/src/floors.ts": {
@@ -1650,9 +1650,9 @@
     "semantic_hash": ""
   },
   "packages/daemon/src/model.test.ts": {
-    "mtime": 1796039223.143671,
-    "seen": 1796039247.348771,
-    "ast_hash": "4f6b2ba61b9673bc96e5d48b7e8daf5a",
+    "mtime": 1796042247.039007,
+    "seen": 1796042334.3923748,
+    "ast_hash": "47070885e841d3d66de00d059a7fada6",
     "semantic_hash": ""
   },
   "packages/adapters/src/locate.ts": {
