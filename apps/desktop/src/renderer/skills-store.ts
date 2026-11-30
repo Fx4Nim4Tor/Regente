@@ -121,7 +121,7 @@ export function skillById(id: string): UiSkill | undefined {
 }
 
 /** Só agentes Claude Code recebem skills (por enquanto). */
-export const acceptsSkills = (n: UiNode) => n.preset === 'claude-code' && n.terminal && !n.owner;
+export const acceptsSkills = (n: UiNode) => (n.preset === 'claude-code' || n.preset === 'mestre') && n.terminal && !n.owner;
 
 /** Instala `skill` no agente, depois de confirmar (com aviso de scripts e de origem não verificada). */
 export async function installSkill(node: UiNode, skill: UiSkill): Promise<void> {

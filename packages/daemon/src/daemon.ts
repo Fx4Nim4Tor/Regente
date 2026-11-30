@@ -22,10 +22,16 @@ import {
   type AgentProfile,
 } from '@regente/adapters';
 import { SkillLibrary, type GitHubEndpoints } from './skills/library.ts';
-import { REGENTE_SYSTEM_PROMPT, SKILL_BODY, androidConnectedNotice, androidGuide, browserConnectedNotice, browserGuide, craftConnectedNotice, linkModeNotice, writeClaudePlugin } from '@regente/skills';
+import { MASTER_SKILL, REGENTE_SYSTEM_PROMPT, SKILL_BODY, androidConnectedNotice, androidGuide, browserConnectedNotice, browserGuide, craftConnectedNotice, linkModeNotice, writeClaudePlugin } from '@regente/skills';
 import {
   DEFAULT_CAPABILITIES,
+  MAESTRO_CAPABILITIES,
   REGENTE_VERSION,
+  TEAM_MAX_PER_MASTER,
+  checkTeamSpec,
+  type Envelope,
+  type TeamProposal,
+  type TeamSpec,
   newId,
   type Capability,
   type DaemonInfo,
@@ -65,6 +71,7 @@ import {
   canvasFile,
   serializeCanvas,
   serializeWorkspaceIndex,
+  workspaceDir,
   workspaceIndexFile,
   type SavedNode,
   type SavedLink,
@@ -93,7 +100,9 @@ import { ShareHost } from './share/host.ts';
 import { RemoteShares } from './share/guest.ts';
 import { NodeRuntime, type RuntimeTimings } from './state/runtime.ts';
 import { SessionUsage } from './usage.ts';
-import { listAgentMd, MD_MAX_BYTES, mdAllowed, mdKey, newAgentMdPath, type MdEntry, type MdPlace } from './agent-md.ts';
+import { agentRulesDir, listAgentMd, MD_MAX_BYTES, mdAllowed, mdKey, newAgentMdPath, type MdEntry, type MdPlace } from './agent-md.ts';
+import { TeamBroker, TeamError, type TeamResult } from './team.ts';
+import { VaultStore, slug } from './vault.ts';
 
 /**
  * O processo `regented` montado: armazenamento, barramento, PTYs, runtimes,
@@ -170,7 +179,7 @@ const CRAFT_H = 756;
 /** Um tipo de nó que a UI pode criar. */
 export interface ExtraPreset {
   preset: UiPreset;
-  create(input: { name: string; ws: string; cwd: string }): Pick<AddNodeInput, 'profile' | 'spawn' | 'role'>;
+  create(input: { name: string; ws: string; cwd: string }): Pick<AddNodeInput, 'profile' | 'spawn' | 'role' | 'capabilities'>;
 }
 
 export class NodeNameTaken extends Error {
@@ -219,6 +228,12 @@ export interface AddClaudeCodeInput {
   mdExcludes?: readonly string[];
   /** Compactar sozinho a partir deste % (H18); nulo: desligado. */
   autoCompactPct?: number | null;
+  /** H32: `mestre` (padrão `claude-code`). */
+  preset?: string;
+  /** H32: texto a mais no system prompt (a skill do Mestre). */
+  systemExtra?: string;
+  /** H32: papel e instruções, gravados uma vez em `papel.md`. */
+  instructions?: string;
 }
 
 /** O que recria um agente salvo ou reiniciado: mesmo id e, no Claude, a mesma conversa. */
@@ -255,6 +270,21 @@ const TRASH_MAX = 30;
 /** Ordem de volta: o navegador antes da pasta dele. */
 const TRASH_ORDER = { portal: 0, folder: 1, note: 2, attachment: 3, node: 4, automation: 5, craft: 6 } as const;
 
+/** Agente Claude Code (o Mestre também é um, H32). */
+/** Lugar dos agentes criados pelo Mestre (o tamanho padrão de um agente no canvas). */
+const TEAM_NODE_W = 560;
+const TEAM_NODE_H = 360;
+const TEAM_GAP = 40;
+
+export const isClaude =(preset: string | undefined): boolean => preset === 'claude-code' || preset === 'mestre';
+
+/** Papel e instruções de um agente (H32): `agents/<nó>/.claude/rules/papel.md` (o Claude lê como memória). */
+const ROLE_FILE = 'papel.md';
+const roleText = (role: string, instructions: string) => `# Seu papel neste workspace: ${role}
+
+${instructions.trim()}
+`;
+
 export class Daemon {
   readonly root: string;
   readonly socketPath: string;
@@ -264,6 +294,12 @@ export class Daemon {
   /** Portais (navegadores) do canvas e o caminho dos comandos dos agentes até a janela (C4). */
   readonly portals: PortalStore;
   readonly portalBroker = new PortalBroker();
+  /** H32: propostas de equipe do Mestre esperando o humano. */
+  readonly team = new TeamBroker((p, spec) => this.applyTeam(p, spec));
+  /** H32: cofres por workspace e quem foi criado por qual Mestre. */
+  #vaults = new Map<string, VaultStore>();
+  #vaultListeners = new Set<(ws: string) => void>();
+  #createdBy = new Map<string, string>();
   /** Anexos: arquivos copiados para o workspace (C5). */
   readonly attachments: AttachmentStore;
   /** Pastas de downloads dos navegadores (H8). */
@@ -468,7 +504,7 @@ export class Daemon {
 
   #pollUsage(): void {
     for (const info of this.#nodes.values()) {
-      if (info.preset !== 'claude-code' || !info.sessionId || !info.runtime) continue;
+      if (!isClaude(info.preset) || !info.sessionId || !info.runtime) continue;
       let u = this.#usage.get(info.ref.node);
       if (!u || u.sessionId !== info.sessionId) {
         u = new SessionUsage(info.sessionId);
@@ -672,18 +708,25 @@ export class Daemon {
       androidGuide: (node) => androidGuide(node ? this.#modelOf(node) : null),
       androidIntro: (node) => {
         // Claude Code tem a skill `regente:android`; as outras CLIs recebem o guia uma vez.
-        if (this.#nodes.get(node)?.preset === 'claude-code' || this.#guided.has(node)) return null;
+        if (isClaude(this.#nodes.get(node)?.preset) || this.#guided.has(node)) return null;
         this.#guided.add(node);
         return androidGuide(this.#modelOf(node));
       },
+      proposeTeam: (master, spec, timeoutMs) => this.proposeTeam(master.ref.node, spec, timeoutMs),
+      vault: (ws) => this.vault(ws),
+      onReplySummary: (corr, summary, by) => this.#conversationSummary(corr, summary, by),
       browserGuide: (node) => browserGuide(node ? this.#modelOf(node) : null),
       browserIntro: (node) => {
-        if (this.#nodes.get(node)?.preset === 'claude-code' || this.#guided.has(`browser|${node}`)) return null;
+        if (isClaude(this.#nodes.get(node)?.preset) || this.#guided.has(`browser|${node}`)) return null;
         this.#guided.add(`browser|${node}`);
         return browserGuide(this.#modelOf(node));
       },
     };
     this.#ctx = ctx;
+    // H32: cada resposta vira uma linha no resumo da conversa, no cofre do workspace.
+    opened.bus.onEvent((e) => {
+      if (e.type === 'message' && e.message.kind === 'reply') this.#conversationLine(e.message);
+    });
     this.#server = new RpcServer(this.socketPath, (raw) => dispatch(ctx, raw));
     mkdirSync(runDir(this.root), { recursive: true });
     await this.#server.listen();
@@ -1150,7 +1193,7 @@ export class Daemon {
         // Skills (F2): as que esta biblioteca conhece; baixam em segundo plano.
         const known = (a.skills ?? []).filter((id) => this.skills.get(id));
         if (known.length < (a.skills ?? []).length) warnings.push(`${a.name}: ${(a.skills ?? []).length - known.length} skill(s) do modelo não estão na sua biblioteca`);
-        if (known.length && info.preset === 'claude-code') void this.setNodeSkills(info.ref.node, known).catch((e: unknown) => console.error(`regented: skills de ${a.name}:`, e));
+        if (known.length && isClaude(info.preset)) void this.setNodeSkills(info.ref.node, known).catch((e: unknown) => console.error(`regented: skills de ${a.name}:`, e));
       } catch (e) {
         warnings.push(`não criei ${a.name}: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -1456,10 +1499,212 @@ export class Daemon {
     return info;
   }
 
+  // ───────────────────────────── Mestre e cofre (H32)
+
+  /** O cofre de um workspace (a pasta nasce no primeiro uso). */
+  vault(ws: string): VaultStore {
+    let v = this.#vaults.get(ws);
+    if (!v) {
+      v = new VaultStore(join(workspaceDir(this.root, ws), 'vault'), {
+        notes: () =>
+          this.notes
+            .all()
+            .filter((n) => n.ws === ws)
+            .map((n) => ({ id: n.id, title: n.title })),
+        onChange: () => {
+          for (const l of this.#vaultListeners) l(ws);
+        },
+      });
+      this.#vaults.set(ws, v);
+    }
+    return v;
+  }
+
+  onVaultChanged(listener: (ws: string) => void): () => void {
+    this.#vaultListeners.add(listener);
+    return () => this.#vaultListeners.delete(listener);
+  }
+
+  /** O que vai no começo de um agente: o mapa do cofre e a memória dele (vazio se não há cofre). */
+  #vaultDigest(ref: NodeRef): string {
+    try {
+      return this.vault(ref.ws).digest(ref.name);
+    } catch {
+      return '';
+    }
+  }
+
+  /** Papel gravado de um agente (o `papel.md` dele), para recriar igual. */
+  #savedRole(node: string): string | null {
+    try {
+      const t = readFileSync(join(agentRulesDir(this.skills.agentDir(node)), ROLE_FILE), 'utf8');
+      return /^# Seu papel neste workspace: (.+)$/m.exec(t)?.[1]?.trim() || null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Mestre que criou o agente (gravado na pasta dele, vale depois de reabrir). */
+  #creatorOf(node: string): string | null {
+    const known = this.#createdBy.get(node);
+    if (known) return known;
+    try {
+      const m = readFileSync(join(this.skills.agentDir(node), 'criado-por'), 'utf8').trim();
+      if (m) this.#createdBy.set(node, m);
+      return m || null;
+    } catch {
+      return null;
+    }
+  }
+
+  #markCreated(node: string, master: string): void {
+    this.#createdBy.set(node, master);
+    try {
+      mkdirSync(this.skills.agentDir(node), { recursive: true });
+      writeFileSync(join(this.skills.agentDir(node), 'criado-por'), master);
+    } catch {
+      // sem a marca, o Mestre só não consegue tirar este agente depois
+    }
+  }
+
+  /** O que impede uma proposta (nomes, refs, limites, CLIs instaladas); vazio: pode mostrar. */
+  #teamProblems(masterId: string, spec: TeamSpec): string[] {
+    const master = this.#nodes.get(masterId);
+    if (!master) return ['Mestre inexistente'];
+    const removing = new Set(spec.remove);
+    const names = [...this.#nodes.values()].filter((n) => n.ref.ws === master.ref.ws && !removing.has(n.ref.node)).map((n) => n.ref.name);
+    const problems = checkTeamSpec(spec, names);
+    for (const id of spec.remove) if (this.#creatorOf(id) !== masterId || !this.#nodes.has(id)) problems.push(`${id} não é um agente criado por você`);
+    const mine = [...this.#nodes.keys()].filter((id) => this.#creatorOf(id) === masterId && !removing.has(id)).length;
+    if (mine + spec.agents.length > TEAM_MAX_PER_MASTER) problems.push(`passaria de ${TEAM_MAX_PER_MASTER} agentes criados por você: tire alguns com "remove"`);
+    if (spec.agents.some((a) => a.preset === 'claude-code') && !this.#claude()) problems.push('o Claude Code não está instalado neste computador');
+    if (spec.agents.some((a) => a.preset === 'codex') && !this.#codex()) problems.push('o Codex não está instalado neste computador (use claude-code)');
+    return problems;
+  }
+
+  /** O Mestre propõe; a janela mostra ao humano e espera a decisão. */
+  async proposeTeam(masterId: string, spec: TeamSpec, timeoutMs: number): Promise<TeamResult> {
+    const master = this.#nodes.get(masterId);
+    if (!master) throw new TeamError('Mestre inexistente', 'invalid');
+    const problems = this.#teamProblems(masterId, spec);
+    if (problems.length) throw new TeamError(`a proposta tem problemas: ${problems.join('; ')}`, 'invalid');
+    return this.team.propose({ ws: master.ref.ws, master: masterId, masterName: master.ref.name, spec }, timeoutMs);
+  }
+
+  /**
+   * Cria a equipe aprovada: agentes (com papel e instruções), notas, ligações (com quem manda) e
+   * o lugar de cada um, à direita do Mestre. Quem ninguém lidera fica liderado pelo Mestre. Falhou
+   * no meio: desfaz tudo o que criou.
+   */
+  async applyTeam(p: TeamProposal, spec: TeamSpec): Promise<Omit<TeamResult, 'decision'>> {
+    const problems = this.#teamProblems(p.master, spec);
+    if (problems.length) throw new Error(problems.join('; '));
+    const master = p.master;
+    const created: Record<string, string> = {};
+    const notes: Record<string, string> = {};
+    const idOf = (r: string): string => (r === 'self' ? master : (created[r] ?? notes[r] ?? r));
+    const base = this.#layout.get(master) ?? { x: 0, y: 0, w: TEAM_NODE_W, h: TEAM_NODE_H };
+    const cols = Math.min(3, Math.max(1, spec.agents.length));
+    const rects: Array<{ node: string } & SavedRect> = [];
+    try {
+      spec.agents.forEach((a, i) => {
+        const info = this.addFromPreset({ ws: p.ws, preset: a.preset, name: a.name, ...(a.model && { model: a.model }) }, null, { role: a.role, instructions: a.instructions });
+        created[a.ref] = info.ref.node;
+        this.#markCreated(info.ref.node, master);
+        rects.push({ node: info.ref.node, x: base.x + base.w + TEAM_GAP + (i % cols) * (TEAM_NODE_W + TEAM_GAP), y: base.y + Math.floor(i / cols) * (TEAM_NODE_H + TEAM_GAP), w: TEAM_NODE_W, h: TEAM_NODE_H });
+      });
+      const rows = Math.ceil(spec.agents.length / cols);
+      spec.notes.forEach((n, i) => {
+        const note = this.notes.add({ ws: p.ws, title: n.title, text: n.text, by: p.masterName });
+        notes[n.ref] = note.id;
+        rects.push({ node: note.id, x: base.x + base.w + TEAM_GAP + i * (NOTE_W + TEAM_GAP), y: base.y + rows * (TEAM_NODE_H + TEAM_GAP), w: NOTE_W, h: NOTE_H });
+      });
+      for (const l of spec.connections) {
+        this.connect(idOf(l.a), idOf(l.b));
+        if (l.lead !== null) this.setLinkLead(idOf(l.a), idOf(l.b), idOf(l.lead));
+      }
+      // Ninguém manda nele e ele não está ligado ao Mestre: o Mestre coordena.
+      for (const a of spec.agents) {
+        const follows = spec.connections.some((l) => (l.a === a.ref || l.b === a.ref) && l.lead !== null && l.lead !== a.ref);
+        const withMaster = spec.connections.some((l) => (l.a === 'self' && l.b === a.ref) || (l.b === 'self' && l.a === a.ref));
+        if (follows || withMaster) continue;
+        this.connect(master, created[a.ref]!);
+        this.setLinkLead(master, created[a.ref]!, master);
+      }
+      for (const n of spec.notes) for (const c of n.connect) this.connect(notes[n.ref]!, idOf(c));
+      this.setLayout(rects, null, p.ws, null);
+    } catch (e) {
+      for (const id of Object.values(created)) await this.removeNode(id).catch(() => {});
+      for (const id of Object.values(notes)) this.notes.remove(id);
+      throw e;
+    }
+    for (const id of spec.remove) await this.removeNode(id).catch(() => {});
+    return { created, notes, removed: [...spec.remove] };
+  }
+
+  #pruned = new Map<string, number>();
+
+  /** Página do resumo de uma conversa (por thread), no cofre do workspace de quem conversou. */
+  #conversationPage(ask: Envelope): { ws: string; path: string } | null {
+    const ws = ask.from.kind === 'node' ? ask.from.ws : ask.to.kind === 'node' ? ask.to.ws : null;
+    if (!ws || !this.#workspaces.has(ws)) return null;
+    return { ws, path: `conversas/${ask.created_at.slice(0, 7)}/${slug(ask.thread)}.md` };
+  }
+
+  /** Cada resposta vira uma linha (sem IA): quem pediu o quê e o que voltou. */
+  #conversationLine(reply: Envelope): void {
+    try {
+      const ask = reply.corr ? this.#bus?.get(reply.corr) : undefined;
+      if (!ask) return;
+      const where = this.#conversationPage(ask);
+      if (!where) return;
+      const v = this.vault(where.ws);
+      const first = (t: string) => {
+        const l = (t.split(/\r?\n/).find((x) => x.trim()) ?? '').trim();
+        return l.length > 160 ? `${l.slice(0, 159)}…` : l;
+      };
+      const status = reply.reply_status && reply.reply_status !== 'ok' ? ` (${reply.reply_status})` : '';
+      const line = `- ${reply.created_at.slice(0, 16).replace('T', ' ')} **${ask.from.name}** pediu: ${first(ask.body.text)} → **${reply.from.name}**${status}: ${first(reply.body.text)}`;
+      let exists = true;
+      try {
+        v.read(where.path);
+      } catch {
+        exists = false;
+      }
+      const title = `Conversa de ${ask.from.name} com ${ask.to.name}`;
+      const head = exists ? '' : `---\ntitle: ${JSON.stringify(title)}\nsummary: ${JSON.stringify(first(ask.body.text).slice(0, 150))}\n---\n# ${title}\n\n`;
+      v.write(where.path, `${head}${line}\n`, { mode: 'append', author: 'Regente' });
+      const last = this.#pruned.get(where.ws) ?? 0;
+      if (Date.now() - last > 86_400_000) {
+        this.#pruned.set(where.ws, Date.now());
+        v.prune();
+      }
+    } catch (e) {
+      console.error('regented: resumo da conversa:', e);
+    }
+  }
+
+  /** Resumo que o agente mandou junto da resposta (`regente reply --summary`). */
+  #conversationSummary(corr: string, summary: string, by: string): void {
+    try {
+      const ask = this.#bus?.get(corr);
+      if (!ask) return;
+      const where = this.#conversationPage(ask);
+      if (!where) return;
+      this.vault(where.ws).write(where.path, `  - Resumo de ${by}: ${summary}\n`, { mode: 'append', author: 'Regente' });
+    } catch (e) {
+      console.error('regented: resumo da conversa:', e);
+    }
+  }
+
   /** Tipos de nó que a UI pode criar agora. */
   presets(): UiPreset[] {
     const list: UiPreset[] = [];
-    if (this.#claude()) list.push({ id: 'claude-code', label: 'Claude Code', needsCwd: true });
+    if (this.#claude()) {
+      list.push({ id: 'claude-code', label: 'Claude Code', needsCwd: true });
+      // H32: o Mestre monta a equipe do workspace (com a sua aprovação).
+      list.push({ id: 'mestre', label: 'Mestre (monta a equipe)', needsCwd: true });
+    }
     // Codex: sempre na lista; sem ele instalado, diz como instalar (H22).
     if (this.#codex()) list.push({ id: 'codex', label: 'Codex (OpenAI)', needsCwd: true });
     else list.push({ id: 'codex', label: 'Codex (OpenAI) — não instalado', needsCwd: true, missing: CODEX_MISSING });
@@ -1472,13 +1717,16 @@ export class Daemon {
    * Cria um nó a partir de um preset (pedido da UI), no workspace do daemon. `restore`
    * recria um nó salvo: mesmo id e, no Claude Code, a mesma conversa se ela ainda existir.
    */
-  addFromPreset(input: UiParamsOf<'node.add'>, restore: NodeRestore | null = null): NodeInfo {
+  addFromPreset(input: UiParamsOf<'node.add'>, restore: NodeRestore | null = null, team: { role?: string; instructions?: string } = {}): NodeInfo {
     const w = this.#workspace(input.ws);
     const ws = w.id;
     // Sem pasta: a do projeto do workspace (num andar, o worktree dele) ou a do usuário.
     const cwd = input.cwd?.trim() || w.folder || homedir();
     const id = restore ? { id: restore.id } : {};
-    if (input.preset === 'claude-code') {
+    // Papel (H32): o dado agora ou o gravado em `papel.md` (agente recriado).
+    const role = team.role ?? (restore ? this.#savedRole(restore.id) : null);
+    if (input.preset === 'claude-code' || input.preset === 'mestre') {
+      const master = input.preset === 'mestre';
       const claudePath = this.#claude();
       if (!claudePath) throw new Error('Claude Code não encontrado neste computador');
       // Conversa no disco: retoma. Sem ela (o agente ainda não conversou): sessão nova com o mesmo id.
@@ -1490,6 +1738,9 @@ export class Daemon {
         ws,
         cwd,
         claudePath,
+        ...(master && { preset: 'mestre', capabilities: MAESTRO_CAPABILITIES, systemExtra: MASTER_SKILL, role: role ?? 'Mestre' }),
+        ...(!master && role && { role }),
+        ...(team.instructions && role && { instructions: roleText(role, team.instructions) }),
         ...(input.model && { model: input.model }),
         ...(restore?.skills && { skills: restore.skills }),
         ...(restore?.mdExcludes && { mdExcludes: restore.mdExcludes }),
@@ -1499,14 +1750,24 @@ export class Daemon {
     if (input.preset === 'codex') {
       const codex = this.#codex();
       if (!codex) throw new Error('Codex não encontrado neste computador (instale com npm i -g @openai/codex)');
-      return this.addCodexNode({ ...id, name: input.name, ws, cwd, codex, ...(input.model && { model: input.model }), ...(restore?.sessionId && { resume: restore.sessionId }) });
+      return this.addCodexNode({
+        ...id,
+        name: input.name,
+        ws,
+        cwd,
+        codex,
+        ...(input.model && { model: input.model }),
+        ...(restore?.sessionId && { resume: restore.sessionId }),
+        ...(role && { role }),
+        ...(team.instructions && role && { instructions: roleText(role, team.instructions) }),
+      });
     }
     if (input.preset === 'shell') {
       const shell =
         process.platform === 'win32'
           ? { file: 'powershell.exe', args: ['-NoLogo'] }
           : { file: process.env['SHELL'] || '/bin/sh', args: [] as string[] };
-      return this.addNode({ ...id, name: input.name, ws, preset: 'shell', profile: GENERIC_PROFILE, spawn: { ...shell, cwd } });
+      return this.addNode({ ...id, name: input.name, ws, preset: 'shell', ...(role && { role }), profile: GENERIC_PROFILE, spawn: { ...shell, cwd } });
     }
     const extra = this.#opts.extraPresets?.find((p) => p.preset.id === input.preset);
     if (!extra) throw new Error(`preset desconhecido: ${input.preset}`);
@@ -1602,9 +1863,24 @@ export class Daemon {
    * resposta chega pelo `notify` (vira o hook `Stop`, com a resposta e o id da conversa). O resto do
    * estado é pela tela. Usa o login do seu Codex.
    */
-  addCodexNode(input: { id?: string; name: string; ws: string; cwd: string; codex: CodexCommand; model?: string; resume?: string }): NodeInfo {
-    const instructions = `${REGENTE_SYSTEM_PROMPT}
-${SKILL_BODY}`;
+  addCodexNode(input: { id?: string; name: string; ws: string; cwd: string; codex: CodexCommand; model?: string; resume?: string; role?: string; instructions?: string }): NodeInfo {
+    // Instruções lidas a cada início (H32): o papel (papel.md, editável) e o resumo do cofre.
+    const instructionsFor = (ref: NodeRef) => {
+      const rules = agentRulesDir(this.skills.agentDir(ref.node));
+      const roleFile = join(rules, ROLE_FILE);
+      if (input.instructions && !existsSync(roleFile)) {
+        mkdirSync(rules, { recursive: true });
+        writeFileSync(roleFile, input.instructions);
+      }
+      let role = '';
+      try {
+        role = readFileSync(roleFile, 'utf8');
+      } catch {
+        // sem papel
+      }
+      const cofre = this.#vaultDigest(ref);
+      return [REGENTE_SYSTEM_PROMPT, SKILL_BODY, role, cofre].filter(Boolean).join('\n');
+    };
     return this.addNode({
       ...(input.id && { id: input.id }),
       ...(input.model && { model: input.model }),
@@ -1612,14 +1888,15 @@ ${SKILL_BODY}`;
       name: input.name,
       ws: input.ws,
       preset: 'codex',
+      role: input.role ?? null,
       profile: CODEX_PROFILE,
-      spawn: {
+      spawn: (ref) => ({
         file: input.codex.file,
         args: [
           ...input.codex.prefix,
           ...codexArgs({
             cwd: input.cwd,
-            instructions,
+            instructions: instructionsFor(ref),
             notify: codexNotify(this.#opts.cliPath),
             model: input.model,
             resume: input.resume,
@@ -1628,7 +1905,7 @@ ${SKILL_BODY}`;
         ],
         cwd: input.cwd,
         env: codexEnv(process.env),
-      },
+      }),
     });
   }
 
@@ -1658,7 +1935,7 @@ ${SKILL_BODY}`;
       ...(input.model && { model: input.model }),
       name: input.name,
       ws: input.ws,
-      preset: 'claude-code',
+      preset: input.preset ?? 'claude-code',
       role: input.role ?? null,
       ...(input.capabilities && { capabilities: input.capabilities }),
       profile: CLAUDE_CODE_PROFILE,
@@ -1674,7 +1951,17 @@ ${SKILL_BODY}`;
         const pct = live ? live.autoCompactPct : input.autoCompactPct;
         // Diz ao agente que ele está no Regente (F0): sem isso, skills globais de outros hubs ganhavam.
         const systemFile = join(dir, 'system.md');
-        writeFileSync(systemFile, REGENTE_SYSTEM_PROMPT);
+        writeFileSync(systemFile, input.systemExtra ? `${REGENTE_SYSTEM_PROMPT}
+${input.systemExtra}` : REGENTE_SYSTEM_PROMPT);
+        // H32: papel (uma vez; depois é do humano, no painel de MDs) e o resumo do cofre (a cada início).
+        const rules = agentRulesDir(this.skills.agentDir(ref.node));
+        mkdirSync(rules, { recursive: true });
+        const roleFile = join(rules, ROLE_FILE);
+        if (input.instructions && !existsSync(roleFile)) writeFileSync(roleFile, input.instructions);
+        const cofre = this.#vaultDigest(ref);
+        const cofreFile = join(rules, 'cofre.md');
+        if (cofre) writeFileSync(cofreFile, cofre);
+        else rmSync(cofreFile, { force: true });
         // H25: o MCP do Regente (ferramentas dos apps de criação ligados a este agente).
         const mcpConfigFile = join(dir, 'mcp.json');
         writeFileSync(mcpConfigFile, JSON.stringify(claudeMcpConfig(this.#opts.cliPath), null, 2) + '\n');
@@ -1720,7 +2007,7 @@ ${SKILL_BODY}`;
   async setNodeSkills(nodeId: string, ids: readonly string[]): Promise<NodeInfo> {
     const info = this.#nodes.get(nodeId);
     if (!info) throw new Error(`nó inexistente: ${nodeId}`);
-    if (info.preset !== 'claude-code') throw new Error(`${info.ref.name} não aceita skills (só agentes Claude Code, por enquanto)`);
+    if (!isClaude(info.preset)) throw new Error(`${info.ref.name} não aceita skills (só agentes Claude Code, por enquanto)`);
     const list = [...new Set(ids)];
     const unknown = list.filter((id) => !this.skills.get(id));
     if (unknown.length) throw new Error(`skill desconhecida: ${unknown.join(', ')}`);
@@ -1868,7 +2155,7 @@ ${SKILL_BODY}`;
   #claudeNode(node: string): NodeInfo {
     const info = this.#nodes.get(node);
     if (!info) throw new Error(`agente inexistente: ${node}`);
-    if (info.preset !== 'claude-code' || !info.runtime || info.proxy) throw new Error('só agentes Claude deste computador têm MDs');
+    if (!isClaude(info.preset) || !info.runtime || info.proxy) throw new Error('só agentes Claude deste computador têm MDs');
     return info;
   }
 

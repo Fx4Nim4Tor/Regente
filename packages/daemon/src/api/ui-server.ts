@@ -520,6 +520,12 @@ class UiConnection {
           ),
           // Comandos dos agentes nos portais: a janela executa e responde com portal.result.
           d.portalBroker.addSink((req, portal, command) => this.#notify({ method: 'portal.command', params: { req, portal, command } })),
+          // H32: propostas do Mestre (o modal) e mudanças no cofre.
+          d.team.addSink({
+            show: (proposal) => this.#notify({ method: 'team.proposal', params: { proposal } }),
+            gone: (req) => this.#notify({ method: 'team.gone', params: { req } }),
+          }),
+          d.onVaultChanged((ws) => this.#notify({ method: 'vault.changed', params: { ws } })),
           d.folders.onChange((e) =>
             this.#notify(e.type === 'folder' ? { method: 'folder', params: { folder: e.folder } } : { method: 'folder.removed', params: { id: e.id } }),
           ),
@@ -701,6 +707,26 @@ class UiConnection {
       }
       case 'portal.remove':
         return { ok: await d.trashItem((params as UiParamsOf<'portal.remove'>).portal) };
+      case 'team.decide': {
+        const { req, decision, spec } = params as UiParamsOf<'team.decide'>;
+        return { ok: await d.team.decide(req, decision, spec) };
+      }
+      case 'team.pending':
+        return { proposals: d.team.pending() };
+      case 'vault.list':
+      case 'vault.read':
+      case 'vault.write': {
+        const { ws } = params as { ws?: string };
+        const v = d.vault(ws ?? this.#active());
+        try {
+          if (method === 'vault.list') return { root: v.dir, pages: v.list() };
+          if (method === 'vault.read') return v.read((params as UiParamsOf<'vault.read'>).path);
+          const p = params as UiParamsOf<'vault.write'>;
+          return { page: v.write(p.path, p.text, { author: d.humanName }) };
+        } catch (e) {
+          throw new UiFailure(RpcErrorCode.REJECTED, (e as Error).message);
+        }
+      }
       case 'portal.result': {
         const { req, ok, output } = params as UiParamsOf<'portal.result'>;
         return { ok: d.portalBroker.result(req, { ok, output }) };

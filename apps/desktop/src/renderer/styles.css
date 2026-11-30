@@ -4063,3 +4063,164 @@ button.danger-solid:hover:not(:disabled) {
   font-size: 12px;
   opacity: 0.75;
 }
+
+/* Proposta de equipe do Mestre (H32). */
+.confirm.team-proposal {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 80px);
+  overflow: auto;
+  gap: 14px;
+}
+
+.team-kicker {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.team-section h4 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.team-agent {
+  display: flex;
+  gap: 10px;
+  padding: 10px;
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.team-agent.off,
+.team-note.off {
+  opacity: 0.45;
+}
+
+.team-agent-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.team-agent-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.team-name {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  font-size: 13px;
+  font-weight: 600;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+}
+
+.team-name:hover:not(:disabled),
+.team-name:focus {
+  border-color: var(--border);
+  background: var(--surface);
+}
+
+.team-tag {
+  padding: 1px 6px;
+  font-size: 11px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.team-role {
+  margin: 4px 0 2px 6px;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.team-more {
+  margin-left: 2px;
+  padding: 2px 4px;
+  font-size: 11px;
+  border: none;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.team-instructions {
+  margin: 6px 0 0;
+  padding: 8px;
+  max-height: 160px;
+  overflow: auto;
+  font: 12px/1.45 var(--font, inherit);
+  white-space: pre-wrap;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.team-links {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.team-hint {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.team-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  padding: 3px 0;
+}
+
+/* Cofre do workspace (H32). */
+.vault-tools {
+  display: flex;
+  gap: 8px;
+  padding: 10px 14px 0;
+}
+
+.vault-search {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  font-size: 13px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.vault-foot {
+  display: flex;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.vault-path {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+}

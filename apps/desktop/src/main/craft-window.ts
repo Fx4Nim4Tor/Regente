@@ -13,7 +13,7 @@
  * O ajudante é um PowerShell com um trecho C# (user32): fica aberto e recebe um comando por linha.
  */
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -448,20 +448,27 @@ export class CraftWindows {
     mkdirSync(this.#dir, { recursive: true });
     const file = join(this.#dir, 'craft-window.ps1');
     writeFileSync(file, SCRIPT);
-    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    // Caminho completo: o PATH do Regente pode não ter o PowerShell (e sem ele o ajudante não sobe).
+    const ps = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const child = spawn(existsSync(ps) ? ps : 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
     this.#child = child;
     this.#waiting.length = 0;
     createInterface({ input: child.stdout! }).on('line', (l) => this.#waiting.shift()?.(l));
     child.stdin!.on('error', () => {});
-    child.once('exit', () => {
+    const gone = () => {
       for (const w of this.#waiting.splice(0)) w('{"error":"ajudante fechou"}');
-    });
+    };
+    child.once('exit', gone);
+    // Não subiu (sem PowerShell): quem espera recebe erro em vez de travar o app.
+    child.once('error', gone);
     this.#ready = new Promise((r) => this.#waiting.push(() => r()));
     return this.#ready;
   }
 
   async #ask(cmd: string): Promise<Record<string, unknown>> {
     await this.#start();
+    // O ajudante não subiu (sem PowerShell): responde na hora em vez de esperar para sempre.
+    if (!this.#child?.pid) return { error: 'o ajudante de janelas não abriu (PowerShell ausente)' };
     return new Promise((r) => {
       this.#waiting.push((l) => {
         try {

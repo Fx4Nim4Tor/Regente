@@ -7,7 +7,7 @@
  * se ligar; sem isso a primeira tela do agente se perderia.
  */
 import { useRef, useSyncExternalStore } from 'react';
-import type { PortalCommand, PresenceView, ShareStatus, UiAttachment, UiAutomation, UiConnection, UiCraft, UiCraftCatalogEntry, UiFolder, UiDrawing, UiHelloResult, UiLayout, UiRect, UiNode, UiNote, UiNotification, UiPortal, UiPreset, UiSubscribeResult, UiWorkspace } from '@regente/protocol';
+import type { PortalCommand, PresenceView, ShareStatus, TeamProposal, UiAttachment, UiAutomation, UiConnection, UiCraft, UiCraftCatalogEntry, UiFolder, UiDrawing, UiHelloResult, UiLayout, UiRect, UiNode, UiNote, UiNotification, UiPortal, UiPreset, UiSubscribeResult, UiWorkspace } from '@regente/protocol';
 import { UiClient, type ClientStatus, type Connection, type SocketLike } from '../shared/client.ts';
 import { noteRemoval } from './undo-store.ts';
 import { MessageLog, type MessageView } from '../shared/model.ts';
@@ -95,6 +95,7 @@ declare global {
       setPortalDownloads(id: number, dir: string | null): Promise<boolean>;
       folderList(dir: string): Promise<Array<{ name: string; size: number; mtime: number }> | null>;
       folderOpen(dir: string, name: string | null): Promise<string>;
+      vaultOpen(ws: string, how: 'obsidian' | 'folder'): Promise<string>;
       browserExec(id: number, script: string, quiet: boolean): Promise<{ ok: boolean; output: string }>;
       /** Portal (G1). */
       portal: {
@@ -165,6 +166,10 @@ export interface SessionState {
   moves: { seq: number; nodes: Record<string, UiRect> };
   /** Desenhos mudados por outra pessoa. */
   drawn: { seq: number; ws: string; drawings: UiDrawing[] } | null;
+  /** H32: propostas de equipe do Mestre esperando você (o modal mostra a primeira). */
+  proposals: TeamProposal[];
+  /** H32: cresce quando uma página do cofre muda (o painel relê). */
+  vaultRev: number;
 }
 
 export interface PtySink {
@@ -204,6 +209,8 @@ class Session {
     presence: {},
     moves: { seq: 0, nodes: {} },
     drawn: null,
+    proposals: [],
+    vaultRev: 0,
   };
   readonly #listeners = new Set<() => void>();
   readonly #log = new MessageLog();
@@ -339,7 +346,12 @@ class Session {
       human: hello.human,
       shares: Object.fromEntries((state.shares ?? []).map((x) => [x.ws, x])),
       presence: Object.fromEntries((state.presence ?? []).map((x) => [x.id, x])),
+      proposals: [],
     });
+    // H32: propostas que esperavam enquanto a janela estava fechada ou reconectando.
+    void this.request('team.pending', {})
+      .then((r) => this.#set({ proposals: (r as { proposals: TeamProposal[] }).proposals }))
+      .catch(() => {});
   }
 
   #onNotification(n: UiNotification): void {
@@ -462,6 +474,17 @@ class Session {
       }
       case 'share.left':
         this.say(`saiu do workspace compartilhado: ${n.params.reason}`);
+        break;
+      case 'team.proposal': {
+        const p = n.params.proposal;
+        this.#set({ proposals: [...this.#state.proposals.filter((x) => x.req !== p.req), p] });
+        break;
+      }
+      case 'team.gone':
+        this.#set({ proposals: this.#state.proposals.filter((x) => x.req !== n.params.req) });
+        break;
+      case 'vault.changed':
+        this.#set({ vaultRev: this.#state.vaultRev + 1 });
         break;
     }
   }

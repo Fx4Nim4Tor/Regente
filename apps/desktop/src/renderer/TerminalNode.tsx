@@ -164,7 +164,7 @@ export function TerminalNode({ data, selected }: NodeProps<TermFlowNode>) {
           >
             <Icon name="compose" size={14} />
           </button>
-          {n.preset === 'claude-code' && n.terminal && !data.remote && (
+          {(n.preset === 'claude-code' || n.preset === 'mestre') && n.terminal && !data.remote && (
             <button className="icon-btn panel-md nodrag" title="MDs e contexto deste agente" aria-label={`MDs de ${n.name}`} onClick={() => toggleMdPanel(n.id)}>
               <Icon name="doc" size={14} />
             </button>

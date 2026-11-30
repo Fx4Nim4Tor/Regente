@@ -872,6 +872,21 @@ if (!app.requestSingleInstanceLock()) {
       if (!fromApp(e) || typeof dir !== 'string' || !isAbsolute(dir)) return null;
       return existsSync(dir) ? listDownloads(dir) : null;
     });
+    // H32: o cofre de um workspace no Obsidian (se instalado) ou na pasta do Windows.
+    ipcMain.handle('regente:vault-open', async (e, ws: unknown, how: unknown) => {
+      if (!fromApp(e) || !WorkspaceId.safeParse(ws).success) return 'pedido inválido';
+      const dir = join(root, 'workspaces', ws as string, 'vault');
+      if (!existsSync(dir)) return 'o cofre ainda está vazio';
+      if (how === 'obsidian') {
+        try {
+          await shell.openExternal(`obsidian://open?path=${encodeURIComponent(dir)}`);
+          return '';
+        } catch {
+          // Sem o Obsidian instalado: abre a pasta.
+        }
+      }
+      return shell.openPath(dir);
+    });
     ipcMain.handle('regente:folder-open', async (e, dir: unknown, name: unknown) => {
       if (!fromApp(e) || typeof dir !== 'string' || (name !== null && typeof name !== 'string')) return 'pedido inválido';
       const target = name === null ? (isAbsolute(dir) ? dir : null) : fileIn(dir, name);
