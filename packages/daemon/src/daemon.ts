@@ -144,6 +144,8 @@ export interface DaemonOptions {
    * dele faz o login primeiro (abre o navegador). Padrão: ligado, menos com `spawner` (testes).
    */
   checkLogin?: boolean;
+  /** H36: modo seguro: sobe sem reabrir os agentes salvos (eles continuam gravados). */
+  skipAgents?: boolean;
   /** Codex (H22): padrão `findCodex()`; `null` desliga o preset. */
   codexPath?: CodexCommand | null;
   /**
@@ -1309,7 +1311,8 @@ export class Daemon {
     const { canvas, warning } = readCanvas(this.root, ws);
     const warnings = warning ? [warning] : [];
     if (!canvas) return warnings;
-    for (const n of canvas.nodes) {
+    if (this.#opts.skipAgents && canvas.nodes.length) warnings.push(`modo seguro: ${canvas.nodes.length} agente(s) não foram reabertos`);
+    for (const n of this.#opts.skipAgents ? [] : canvas.nodes) {
       try {
         this.addFromPreset(
           { ws, preset: n.preset, name: n.name, ...(n.cwd && { cwd: n.cwd }), ...(n.model && { model: n.model }) },
