@@ -63,8 +63,9 @@ export const CRAFT: Record<CraftApp, CraftDef> = {
     graphics: [
       // OpenGL pela placa (o FilmCraft respeita WGPU_BACKEND e não troca de modo sozinho).
       { name: 'gl', args: [], env: { WGPU_BACKEND: 'gl' } },
-      // O que o próprio FilmCraft escolher (DX12 numa placa boa; ele tem a escada dele).
-      { name: 'auto', args: [], env: {} },
+      // A placa pelo DirectX 12 (o padrão do FilmCraft). H41: pedido explícito (`--graphics default`):
+      // sem ele, o FilmCraft lembra quedas antigas e abre sozinho no modo lento (pelo processador).
+      { name: 'auto', args: ['--graphics', 'default'], env: {} },
       // Pelo processador: nunca cai, mas é lento.
       { name: 'software', args: ['--graphics', 'software'], env: {} },
     ],

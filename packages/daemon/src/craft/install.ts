@@ -31,6 +31,8 @@ export interface CraftSettings {
   graphics?: string;
   /** Antigo (H27): desenho pelo processador ligado. */
   safeGraphics?: boolean;
+  /** H41: versão da regra da escada (2: queda no meio do uso não rebaixa para sempre). */
+  graphicsRev?: number;
   /** Por que desceu de modo (a mensagem da queda). */
   reason?: string;
 }
