@@ -156,20 +156,20 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/main/daemon-process.test.ts": {
-    "mtime": 1796040746.9385047,
-    "seen": 1796040768.6665292,
+    "mtime": 1796041224.9176478,
+    "seen": 1796041248.5255861,
     "ast_hash": "db77cfdc975de855e93da5a39af2a0a8",
     "semantic_hash": ""
   },
   "apps/desktop/src/main/daemon-process.ts": {
-    "mtime": 1796040760.638642,
-    "seen": 1796040768.6665292,
-    "ast_hash": "23b194d0ba46c4bd51a4aff81506fe90",
+    "mtime": 1796041224.918778,
+    "seen": 1796041248.5255861,
+    "ast_hash": "eb2bf452d576be6e272db12fb9134454",
     "semantic_hash": ""
   },
   "apps/desktop/src/main/main.ts": {
-    "mtime": 1796040746.1669834,
-    "seen": 1796040768.6665292,
+    "mtime": 1796041224.9198072,
+    "seen": 1796041248.5255861,
     "ast_hash": "954513b64636e3b78bd62989e87c79d3",
     "semantic_hash": ""
   },
@@ -324,8 +324,8 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/renderer/Toolbar.tsx": {
-    "mtime": 1796040746.1679819,
-    "seen": 1796040768.6665292,
+    "mtime": 1796041224.9220424,
+    "seen": 1796041248.5255861,
     "ast_hash": "1951f2b5f522d2c939527a90ef0395a1",
     "semantic_hash": ""
   },
@@ -828,8 +828,8 @@
     "semantic_hash": "d19a4ee6751b18eaa99f2610f01f05eb"
   },
   "packages/daemon/src/daemon.ts": {
-    "mtime": 1796040746.9764283,
-    "seen": 1796040768.6665292,
+    "mtime": 1796041224.9580367,
+    "seen": 1796041248.5255861,
     "ast_hash": "0eaad14aadbad49eadefa45d02685ea4",
     "semantic_hash": ""
   },
@@ -858,8 +858,8 @@
     "semantic_hash": "8de6568e5d027a085ce9ef4aa45ab794"
   },
   "packages/daemon/src/main.ts": {
-    "mtime": 1796040746.977428,
-    "seen": 1796040768.6665292,
+    "mtime": 1796041224.9600494,
+    "seen": 1796041248.5255861,
     "ast_hash": "d8de861fb4bd2477fd728fddb1a28d57",
     "semantic_hash": ""
   },
