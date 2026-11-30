@@ -155,6 +155,25 @@ function craftLog(line: string): void {
 }
 /** App sendo editado no lugar (H27): a janela dele está em cima do bloco. */
 let craftEditing: number | null = null;
+let craftDisplay: number | null = null;
+
+/**
+ * H40: conta ao ajudante em que monitor está o Regente; as janelas escondidas dos apps ficam
+ * coladas a ele (mesma escala). Mudou de monitor: as escondidas vão junto.
+ */
+async function craftAnchor(): Promise<void> {
+  if (process.platform !== 'win32' || !win || win.isDestroyed() || win.isMinimized()) return;
+  const b = win.getBounds();
+  const c = screen.dipToScreenPoint({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+  const display = screen.getDisplayMatching(b).id;
+  await craftWindows.anchor(c.x, c.y);
+  if (display === craftDisplay) return;
+  const first = craftDisplay === null;
+  craftDisplay = display;
+  if (first) return;
+  for (const h of craftWatched) if (h !== craftEditing) await craftWindows.park(h).catch(() => {});
+  craftLog(`Regente mudou de monitor (${display}): ${craftWatched.size} app(s) escondido(s) junto dele`);
+}
 /** Voltou ao Regente (clique fora do app, mover ou esconder a janela): o app sai de cima do bloco. */
 function endCraftEdit(): void {
   const hwnd = craftEditing;
@@ -461,6 +480,8 @@ function createWindow(): void {
   win.on('hide', () => android.setPaused(true));
   for (const ev of ['restore', 'show'] as const) win.on(ev as 'show', () => win && android.setPaused(win.isMinimized() || !win.isVisible()));
   win.on('closed', () => (win = null));
+  // H40: apps de criação escondidos junto ao monitor do Regente.
+  for (const ev of ['moved', 'show', 'restore', 'maximize', 'unmaximize'] as const) win.on(ev as 'show', () => void craftAnchor().catch(() => {}));
   void win.loadFile(join(OUT, 'renderer', 'index.html'));
 }
 
@@ -688,6 +709,7 @@ if (!app.requestSingleInstanceLock()) {
     // Apps de criação dentro do bloco (H27): esconder a janela do app, capturar e repassar a entrada.
     ipcMain.handle('regente:craft-attach', async (e, pid: unknown, w: unknown, h: unknown) => {
       if (!fromApp(e) || process.platform !== 'win32' || typeof pid !== 'number' || pid <= 0) return null;
+      await craftAnchor().catch(() => {});
       const r = await craftWindows.attach(pid, Number(w), Number(h));
       craftLog(`attach pid ${pid} ${w}x${h}: ${r ? `janela ${r.hwnd} ${JSON.stringify(r.info)}` : 'janela não encontrada'}`);
       if (!r) return null;
@@ -744,7 +766,7 @@ if (!app.requestSingleInstanceLock()) {
       const p = screen.dipToScreenRect(win, { x: Math.round(cb.x + r.x), y: Math.round(cb.y + r.y), width: Math.round(r.width), height: Math.round(r.height) });
       if (craftEditing && craftEditing !== hwnd) await craftWindows.park(craftEditing);
       craftEditing = hwnd;
-      await craftWindows.edit(hwnd, p.x, p.y, Number(win.getNativeWindowHandle().readBigUInt64LE()));
+      await craftWindows.edit(hwnd, p.x, p.y, p.width, p.height, Number(win.getNativeWindowHandle().readBigUInt64LE()));
       return true;
     });
     ipcMain.handle('regente:craft-park', async (e, hwnd: unknown) => {

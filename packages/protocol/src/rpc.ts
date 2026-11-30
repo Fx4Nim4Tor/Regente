@@ -376,12 +376,39 @@ export const METHODS = {
       created: z.record(z.string(), NodeId),
       notes: z.record(z.string(), NoteId),
       removed: z.array(NodeId),
+      /** H40: agentes que já existiam e ganharam papel novo. */
+      updated: z.array(NodeId).optional(),
       /** H39: ref → id do app de criação posto no canvas. */
       crafts: z.record(z.string(), CraftId).optional(),
       /** H39: refs dos apps que estão sendo instalados (entram no canvas ao terminar). */
       installing: z.array(z.string()).optional(),
       /** O que o humano mudou ou o motivo de não ter criado. */
       message: z.string().optional(),
+    }),
+  },
+  /**
+   * H40: tudo o que está no workspace do Mestre (agentes, notas, apps e ligações), para ele
+   * aproveitar o que existe antes de propor (os ids servem na proposta).
+   */
+  'team.show': {
+    params: z.strictObject({}),
+    result: z.strictObject({
+      agents: z.array(
+        z.strictObject({
+          id: NodeId,
+          name: z.string(),
+          preset: z.string(),
+          role: z.string().nullable(),
+          model: z.string().nullable(),
+          state: z.string(),
+          /** Criado por este Mestre (só esses podem ir em `remove`). */
+          mine: z.boolean(),
+          self: z.boolean(),
+        }),
+      ),
+      notes: z.array(z.strictObject({ id: NoteId, title: z.string() })),
+      crafts: z.array(z.strictObject({ id: CraftId, app: z.string() })),
+      connections: z.array(z.strictObject({ a: z.string(), b: z.string(), lead: z.string().nullable() })),
     }),
   },
   /** H32: páginas do cofre do workspace (só título e resumo; leia a que precisar). */

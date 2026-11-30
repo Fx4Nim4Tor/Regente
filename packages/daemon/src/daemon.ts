@@ -31,6 +31,7 @@ import {
   REGENTE_VERSION,
   TEAM_MAX_PER_MASTER,
   checkTeamSpec,
+  placeTeam,
   type Envelope,
   type TeamProposal,
   type TeamSpec,
@@ -41,6 +42,7 @@ import {
   type RpcResponse,
   type PortalCommand,
   type UiParamsOf,
+  type ResultOf,
   type UiPortal,
   type UiAttachment,
   type UiFolder,
@@ -293,7 +295,6 @@ const TRASH_ORDER = { portal: 0, folder: 1, note: 2, attachment: 3, node: 4, aut
 /** Lugar dos agentes criados pelo Mestre (o tamanho padrão de um agente no canvas). */
 const TEAM_NODE_W = 560;
 const TEAM_NODE_H = 360;
-const TEAM_GAP = 40;
 
 /**
  * H37: o terminal que instala a CLI do agente (aparece no bloco dele, com o andamento). No
@@ -761,6 +762,7 @@ export class Daemon {
         return androidGuide(this.#modelOf(node));
       },
       proposeTeam: (master, spec, timeoutMs) => this.proposeTeam(master.ref.node, spec, timeoutMs),
+      teamShow: (master) => this.teamShow(master.ref.node),
       vault: (ws) => this.vault(ws),
       onReplySummary: (corr, summary, by) => this.#conversationSummary(corr, summary, by),
       browserGuide: (node) => browserGuide(node ? this.#modelOf(node) : null),
@@ -1679,7 +1681,20 @@ export class Daemon {
     if (!master) return ['Mestre inexistente'];
     const removing = new Set(spec.remove);
     const names = [...this.#nodes.values()].filter((n) => n.ref.ws === master.ref.ws && !removing.has(n.ref.node)).map((n) => n.ref.name);
-    const problems = checkTeamSpec(spec, names);
+    // H40: o que já está no workspace pode entrar na proposta pelo id (ligar, atualizar).
+    const ws = master.ref.ws;
+    const existing = new Set<string>([
+      ...[...this.#nodes.values()].filter((n) => n.ref.ws === ws).map((n) => n.ref.node),
+      ...this.notes.all().filter((n) => n.ws === ws).map((n) => n.id),
+      ...this.crafts.of(ws).map((c) => c.id),
+    ]);
+    const problems = checkTeamSpec(spec, names, existing);
+    for (const u of spec.update) {
+      const n = this.#nodes.get(u.id);
+      if (!n || n.ref.ws !== ws) problems.push(`update: ${u.id} não é um agente deste workspace`);
+      else if (u.id === masterId) problems.push('update: o Mestre não muda o próprio papel por aqui');
+      else if (!u.role && !u.instructions) problems.push(`update: diga o novo role ou instructions de ${n.ref.name}`);
+    }
     for (const id of spec.remove) if (this.#creatorOf(id) !== masterId || !this.#nodes.has(id)) problems.push(`${id} não é um agente criado por você`);
     const mine = [...this.#nodes.keys()].filter((id) => this.#creatorOf(id) === masterId && !removing.has(id)).length;
     if (mine + spec.agents.length > TEAM_MAX_PER_MASTER) problems.push(`passaria de ${TEAM_MAX_PER_MASTER} agentes criados por você: tire alguns com "remove"`);
@@ -1713,20 +1728,20 @@ export class Daemon {
     const later: Array<{ app: CraftApp; rect: SavedRect; users: string[] }> = [];
     const idOf = (r: string): string => (r === 'self' ? master : (created[r] ?? notes[r] ?? r));
     const base = this.#layout.get(master) ?? { x: 0, y: 0, w: TEAM_NODE_W, h: TEAM_NODE_H };
-    const cols = Math.min(3, Math.max(1, spec.agents.length));
+    // H40: o que é novo nasce num lugar livre (sem cobrir o que já está no workspace).
+    const place = placeTeam(base, { agents: spec.agents.length, notes: spec.notes.length, crafts: spec.crafts.length }, this.#takenRects(p.ws, spec.remove));
     const rects: Array<{ node: string } & SavedRect> = [];
     try {
       spec.agents.forEach((a, i) => {
         const info = this.addFromPreset({ ws: p.ws, preset: a.preset, name: a.name, ...(a.model && { model: a.model }) }, null, { role: a.role, instructions: a.instructions });
         created[a.ref] = info.ref.node;
         this.#markCreated(info.ref.node, master);
-        rects.push({ node: info.ref.node, x: base.x + base.w + TEAM_GAP + (i % cols) * (TEAM_NODE_W + TEAM_GAP), y: base.y + Math.floor(i / cols) * (TEAM_NODE_H + TEAM_GAP), w: TEAM_NODE_W, h: TEAM_NODE_H });
+        rects.push({ node: info.ref.node, ...place.agents[i]! });
       });
-      const rows = Math.ceil(spec.agents.length / cols);
       spec.notes.forEach((n, i) => {
         const note = this.notes.add({ ws: p.ws, title: n.title, text: n.text, by: p.masterName });
         notes[n.ref] = note.id;
-        rects.push({ node: note.id, x: base.x + base.w + TEAM_GAP + i * (NOTE_W + TEAM_GAP), y: base.y + rows * (TEAM_NODE_H + TEAM_GAP), w: NOTE_W, h: NOTE_H });
+        rects.push({ node: note.id, ...place.notes[i]! });
       });
       for (const l of spec.connections) {
         this.connect(idOf(l.a), idOf(l.b));
@@ -1742,9 +1757,8 @@ export class Daemon {
       }
       for (const n of spec.notes) for (const c of n.connect) this.connect(notes[n.ref]!, idOf(c));
       // H39: apps de criação abaixo das notas, ligados a quem vai usar (sem ninguém: o Mestre).
-      const craftY = base.y + rows * (TEAM_NODE_H + TEAM_GAP) + (spec.notes.length ? NOTE_H + TEAM_GAP : 0);
       spec.crafts.forEach((c, i) => {
-        const rect = { x: base.x + base.w + TEAM_GAP + i * (CRAFT_W + TEAM_GAP), y: craftY, w: CRAFT_W, h: CRAFT_H };
+        const rect = place.crafts[i]!;
         const users = (c.connect.length ? c.connect : ['self']).map(idOf);
         if (this.crafts.installer.installed(c.app)) {
           const k = this.crafts.add({ ws: p.ws, app: c.app });
@@ -1765,7 +1779,86 @@ export class Daemon {
     }
     for (const id of spec.remove) await this.removeNode(id).catch(() => {});
     for (const l of later) this.#craftWhenInstalled(p.ws, l.app, l.rect, l.users);
-    return { created, notes, removed: [...spec.remove], ...(Object.keys(crafts).length && { crafts }), ...(installing.length && { installing }) };
+    const updated = spec.update.filter((u) => this.#updateRole(u.id, u.role, u.instructions)).map((u) => u.id);
+    return {
+      created,
+      notes,
+      removed: [...spec.remove],
+      ...(updated.length && { updated }),
+      ...(Object.keys(crafts).length && { crafts }),
+      ...(installing.length && { installing }),
+    };
+  }
+
+  /**
+   * H40: papel e instruções novos para um agente que já existe (o Mestre reaproveita em vez de
+   * recriar). Vai para o `papel.md` dele (lido ao iniciar; o Mestre manda a tarefa nova por ask).
+   */
+  #updateRole(id: string, role: string | undefined, instructions: string | undefined): boolean {
+    const info = this.#nodes.get(id);
+    if (!info) return false;
+    const newRole = role ?? info.role ?? this.#savedRole(id) ?? 'Agente';
+    const rules = agentRulesDir(this.skills.agentDir(id));
+    const file = join(rules, ROLE_FILE);
+    let body = instructions;
+    if (!body) {
+      try {
+        body = readFileSync(file, 'utf8').replace(/^# Seu papel neste workspace: .*\r?\n/m, '').trim();
+      } catch {
+        body = '';
+      }
+    }
+    try {
+      mkdirSync(rules, { recursive: true });
+      writeFileSync(file, roleText(newRole, body || newRole));
+    } catch (e) {
+      console.error(`regented: papel novo de ${info.ref.name}:`, e);
+      return false;
+    }
+    info.role = newRole;
+    for (const l of this.#nodeChangedListeners) l(info);
+    this.#scheduleSave();
+    return true;
+  }
+
+  /** H40: retângulos ocupados no workspace (menos o que vai sair), para a equipe nova não cobrir. */
+  #takenRects(ws: string, leaving: readonly string[]): SavedRect[] {
+    const out = new Set(leaving);
+    const ids = [
+      ...[...this.#nodes.values()].filter((n) => n.ref.ws === ws).map((n) => n.ref.node),
+      ...this.notes.all().filter((n) => n.ws === ws).map((n) => n.id),
+      ...this.crafts.of(ws).map((c) => c.id),
+      ...this.portals.of(ws).map((x) => x.id),
+      ...this.attachments.of(ws).map((x) => x.id),
+    ];
+    return ids.filter((id) => !out.has(id)).map((id) => this.#layout.get(id)).filter((r): r is SavedRect => !!r);
+  }
+
+  /** H40: o workspace do Mestre inteiro, para ele aproveitar o que existe (`regente team show`). */
+  teamShow(masterId: string): ResultOf<'team.show'> {
+    const master = this.#nodes.get(masterId);
+    if (!master) throw new Error('Mestre inexistente');
+    const ws = master.ref.ws;
+    const agents = [...this.#nodes.values()]
+      .filter((n) => n.ref.ws === ws)
+      .map((n) => ({
+        id: n.ref.node,
+        name: n.ref.name,
+        preset: n.preset,
+        role: n.role,
+        model: n.model ?? null,
+        state: n.runtime?.status.state ?? 'exited',
+        mine: this.#creatorOf(n.ref.node) === masterId,
+        self: n.ref.node === masterId,
+      }));
+    const notes = this.notes.all().filter((n) => n.ws === ws).map((n) => ({ id: n.id, title: n.title }));
+    const crafts = this.crafts.of(ws).map((c) => ({ id: c.id, app: c.app }));
+    const ids = new Set([...agents.map((a) => a.id), ...notes.map((n) => n.id), ...crafts.map((c) => c.id)]);
+    const connections = this.directory
+      .connections()
+      .filter(([a, b]) => ids.has(a) && ids.has(b))
+      .map(([a, b]) => ({ a, b, lead: this.linkLead(a, b) }));
+    return { agents, notes, crafts, connections };
   }
 
   /** H39: instala o app de criação e, ao terminar, põe no canvas ligado a quem vai usar. */

@@ -50,6 +50,10 @@ public static class RegWin {
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
   [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr h, uint f);
+  [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(POINT p, uint f);
+  [DllImport("user32.dll")] public static extern IntPtr MonitorFromRect(ref RECT r, uint f);
+  [DllImport("user32.dll")] public static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFO i);
+  [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int cb; public RECT rcMonitor, rcWork; public uint dwFlags; }
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static extern IntPtr SetWindowLongPtr(IntPtr h, int i, IntPtr v);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -128,20 +132,60 @@ public static class RegWin {
     Park(h);
   }
 
+  // H40: onde fica a janela do Regente (pixels de tela). A janela escondida fica fora das telas,
+  // mas colada ao monitor do Regente: o Windows dá a ela a escala (DPI) desse monitor. Sem isso,
+  // com dois monitores de escalas diferentes, o app mudava de tamanho ao ir para cima do bloco.
+  public static volatile bool HasAnchor;
+  public static int AX, AY;
+
+  // Lugar fora de todas as telas cujo monitor mais próximo é o do Regente.
+  public static void ParkPos(int w, int hh, out int x, out int y) {
+    int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77);
+    x = vx - w - 64; y = vy;
+    if (!HasAnchor) return;
+    POINT pt; pt.X = AX; pt.Y = AY;
+    IntPtr mon = MonitorFromPoint(pt, 2);
+    MONITORINFO mi = new MONITORINFO(); mi.cb = Marshal.SizeOf(typeof(MONITORINFO));
+    if (mon == IntPtr.Zero || !GetMonitorInfo(mon, ref mi)) return;
+    RECT m = mi.rcMonitor;
+    int[][] tries = new int[][] {
+      new int[] { m.L, m.T - hh - 64 },
+      new int[] { m.L, m.B + 64 },
+      new int[] { m.L - w - 64, m.T },
+      new int[] { m.R + 64, m.T },
+    };
+    foreach (int[] t in tries) {
+      RECT r; r.L = t[0]; r.T = t[1]; r.R = t[0] + w; r.B = t[1] + hh;
+      if (MonitorFromRect(ref r, 0) != IntPtr.Zero) continue;
+      if (MonitorFromRect(ref r, 2) != mon) continue;
+      x = t[0]; y = t[1];
+      return;
+    }
+  }
+
   public static void Park(IntPtr h) {
     // Sem dona fora da edição: a lista de janelas da captura ignora janelas com dona.
     SetWindowLongPtr(h, -8, IntPtr.Zero);
     RECT w; GetWindowRect(h, out w);
-    int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77);
-    SetWindowPos(h, IntPtr.Zero, vx - (w.R - w.L) - 64, vy, 0, 0, 0x0001 | 0x0004 | 0x0010);
+    int x, y; ParkPos(w.R - w.L, w.B - w.T, out x, out y);
+    SetWindowPos(h, IntPtr.Zero, x, y, 0, 0, 0x0001 | 0x0004 | 0x0010);
+  }
+
+  // H40: põe a janela exatamente no retângulo dado (pixels de tela), sem ativar.
+  public static void Place(IntPtr h, int x, int y, int w, int hh) {
+    RECT r; GetWindowRect(h, out r);
+    if (r.L == x && r.T == y && r.R - r.L == w && r.B - r.T == hh) return;
+    SetWindowPos(h, IntPtr.Zero, x, y, w, hh, 0x0004 | 0x0010);
   }
 
   // Editar no lugar: a janela vai para cima do bloco (pixels de tela) e recebe o teclado.
   // Dona = a janela do Regente: fica acima dela e some junto se ela for minimizada.
-  public static bool Edit(IntPtr h, int x, int y, IntPtr owner) {
+  // H40: também com o tamanho do bloco (w, hh > 0): o app não fica maior que ele.
+  public static bool Edit(IntPtr h, int x, int y, int w, int hh, IntPtr owner) {
     if (owner != IntPtr.Zero) SetWindowLongPtr(h, -8, owner);
     Catcher.Release(h);
-    SetWindowPos(h, IntPtr.Zero, x, y, 0, 0, 0x0001 | 0x0040);
+    if (w > 0 && hh > 0) SetWindowPos(h, IntPtr.Zero, x, y, w, hh, 0x0040);
+    else SetWindowPos(h, IntPtr.Zero, x, y, 0, 0, 0x0001 | 0x0040);
     IntPtr fg = GetForegroundWindow();
     uint pid;
     uint a = GetWindowThreadProcessId(fg, out pid), b = GetCurrentThreadId();
@@ -191,6 +235,11 @@ public static class Catcher {
   public delegate void WinEventProc(IntPtr hook, uint ev, IntPtr h, int obj, int child, uint thread, uint time);
   [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventProc f, uint pid, uint tid, uint flags);
   [DllImport("user32.dll")] static extern int GetMessage(out MSG m, IntPtr h, uint a, uint b);
+  [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr hook);
+  [DllImport("user32.dll")] static extern bool PostThreadMessage(uint tid, uint m, IntPtr w, IntPtr l);
+  const uint HOOK_ON = 0x8001, HOOK_OFF = 0x8002;
+  static IntPtr objHook = IntPtr.Zero;
+  static volatile uint hookTid;
   [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG m);
   [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref MSG m);
   [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr h; public uint m; public IntPtr w, l; public uint t; public int x, y; }
@@ -220,9 +269,11 @@ public static class Catcher {
         hookThread = new System.Threading.Thread(HookLoop);
         hookThread.IsBackground = true;
         hookThread.Start();
+      } else {
+        // H40: o gancho das janelas só fica ligado enquanto um app abre (ver FinishLoop).
+        hooked.Reset();
+        PostThreadMessage(hookTid, HOOK_ON, IntPtr.Zero, IntPtr.Zero);
       }
-      // Só responde com o gancho já instalado: o app pode abrir logo em seguida.
-      hooked.WaitOne(3000);
       // O app pode ter criado a janela (ainda invisível) antes deste aviso chegar.
       System.Threading.ThreadPool.QueueUserWorkItem(_ => RegWin.EnumWindows((h, l) => { if (!RegWin.IsWindowVisible(h)) { try { Touch(h, true); } catch { } } return true; }, IntPtr.Zero));
       if (finisher == null || !finisher.IsAlive) {
@@ -231,6 +282,9 @@ public static class Catcher {
         finisher.Start();
       }
     }
+    // Só responde com o gancho já instalado: o app pode abrir logo em seguida. (Fora da trava: o
+    // gancho pode estar esperando por ela.)
+    hooked.WaitOne(3000);
   }
 
   [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr p, out long c, out long e, out long k, out long u);
@@ -264,13 +318,29 @@ public static class Catcher {
   }
 
   // Avisos do Windows (criar, mostrar, mudar de lugar/estado) de qualquer janela; reage na hora.
+  // H40: esses avisos vêm de TODAS as janelas (até o mouse mexendo) e pesam no computador inteiro:
+  // ficam ligados só enquanto um app abre; o de "janela da frente" (raro) fica sempre.
   static void HookLoop() {
-    SetWinEventHook(0x8000, 0x800B, IntPtr.Zero, proc, 0, 0, 0x0000 | 0x0002);
+    hookTid = RegWin.GetCurrentThreadId();
     SetWinEventHook(0x0003, 0x0003, IntPtr.Zero, proc, 0, 0, 0x0000 | 0x0002);
+    objHook = SetWinEventHook(0x8000, 0x800B, IntPtr.Zero, proc, 0, 0, 0x0000 | 0x0002);
     hooked.Set();
     MSG m;
-    while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) { TranslateMessage(ref m); DispatchMessage(ref m); }
+    while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) {
+      if (m.h == IntPtr.Zero && m.m == HOOK_ON) {
+        if (objHook == IntPtr.Zero) objHook = SetWinEventHook(0x8000, 0x800B, IntPtr.Zero, proc, 0, 0, 0x0000 | 0x0002);
+        hooked.Set();
+        continue;
+      }
+      if (m.h == IntPtr.Zero && m.m == HOOK_OFF) {
+        if (objHook != IntPtr.Zero && !Armed) { UnhookWinEvent(objHook); objHook = IntPtr.Zero; }
+        continue;
+      }
+      TranslateMessage(ref m); DispatchMessage(ref m);
+    }
   }
+
+  public static bool Hooked { get { return objHook != IntPtr.Zero; } }
 
   static void OnEvent(IntPtr hook, uint ev, IntPtr h, int obj, int child, uint thread, uint time) {
     if (obj != 0 || child != 0 || h == IntPtr.Zero) return;
@@ -341,9 +411,8 @@ public static class Catcher {
     if (!vis) return;
     if (RegWin.IsZoomed(h) || RegWin.IsIconic(h)) ShowWindowAsync(h, 4);
     RegWin.RECT r; RegWin.GetWindowRect(h, out r);
-    int vx = RegWin.GetSystemMetrics(76), vy = RegWin.GetSystemMetrics(77);
-    int px = vx - (r.R - r.L) - 64;
-    if (r.L != px || r.T != vy) RegWin.SetWindowPos(h, IntPtr.Zero, px, vy, 0, 0, NOSIZE | NOZORDER | NOACTIVATE | ASYNC);
+    int px, py; RegWin.ParkPos(r.R - r.L, r.B - r.T, out px, out py);
+    if (r.L != px || r.T != py) RegWin.SetWindowPos(h, IntPtr.Zero, px, py, 0, 0, NOSIZE | NOZORDER | NOACTIVATE | ASYNC);
   }
 
   // A janela já está com o Regente (fora das telas ou editando): solta do vigia e desfaz o
@@ -374,7 +443,10 @@ public static class Catcher {
         }
         foreach (var k in gone) held.Remove(k);
         foreach (var k in ready) { held.Remove(k); done.Add(k); }
-        if (held.Count == 0 && !Armed && ready.Count == 0) return;
+        if (held.Count == 0 && !Armed && ready.Count == 0) {
+          PostThreadMessage(hookTid, HOOK_OFF, IntPtr.Zero, IntPtr.Zero);
+          return;
+        }
       }
       foreach (var k in ready) {
         IntPtr h = new IntPtr(k);
@@ -401,7 +473,10 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'hide' { [RegWin]::Hide($h, [int]$a[2], [int]$a[3]); [Console]::Out.WriteLine([RegWin]::Info($h)) }
       'park' { [RegWin]::Park($h); [RegWin]::Guard($h) | Out-Null; [Console]::Out.WriteLine('{"ok":true}') }
       'guard' { $f = [RegWin]::Guard($h); [Console]::Out.WriteLine("{""fixed"":$($f.ToString().ToLower())}") }
-      'edit' { $ok = [RegWin]::Edit($h, [int]$a[2], [int]$a[3], [IntPtr][long]$a[4]); [Console]::Out.WriteLine("{""ok"":$($ok.ToString().ToLower())}") }
+      'edit' { $ok = [RegWin]::Edit($h, [int]$a[2], [int]$a[3], [int]$a[4], [int]$a[5], [IntPtr][long]$a[6]); [Console]::Out.WriteLine("{""ok"":$($ok.ToString().ToLower())}") }
+      'place' { [RegWin]::Place($h, [int]$a[2], [int]$a[3], [int]$a[4], [int]$a[5]); [Console]::Out.WriteLine([RegWin]::Info($h)) }
+      'anchor' { [RegWin]::AX = [int]$a[1]; [RegWin]::AY = [int]$a[2]; [RegWin]::HasAnchor = $true; [Console]::Out.WriteLine('{"ok":true}') }
+      'hooked' { [Console]::Out.WriteLine("{""hooked"":$([Catcher]::Hooked.ToString().ToLower())}") }
       'size' { [RegWin]::Size($h, [int]$a[2], [int]$a[3]); [Console]::Out.WriteLine([RegWin]::Info($h)) }
       'arm' { [Catcher]::Arm($line.Substring(4, $line.LastIndexOf(' ') - 4), [int]$a[-1]); [Console]::Out.WriteLine('{"ok":true}') }
       'tick' {
@@ -526,9 +601,31 @@ export class CraftWindows {
     return (await this.#ask(`info ${Math.trunc(hwnd)}`))['alive'] === true;
   }
 
-  /** Editar no lugar: a janela do app em cima do bloco (canto em pixels de tela), com o teclado. */
-  async edit(hwnd: number, x: number, y: number, owner: number): Promise<boolean> {
-    return (await this.#ask(`edit ${Math.trunc(hwnd)} ${Math.round(x)} ${Math.round(y)} ${Math.trunc(owner)}`))['ok'] === true;
+  /**
+   * Editar no lugar: a janela do app em cima do bloco (retângulo em pixels de tela), com o teclado.
+   * H40: com o tamanho do bloco, reaplicado logo depois (o app pode se redimensionar sozinho ao
+   * mudar de monitor).
+   */
+  async edit(hwnd: number, x: number, y: number, w: number, h: number, owner: number): Promise<boolean> {
+    const rect = `${Math.round(x)} ${Math.round(y)} ${Math.round(w)} ${Math.round(h)}`;
+    const ok = (await this.#ask(`edit ${Math.trunc(hwnd)} ${rect} ${Math.trunc(owner)}`))['ok'] === true;
+    for (const ms of [150, 600]) setTimeout(() => void this.#ask(`place ${Math.trunc(hwnd)} ${rect}`).catch(() => {}), ms);
+    return ok;
+  }
+
+  /** Põe a janela num retângulo de tela (pixels), sem ativar. */
+  async place(hwnd: number, x: number, y: number, w: number, h: number): Promise<CraftWindowInfo> {
+    return (await this.#ask(`place ${Math.trunc(hwnd)} ${Math.round(x)} ${Math.round(y)} ${Math.round(w)} ${Math.round(h)}`)) as unknown as CraftWindowInfo;
+  }
+
+  /** H40: onde está a janela do Regente (pixels de tela): as escondidas ficam junto ao monitor dela. */
+  async anchor(x: number, y: number): Promise<void> {
+    await this.#ask(`anchor ${Math.round(x)} ${Math.round(y)}`);
+  }
+
+  /** Testes: o gancho das janelas (pesado) está ligado? */
+  async hooked(): Promise<boolean> {
+    return (await this.#ask('hooked'))['hooked'] === true;
   }
 
   /** Confere e corrige o estilo escondido (o app às vezes recoloca o dele); true se corrigiu. */

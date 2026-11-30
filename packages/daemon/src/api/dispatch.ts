@@ -106,6 +106,8 @@ export interface ApiContext {
   browserIntro?(node: string): string | null;
   /** H32: o Mestre propõe uma equipe; espera a decisão do humano. */
   proposeTeam?(master: NodeInfo, spec: TeamSpec, timeoutMs: number): Promise<TeamResult>;
+  /** H40: o workspace do Mestre inteiro (para aproveitar o que existe). */
+  teamShow?(master: NodeInfo): ResultOf<'team.show'>;
   /** H32: o cofre de um workspace. */
   vault?(ws: string): VaultStore;
   /** H32: resumo de conversa mandado junto com a resposta (vai para o cofre). */
@@ -121,6 +123,7 @@ const REQUIRES: Partial<Record<MethodName, Capability>> = {
   'portal.do': 'portal.use',
   'craft.open': 'portal.use',
   'team.propose': 'team',
+  'team.show': 'team',
   'vault.list': 'vault',
   'vault.read': 'vault',
   'vault.write': 'vault',
@@ -128,7 +131,7 @@ const REQUIRES: Partial<Record<MethodName, Capability>> = {
 };
 
 /** Métodos que só fazem sentido para um nó (o humano não tem terminal nem hooks). */
-const NODE_ONLY = new Set<MethodName>(['reply', 'hook', 'status.set', 'team.propose', 'vault.list', 'vault.read', 'vault.write', 'vault.search']);
+const NODE_ONLY = new Set<MethodName>(['reply', 'hook', 'status.set', 'team.propose', 'team.show', 'vault.list', 'vault.read', 'vault.write', 'vault.search']);
 
 class RpcFailure extends Error {
   readonly code: RpcErrorCode;
@@ -377,6 +380,11 @@ const HANDLERS: { [M in MethodName]: Handler<M> } = {
       if (e instanceof TeamError) throw new RpcFailure(e.reason === 'invalid' ? RpcErrorCode.INVALID_PARAMS : RpcErrorCode.REJECTED, e.message);
       throw e;
     }
+  },
+
+  'team.show': (ctx, c) => {
+    if (!ctx.teamShow) throw new RpcFailure(RpcErrorCode.REJECTED, 'este Regente não monta equipes');
+    return ctx.teamShow(c.info!);
   },
 
   // Cofre (H32): o do workspace de quem pergunta.

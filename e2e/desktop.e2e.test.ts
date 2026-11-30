@@ -2329,6 +2329,31 @@ ${String(e)}`);
     // Ninguém manda no Dev: o Mestre manda (a seta).
     await expect.poll(() => page.locator('.react-flow__edge.link.lead').count()).toBe(1);
 
+    // H40: aproveitar o que existe: o Dev (já no canvas) ganha papel novo e uma nota nova ligada a
+    // ele; a prévia mostra o Dev no lugar dele, tracejado, como "papel novo". Nada é recriado.
+    const devId = (await page.locator('.term-box[data-name="Dev"]').getAttribute('data-node'))!;
+    expect(devId).toMatch(/^n_/);
+    const reuse = await propose('aproveitar.json', {
+      summary: 'Aproveitar o Dev',
+      update: [{ id: devId, role: 'Revisor', instructions: 'Revise a parte A.' }],
+      notes: [{ ref: 'n1', title: 'Plano B', text: '- revisar', connect: [devId] }],
+    });
+    const existing = reuse.locator('.team-canvas .team-pv-existing');
+    await expect.poll(() => existing.count()).toBe(1);
+    expect(await existing.locator('.panel-name').innerText()).toBe('Dev');
+    expect(await existing.innerText()).toContain('papel novo');
+    expect(await reuse.locator('[data-update]').innerText()).toContain('Revisor');
+    await shot(page, 'h40-aproveitar');
+    await reuse.locator('#team-create').click();
+    await reuse.waitFor({ state: 'detached' });
+    // O terminal quebra a linha no meio do id: compara sem espaços.
+    await expect.poll(async () => (await out()).replace(/\s+/g, ''), { timeout: 20_000 }).toContain(`updatedrole:${devId}`).catch(async (e: unknown) => {
+      throw new Error(`${await out()}
+${String(e)}`);
+    });
+    await page.locator('.note', { hasText: 'Plano B' }).waitFor();
+    expect(await page.locator('.term-box[data-name="Dev"]').count()).toBe(1);
+
     // 2. Cancelar: nada é criado e o Mestre fica sabendo.
     const again = await propose('outra.json', { summary: 'Mais um', agents: [{ ref: 'a1', name: 'Outro', preset: 'shell', role: 'r', instructions: 'i' }] });
     await again.locator('#team-cancel').click();

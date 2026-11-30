@@ -4173,6 +4173,25 @@ button.danger-solid:hover:not(:disabled) {
   font-size: 22px;
 }
 
+.team-pv-existing {
+  outline: 2px dashed var(--muted);
+  outline-offset: 4px;
+}
+
+.team-pv-updating {
+  outline-color: var(--link-lead);
+}
+
+.team-pv-removing {
+  opacity: 0.45;
+  outline: 2px dashed #d64545;
+  outline-offset: 4px;
+}
+
+.team-removing h4 {
+  color: #d64545;
+}
+
 .team-pv-craft-body img {
   width: 120px;
   height: 120px;

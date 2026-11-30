@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { Background, BackgroundVariant, ConnectionMode, MarkerType, ReactFlow, ReactFlowProvider, type Edge, type Node, type NodeProps } from '@xyflow/react';
-import { pruneTeamSpec, type TeamProposal as Proposal, type TeamSpec } from '@regente/protocol';
+import { isExistingRef, placeTeam, pruneTeamSpec, type TeamProposal as Proposal, type TeamRect, type TeamSpec, type UiConnection, type UiCraft, type UiLayout, type UiNode, type UiNote } from '@regente/protocol';
 import { craftIcon } from './CraftNode.tsx';
 import { ConnHandles, FloatingEdge } from './Links.tsx';
 import { session, useSession } from './session.ts';
@@ -23,15 +23,29 @@ const NOTE_H = 240;
 const CRAFT_W = 1282;
 const CRAFT_H = 756;
 
+/** H40: o que já está no canvas (mostrado onde está), o que sai e o que ganha papel novo. */
+type Mark = { existing?: boolean; removing?: boolean; updating?: boolean };
 type PreviewData =
-  | { kind: 'agent'; name: string; preset: string; model?: string | undefined; role: string; text: string; master?: boolean }
-  | { kind: 'note'; title: string; text: string }
-  | { kind: 'craft'; app: string; installed: boolean };
+  | ({ kind: 'agent'; name: string; preset: string; model?: string | undefined; role: string; text: string; master?: boolean } & Mark)
+  | ({ kind: 'note'; title: string; text: string } & Mark)
+  | ({ kind: 'craft'; app: string; installed: boolean } & Mark);
+
+/** O que a janela sabe do canvas de agora (para desenhar o que a proposta aproveita). */
+export interface CanvasNow {
+  layout: UiLayout | null;
+  nodes: readonly UiNode[];
+  notes: readonly UiNote[];
+  crafts: readonly UiCraft[];
+  connections?: readonly UiConnection[];
+}
+
+const markClass = (d: Mark) => `${d.existing ? ' team-pv-existing' : ''}${d.removing ? ' team-pv-removing' : ''}${d.updating ? ' team-pv-updating' : ''}`;
+const markLabel = (d: Mark) => (d.removing ? 'sai da equipe' : d.updating ? 'papel novo' : d.existing ? 'já no canvas' : 'novo');
 
 function PreviewNode({ data }: NodeProps<Node<PreviewData>>) {
   if (data.kind === 'note') {
     return (
-      <div className="note team-pv-note">
+      <div className={`note team-pv-note${markClass(data)}`}>
         <ConnHandles hint="" />
         <div className="note-head">
           <span className="note-title">{data.title}</span>
@@ -42,7 +56,7 @@ function PreviewNode({ data }: NodeProps<Node<PreviewData>>) {
   }
   if (data.kind === 'craft') {
     return (
-      <div className="craft team-pv-craft">
+      <div className={`craft team-pv-craft${markClass(data)}`}>
         <ConnHandles hint="" />
         <div className="craft-head">
           <img className="craft-head-icon" src={craftIcon(data.app as 'filmcraft')} alt="" draggable={false} />
@@ -50,13 +64,13 @@ function PreviewNode({ data }: NodeProps<Node<PreviewData>>) {
         </div>
         <div className="team-pv-craft-body">
           <img src={craftIcon(data.app as 'filmcraft')} alt="" draggable={false} />
-          <span>{data.installed ? 'abre aqui dentro do canvas' : 'será instalado ao aprovar'}</span>
+          <span>{data.existing ? 'já no canvas' : data.installed ? 'abre aqui dentro do canvas' : 'será instalado ao aprovar'}</span>
         </div>
       </div>
     );
   }
   return (
-    <div className={`panel team-pv-agent${data.master ? ' master' : ''}`} data-state={data.master ? 'idle' : 'starting'}>
+    <div className={`panel team-pv-agent${data.master ? ' master' : ''}${markClass(data)}`} data-state={data.master ? 'idle' : 'starting'}>
       <ConnHandles hint="" sideY={17} />
       <div className="panel-head">
         <span className="dot" />
@@ -68,7 +82,7 @@ function PreviewNode({ data }: NodeProps<Node<PreviewData>>) {
         {data.text && <div className="team-pv-text">{data.text}</div>}
       </div>
       <div className="panel-foot">
-        <span className="panel-cwd">{data.master ? 'coordena a equipe' : 'novo'}</span>
+        <span className="panel-cwd">{data.master ? 'coordena a equipe' : markLabel(data)}</span>
       </div>
     </div>
   );
@@ -78,28 +92,64 @@ const nodeTypes = { preview: PreviewNode };
 const edgeTypes = { floating: FloatingEdge };
 
 /** Os blocos e as ligações da proposta, nas posições em que o daemon vai criá-los. */
-export function previewGraph(p: Proposal, spec: TeamSpec, installed: ReadonlySet<string>): { nodes: Node<PreviewData>[]; edges: Edge[] } {
+export function previewGraph(p: Proposal, spec: TeamSpec, installed: ReadonlySet<string>, now?: CanvasNow): { nodes: Node<PreviewData>[]; edges: Edge[] } {
   const nodes: Node<PreviewData>[] = [];
   const at = (id: string, x: number, y: number, w: number, h: number, data: PreviewData) =>
     nodes.push({ id, type: 'preview', position: { x, y }, width: w, height: h, style: { width: w, height: h }, data, draggable: false, selectable: false });
   at('self', 0, 0, AGENT_W, AGENT_H, { kind: 'agent', name: p.masterName, preset: 'claude-code', role: 'Mestre', text: '', master: true });
-  const x0 = AGENT_W + GAP;
-  const cols = Math.min(3, Math.max(1, spec.agents.length));
-  spec.agents.forEach((a, i) =>
-    at(a.ref, x0 + (i % cols) * (AGENT_W + GAP), Math.floor(i / cols) * (AGENT_H + GAP), AGENT_W, AGENT_H, {
-      kind: 'agent',
-      name: a.name,
-      preset: a.preset,
-      model: a.model,
-      role: a.role,
-      text: a.instructions,
-    }),
-  );
-  const rows = Math.ceil(spec.agents.length / cols);
-  const noteY = rows * (AGENT_H + GAP);
-  spec.notes.forEach((n, i) => at(n.ref, x0 + i * (NOTE_W + GAP), noteY, NOTE_W, NOTE_H, { kind: 'note', title: n.title, text: n.text }));
-  const craftY = noteY + (spec.notes.length ? NOTE_H + GAP : 0);
-  spec.crafts.forEach((c, i) => at(c.ref, x0 + i * (CRAFT_W + GAP), craftY, CRAFT_W, CRAFT_H, { kind: 'craft', app: c.app, installed: installed.has(c.app) }));
+
+  // H40: o que já existe e a proposta usa (liga, atualiza, tira), no lugar dele em relação ao Mestre.
+  const used = new Set<string>([...spec.remove, ...spec.update.map((u) => u.id)]);
+  for (const l of spec.connections) for (const r of [l.a, l.b]) if (isExistingRef(r)) used.add(r);
+  for (const n of spec.notes) for (const r of n.connect) if (isExistingRef(r)) used.add(r);
+  for (const c of spec.crafts) for (const r of c.connect) if (isExistingRef(r)) used.add(r);
+  used.delete(p.master);
+  const base = now?.layout?.nodes[p.master];
+  let spare = 0;
+  for (const id of used) {
+    const rect = now?.layout?.nodes[id];
+    const where = rect && base ? { x: rect.x - base.x, y: rect.y - base.y, w: rect.w, h: rect.h } : null;
+    const mark: Mark = { existing: true, removing: spec.remove.includes(id), updating: spec.update.some((u) => u.id === id) };
+    const place = (w: number, h: number) => where ?? { x: -(w + GAP), y: spare++ * (AGENT_H + GAP), w, h };
+    const agent = now?.nodes.find((n) => n.id === id);
+    if (agent) {
+      const u = spec.update.find((x) => x.id === id);
+      const r = place(AGENT_W, AGENT_H);
+      at(id, r.x, r.y, r.w, r.h, { kind: 'agent', name: agent.name, preset: agent.preset, role: u?.role ?? agent.role ?? '', text: u?.instructions ?? '', ...mark });
+      continue;
+    }
+    const note = now?.notes.find((n) => n.id === id);
+    if (note) {
+      const r = place(NOTE_W, NOTE_H);
+      at(id, r.x, r.y, r.w, r.h, { kind: 'note', title: note.title, text: note.text, ...mark });
+      continue;
+    }
+    const craft = now?.crafts.find((c) => c.id === id);
+    if (craft) {
+      const r = place(CRAFT_W, CRAFT_H);
+      at(id, r.x, r.y, r.w, r.h, { kind: 'craft', app: craft.app, installed: true, ...mark });
+    }
+  }
+  const shownIds = new Set(nodes.map((n) => n.id));
+  // O mesmo lugar que o daemon vai usar (placeTeam): livre, sem cobrir o que já está no canvas.
+  const origin = base ?? { x: 0, y: 0, w: AGENT_W, h: AGENT_H };
+  const leaving = new Set(spec.remove);
+  const inWs = [...(now?.nodes ?? []).filter((n) => n.ws === p.ws).map((n) => n.id), ...(now?.notes ?? []).filter((n) => n.ws === p.ws).map((n) => n.id), ...(now?.crafts ?? []).filter((c) => c.ws === p.ws).map((c) => c.id)];
+  const taken = inWs.filter((id) => !leaving.has(id)).map((id) => now?.layout?.nodes[id]).filter((r): r is NonNullable<typeof r> => !!r);
+  const place = placeTeam({ ...origin, w: origin.w, h: origin.h }, { agents: spec.agents.length, notes: spec.notes.length, crafts: spec.crafts.length }, taken);
+  const rel = (r: TeamRect) => ({ x: r.x - origin.x, y: r.y - origin.y, w: r.w, h: r.h });
+  spec.agents.forEach((a, i) => {
+    const r = rel(place.agents[i]!);
+    at(a.ref, r.x, r.y, r.w, r.h, { kind: 'agent', name: a.name, preset: a.preset, model: a.model, role: a.role, text: a.instructions });
+  });
+  spec.notes.forEach((n, i) => {
+    const r = rel(place.notes[i]!);
+    at(n.ref, r.x, r.y, r.w, r.h, { kind: 'note', title: n.title, text: n.text });
+  });
+  spec.crafts.forEach((c, i) => {
+    const r = rel(place.crafts[i]!);
+    at(c.ref, r.x, r.y, r.w, r.h, { kind: 'craft', app: c.app, installed: installed.has(c.app) });
+  });
 
   const edges: Edge[] = [];
   const link = (a: string, b: string, lead: string | null) => {
@@ -115,15 +165,23 @@ export function previewGraph(p: Proposal, spec: TeamSpec, installed: ReadonlySet
       ...(lead && { markerEnd: { type: MarkerType.ArrowClosed, width: 18, height: 18, color: 'var(--link-lead)' } }),
     });
   };
-  for (const l of spec.connections) link(l.a, l.b, l.lead);
+  const ok = (r: string) => r === 'self' || shownIds.has(r) || spec.agents.some((a) => a.ref === r) || spec.notes.some((n) => n.ref === r) || spec.crafts.some((c) => c.ref === r);
+  for (const l of spec.connections) if (ok(l.a) && ok(l.b)) link(l.a, l.b, l.lead);
+  // Ligações que já existem entre o que aparece (o Mestre é "self" aqui).
+  const here = (id: string) => (id === p.master ? 'self' : id);
+  for (const c of now?.connections ?? []) {
+    const [a, b] = [here(c.a), here(c.b)];
+    if (!shownIds.has(a) || !shownIds.has(b) || edges.some((e) => e.id === `${a}|${b}` || e.id === `${b}|${a}`)) continue;
+    link(a, b, c.lead ? here(c.lead) : null);
+  }
   // Quem ninguém lidera e não está ligado ao Mestre fica sob o Mestre (como o daemon faz).
   for (const a of spec.agents) {
     const follows = spec.connections.some((l) => (l.a === a.ref || l.b === a.ref) && l.lead !== null && l.lead !== a.ref);
     const withMaster = spec.connections.some((l) => (l.a === 'self' && l.b === a.ref) || (l.b === 'self' && l.a === a.ref));
     if (!follows && !withMaster) link('self', a.ref, 'self');
   }
-  for (const n of spec.notes) for (const c of n.connect) link(n.ref, c, null);
-  for (const c of spec.crafts) for (const u of c.connect.length ? c.connect : ['self']) link(c.ref, u, null);
+  for (const n of spec.notes) for (const c of n.connect) if (ok(c)) link(n.ref, c, null);
+  for (const c of spec.crafts) for (const u of c.connect.length ? c.connect : ['self']) if (ok(u)) link(c.ref, u, null);
   return { nodes, edges };
 }
 
@@ -135,7 +193,7 @@ export function TeamProposalDialog() {
 }
 
 function ProposalCard({ p }: { p: Proposal }) {
-  const { craftCatalog } = useSession('craftCatalog');
+  const { craftCatalog, layout, nodes: canvasNodes, notes: canvasNotes, crafts: canvasCrafts, connections: canvasLinks } = useSession('craftCatalog', 'layout', 'nodes', 'notes', 'crafts', 'connections');
   const [drop, setDrop] = useState<Set<string>>(new Set());
   const [names, setNames] = useState<Record<string, string>>({});
   const [open, setOpen] = useState<string | null>(null);
@@ -154,8 +212,10 @@ function ProposalCard({ p }: { p: Proposal }) {
     return out;
   }, [spec, drop, names]);
   const installed = useMemo(() => new Set(craftCatalog.filter((c) => c.installed).map((c) => c.app as string)), [craftCatalog]);
-  const graph = useMemo(() => previewGraph(p, shown, installed), [p, shown, installed]);
-  const kept = shown.agents.length + shown.notes.length + shown.crafts.length;
+  const now = useMemo<CanvasNow>(() => ({ layout, nodes: canvasNodes, notes: canvasNotes, crafts: canvasCrafts, connections: canvasLinks }), [layout, canvasNodes, canvasNotes, canvasCrafts, canvasLinks]);
+  const graph = useMemo(() => previewGraph(p, shown, installed, now), [p, shown, installed, now]);
+  const kept = shown.agents.length + shown.notes.length + shown.crafts.length + shown.update.length + shown.connections.length;
+  const nameOf = (id: string) => canvasNodes.find((n) => n.id === id)?.name ?? id;
 
   const decide = async (decision: 'approved' | 'rejected') => {
     if (busy) return;
@@ -269,15 +329,42 @@ function ProposalCard({ p }: { p: Proposal }) {
               </section>
             )}
 
-            <p className="team-hint">A seta sai de quem manda. Quem ninguém lidera fica sob {p.masterName}.</p>
-            {spec.remove.length > 0 && <p className="team-hint">Sai da equipe: {spec.remove.length} agente(s) que o Mestre criou antes.</p>}
+            {spec.update.length > 0 && (
+              <section className="team-section">
+                <h4>Aproveitados (papel novo)</h4>
+                {spec.update.map((u) => (
+                  <label key={u.id} className={`team-note${drop.has(`update:${u.id}`) ? ' off' : ''}`} data-update={u.id}>
+                    <input type="checkbox" checked={!drop.has(`update:${u.id}`)} onChange={() => toggle(`update:${u.id}`)} />
+                    <span>
+                      {nameOf(u.id)}
+                      {u.role && <span className="team-hint"> → {u.role}</span>}
+                    </span>
+                  </label>
+                ))}
+              </section>
+            )}
+
+            {spec.remove.length > 0 && (
+              <section className="team-section team-removing">
+                <h4>Saem do canvas</h4>
+                {spec.remove.map((id) => (
+                  <label key={id} className={`team-note${drop.has(id) ? ' off' : ''}`} data-remove={id} title="Desmarque para manter este agente">
+                    <input type="checkbox" checked={!drop.has(id)} onChange={() => toggle(id)} />
+                    <span>{nameOf(id)}</span>
+                  </label>
+                ))}
+                <p className="team-hint">Desmarque para manter.</p>
+              </section>
+            )}
+
+            <p className="team-hint">A seta sai de quem manda. Quem ninguém lidera fica sob {p.masterName}. Contorno tracejado: já está no canvas.</p>
           </div>
 
           <div className="row end">
             <button type="button" id="team-cancel" disabled={busy} onClick={() => void decide('rejected')}>
               Cancelar
             </button>
-            <button type="button" id="team-create" className="primary" disabled={busy || (kept === 0 && spec.remove.length === 0)} onClick={() => void decide('approved')}>
+            <button type="button" id="team-create" className="primary" disabled={busy || (kept === 0 && shown.remove.length === 0)} onClick={() => void decide('approved')}>
               {busy ? 'Criando…' : 'Criar equipe'}
             </button>
           </div>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TEAM_MAX_AGENTS, TeamSpec, checkTeamSpec, pruneTeamSpec } from './team.ts';
+import { TEAM_MAX_AGENTS, TeamSpec, checkTeamSpec, placeTeam, pruneTeamSpec } from './team.ts';
 
 const base = {
   summary: 'Migrar o site',
@@ -70,5 +70,38 @@ describe('proposta de equipe do Mestre (H32)', () => {
     expect(TeamSpec.safeParse({ ...base, crafts: [{ ref: 'c1', app: 'blender' }] }).success).toBe(false);
     expect(TeamSpec.safeParse({ ...base, crafts: [{ ref: 'x1', app: 'filmcraft' }] }).success).toBe(false);
     expect(checkTeamSpec(TeamSpec.parse({ summary: 's', crafts: [{ ref: 'c1', app: 'photocraft' }] }))).toEqual([]);
+  });
+
+  it('H40: aproveita o que existe: ids do canvas nas ligações, papel novo, e tirar uma remoção mantém o agente', () => {
+    const dev = 'n_01M8P8PHDYABFZYXD8VW4F595V';
+    const nota = 'o_01M8P8PHDYABFZYXD8VW4F595V';
+    const spec = TeamSpec.parse({
+      summary: 'Reaproveitar',
+      connections: [{ a: 'self', b: dev, lead: 'self' }, { a: nota, b: dev }],
+      update: [{ id: dev, role: 'Revisor' }],
+      remove: ['n_01M8P8PHDYABFZYXD8VW4F5960'],
+    });
+    expect(checkTeamSpec(spec)).toEqual([]);
+    // Com a lista do workspace: o que não existe é apontado.
+    expect(checkTeamSpec(spec, [], new Set([dev]))).toEqual([`ligação com ref desconhecida: ${nota}`]);
+    // Nota não manda.
+    expect(checkTeamSpec(TeamSpec.parse({ summary: 's', connections: [{ a: nota, b: dev, lead: nota }] }))).toContain(`só agente manda: ${nota} é nota ou app`);
+    const kept = pruneTeamSpec(spec, new Set(['n_01M8P8PHDYABFZYXD8VW4F5960', `update:${dev}`]));
+    expect(kept.remove).toEqual([]);
+    expect(kept.update).toEqual([]);
+    expect(kept.connections).toHaveLength(2);
+  });
+
+  it('H40: o que é novo nasce num lugar livre; com o lugar ocupado, desce para baixo de tudo', () => {
+    const master = { x: 0, y: 0, w: 560, h: 360 };
+    const free = placeTeam(master, { agents: 2, notes: 1, crafts: 0 });
+    expect(free.agents[0]).toEqual({ x: 600, y: 0, w: 560, h: 360 });
+    expect(free.notes[0]!.y).toBe(400);
+    // Um agente que já está à direita do Mestre: o grupo novo desce.
+    const busy = placeTeam(master, { agents: 1, notes: 1, crafts: 0 }, [master, { x: 600, y: 0, w: 560, h: 360 }]);
+    expect(busy.agents[0]!.y).toBe(400);
+    expect(busy.notes[0]!.y).toBe(800);
+    // Algo longe não atrapalha.
+    expect(placeTeam(master, { agents: 1, notes: 0, crafts: 0 }, [{ x: 5000, y: 0, w: 100, h: 100 }]).agents[0]!.y).toBe(0);
   });
 });

@@ -140,6 +140,52 @@ describe('Mestre que monta a equipe (H32)', () => {
     expect(d.layout().nodes[photo.id]!.x).toBeGreaterThan(d.layout().nodes[film.id]!.x);
   });
 
+  it('H40: o Mestre vê o workspace inteiro e aproveita o que existe (liga e dá papel novo) sem recriar', async () => {
+    root = mkdtempSync(join(tmpdir(), 'regente-team-'));
+    const { d, shown } = await open();
+    const m = d.addFromPreset({ ws, preset: 'mestre', name: 'Mestre', cwd: root });
+    // Um agente e uma nota que o humano já tinha posto (não ligados ao Mestre).
+    const designer = d.addFromPreset({ ws, preset: 'claude-code', name: 'Designer', cwd: root });
+    const nota = d.notes.add({ ws, title: 'Ideias', text: 'x', by: 'Você' });
+    const seen = d.teamShow(m.ref.node);
+    expect(seen.agents.map((a) => [a.name, a.self, a.mine])).toEqual([
+      ['Mestre', true, false],
+      ['Designer', false, false],
+    ]);
+    expect(seen.notes).toEqual([{ id: nota.id, title: 'Ideias' }]);
+
+    // Um id que não está no workspace é recusado na hora.
+    await expect(d.proposeTeam(m.ref.node, TeamSpec.parse({ summary: 's', connections: [{ a: 'self', b: 'n_01M8P8PHDYABFZYXD8VW4F595V' }] }), 5000)).rejects.toThrow(/desconhecida/);
+
+    const result = d.proposeTeam(
+      m.ref.node,
+      TeamSpec.parse({
+        summary: 'Aproveitar o Designer',
+        agents: [{ ref: 'a1', name: 'Dev', role: 'Implementa', instructions: 'Faça.' }],
+        connections: [
+          { a: 'self', b: designer.ref.node, lead: 'self' },
+          { a: designer.ref.node, b: 'a1', lead: designer.ref.node },
+        ],
+        notes: [],
+        update: [{ id: designer.ref.node, role: 'Líder de design', instructions: 'Coordene o Dev nas telas.' }],
+      }),
+      5000,
+    );
+    await tick();
+    await d.team.decide(shown[0]!.req, 'approved');
+    const r = await result;
+    expect(r.updated).toEqual([designer.ref.node]);
+    expect(d.nodes().length).toBe(3);
+    expect(d.nodes().find((n) => n.ref.node === designer.ref.node)!.role).toBe('Líder de design');
+    const papel = readFileSync(join(root, 'agents', designer.ref.node, '.claude', 'rules', 'papel.md'), 'utf8');
+    expect(papel).toContain('# Seu papel neste workspace: Líder de design');
+    expect(papel).toContain('Coordene o Dev nas telas.');
+    expect(d.linkLead(m.ref.node, designer.ref.node)).toBe(m.ref.node);
+    expect(d.linkLead(designer.ref.node, r.created['a1']!)).toBe(designer.ref.node);
+    // O Dev é liderado pelo Designer: não fica também sob o Mestre.
+    expect(d.directory.connected(m.ref.node, r.created['a1']!)).toBe(false);
+  });
+
   it('cancelada ou sem resposta: nada é criado; editada: só o que ficou', async () => {
     root = mkdtempSync(join(tmpdir(), 'regente-team-'));
     const { d, shown } = await open();
