@@ -43,6 +43,8 @@ export const GPU_CRASH = /staging buffer|egui.wgpu|wgpu|device (was )?lost|DXGI|
 export class CraftStore {
   readonly #items = new Map<string, CraftItem>();
   readonly #errors = new Map<string, string | null>();
+  /** Blocos fechados para reabrir num modo de desenho mais simples (tela em branco). */
+  readonly #reopen = new Set<string>();
   readonly #catalog = new Map<CraftApp, { latest: string | null; progress: { done: number; total: number } | null; error: string | null }>();
   readonly #installing = new Map<CraftApp, Promise<void>>();
   readonly #listeners = new Set<(e: CraftEvent) => void>();
@@ -80,6 +82,12 @@ export class CraftStore {
       // Caiu sozinho: reabre (até 3 vezes em 10 minutos; o app tem o diário de recuperação). Se foi
       // a placa de vídeo, passa a desenhar sem ela daqui em diante (desenho seguro).
       const item = this.#items.get(e.id)!;
+      // Tela em branco (H29): fechou para reabrir no degrau de baixo.
+      if (e.state === 'stopped' && this.#reopen.delete(e.id)) {
+        this.#errors.set(e.id, null);
+        void this.open(e.id).catch(() => {});
+        return;
+      }
       if (e.crashed && GPU_CRASH.test(e.error ?? '')) this.#stepDown(item.app, e.error ?? '');
       if (e.crashed && this.#mayRestart(e.id)) {
         this.#errors.set(e.id, null);
@@ -289,6 +297,24 @@ export class CraftStore {
     const modes = CRAFT[app].graphics;
     const name = this.installer.settings(app).graphics;
     return modes.find((m) => m.name === name) ?? modes[0]!;
+  }
+
+  /**
+   * A tela do app ficou em branco (H29): o driver da placa às vezes aceita um modo e não desenha
+   * nada nele (o OpenGL da Intel UHD fez isso). Desce um degrau e reabre; `false` se já está no
+   * último modo (aí não há o que tentar).
+   */
+  blank(id: string): boolean {
+    const c = this.#items.get(id);
+    if (!c || !this.runner.session(id)) return false;
+    const mode = this.graphicsMode(c.app);
+    if (!this.#stepDown(c.app, `a tela do ${CRAFT[c.app].title} ficou em branco no modo ${mode.name}`)) return false;
+    this.#reopen.add(id);
+    if (!this.runner.close(id)) {
+      this.#reopen.delete(id);
+      return false;
+    }
+    return true;
   }
 
   /** Desce um degrau na escada de modos; `false` se já está no último. */

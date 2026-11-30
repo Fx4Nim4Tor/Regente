@@ -106,6 +106,8 @@ public static class RegWin {
     // Minimizada ou maximizada pelos botões do próprio app: volta ao tamanho do bloco, sem ativar.
     bool moved = false;
     if (IsIconic(h) || IsZoomed(h)) { ShowWindow(h, 4); moved = true; }
+    // Fora das telas: nada pode piscar; o que o vigia de abertura deixou escondido sai.
+    if (MonitorFromWindow(h, 0) == IntPtr.Zero) Catcher.Release(h);
     int st = GetWindowLong(h, -16), ex = GetWindowLong(h, -20);
     bool bad = moved || (st & FRAME) != 0 || (ex & 0x80) == 0 || (ex & 0x40000) != 0 || (ex & 0x200) != 0;
     if (bad) {
@@ -138,6 +140,7 @@ public static class RegWin {
   // Dona = a janela do Regente: fica acima dela e some junto se ela for minimizada.
   public static bool Edit(IntPtr h, int x, int y, IntPtr owner) {
     if (owner != IntPtr.Zero) SetWindowLongPtr(h, -8, owner);
+    Catcher.Release(h);
     SetWindowPos(h, IntPtr.Zero, x, y, 0, 0, 0x0001 | 0x0040);
     IntPtr fg = GetForegroundWindow();
     uint pid;
@@ -337,6 +340,20 @@ public static class Catcher {
     int vx = RegWin.GetSystemMetrics(76), vy = RegWin.GetSystemMetrics(77);
     int px = vx - (r.R - r.L) - 64;
     if (r.L != px || r.T != vy) RegWin.SetWindowPos(h, IntPtr.Zero, px, vy, 0, 0, NOSIZE | NOZORDER | NOACTIVATE | ASYNC);
+  }
+
+  // A janela já está com o Regente (fora das telas ou editando): solta do vigia e desfaz o
+  // escondido (área vazia, transparência), se ainda estiver. Sem isso a captura fica preta se o
+  // vigia não chegou a soltar sozinho.
+  public static void Release(IntPtr h) {
+    lock (gate) { held.Remove(h.ToInt64()); done.Add(h.ToInt64()); }
+    int ex = RegWin.GetWindowLong(h, -20);
+    if ((ex & LAYERED) != 0) {
+      uint key; byte alpha = 255; uint fl;
+      if (GetLayeredWindowAttributes(h, out key, out alpha, out fl) && alpha == 0) RegWin.SetWindowLong(h, -20, ex & ~LAYERED);
+    }
+    RegWin.RECT rb;
+    if (GetWindowRgnBox(h, out rb) == 1) SetWindowRgn(h, IntPtr.Zero, true);
   }
 
   // Quieta fora das telas por 1,5 s: volta a ser opaca (a captura precisa dos quadros).

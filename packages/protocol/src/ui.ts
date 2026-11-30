@@ -447,6 +447,8 @@ export const UiParams = {
   'craft.remove': z.strictObject({ craft: CraftId }),
   'craft.open': z.strictObject({ craft: CraftId }),
   'craft.close': z.strictObject({ craft: CraftId }),
+  /** H29: a imagem do app ficou em branco; o daemon reabre num modo de desenho mais simples. */
+  'craft.blank': z.strictObject({ craft: CraftId }),
   /** Página do app (H27): README e notas da versão, do GitHub. */
   'craft.details': z.strictObject({ app: CraftApp }),
   /** Tira o app do computador (nenhum bloco dele pode estar aberto). */
