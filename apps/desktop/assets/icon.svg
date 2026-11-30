@@ -1,47 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" shape-rendering="crispEdges">
-  <!-- O mascote de pixels do Claude, em roxo, de óculos. Grade de 14 × 9 quadrados de 15 px. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Colmeia (H44): a flor de favos com uma célula vazia e a abelha chegando para ocupá-la. -->
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#241b36"/>
-      <stop offset="1" stop-color="#140f1f"/>
-    </linearGradient>
+    <path id="h" d="M0,-22 L19.05,-11 L19.05,11 L0,22 L-19.05,11 L-19.05,-11Z"/>
   </defs>
-  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)" shape-rendering="geometricPrecision"/>
-  <g transform="translate(23 64)" fill="#9b6bff">
-    <!-- corpo -->
-    <rect x="15" y="0" width="180" height="105"/>
-    <!-- braços -->
-    <rect x="0" y="45" width="15" height="30"/>
-    <rect x="195" y="45" width="15" height="30"/>
-    <!-- pernas -->
-    <rect x="30" y="105" width="15" height="30"/>
-    <rect x="60" y="105" width="15" height="30"/>
-    <rect x="135" y="105" width="15" height="30"/>
-    <rect x="165" y="105" width="15" height="30"/>
-    <!-- sombra das colunas de pixels, como no original -->
-    <g fill="#8a5bf0">
-      <rect x="45" y="0" width="2" height="105"/>
-      <rect x="75" y="0" width="2" height="105"/>
-      <rect x="105" y="0" width="2" height="105"/>
-      <rect x="135" y="0" width="2" height="105"/>
-      <rect x="165" y="0" width="2" height="105"/>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="#F4F3EE"/>
+  <g transform="translate(128,133.5) scale(1.85)">
+    <g fill="#D97757" stroke="#F4F3EE" stroke-width="3">
+      <use href="#h" transform="translate(0,-31.5) scale(0.72)"/>
+      <use href="#h" transform="translate(27.4,15.7) scale(0.72)"/>
+      <use href="#h" transform="translate(0,31.5) scale(0.72)"/>
+      <use href="#h" transform="translate(-27.4,15.7) scale(0.72)"/>
+      <use href="#h" transform="translate(-27.4,-15.7) scale(0.72)"/>
     </g>
-    <!-- óculos: lentes claras com aro escuro, ponte e hastes -->
-    <g fill="#1a1029">
-      <rect x="27" y="18" width="48" height="45"/>
-      <rect x="135" y="18" width="48" height="45"/>
-      <rect x="75" y="27" width="60" height="9"/>
-      <rect x="15" y="27" width="12" height="9"/>
-      <rect x="183" y="27" width="12" height="9"/>
-    </g>
-    <g fill="#e6dcff">
-      <rect x="34" y="25" width="34" height="31"/>
-      <rect x="142" y="25" width="34" height="31"/>
-    </g>
-    <!-- olhos -->
-    <g fill="#1a1029">
-      <rect x="45" y="30" width="12" height="21"/>
-      <rect x="153" y="30" width="12" height="21"/>
+    <use href="#h" transform="scale(0.72)" fill="#141413"/>
+    <use href="#h" transform="translate(27.4,-15.7) scale(0.72)" fill="none" stroke="#D97757" stroke-width="2.4" stroke-dasharray="4 3"/>
+    <g transform="translate(36,-30) rotate(28) scale(0.5)">
+      <use href="#h" transform="translate(-21,-19) scale(0.8)" fill="#F4F3EE" stroke="#141413" stroke-width="4"/>
+      <use href="#h" transform="translate(21,-19) scale(0.8)" fill="#F4F3EE" stroke="#141413" stroke-width="4"/>
+      <use href="#h" transform="translate(0,9) scale(1.5)" fill="#D97757" stroke="#F4F3EE" stroke-width="2"/>
+      <g stroke="#F4F3EE" stroke-width="6">
+        <line x1="-27" y1="3" x2="27" y2="3"/>
+        <line x1="-27" y1="17" x2="27" y2="17"/>
+      </g>
+      <circle cx="0" cy="-31" r="9" fill="#141413"/>
     </g>
   </g>
 </svg>

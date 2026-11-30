@@ -409,7 +409,7 @@ export class Daemon {
     this.directory = new StaticDirectory({ requireConnections: opts.requireConnections ?? false });
     this.manager = new PtyManager(opts.spawner ? { spawner: opts.spawner } : {});
     const first = opts.workspace ?? newId('workspace');
-    this.#workspaces.set(first, { id: first, name: 'Regente', color: 0, folder: null, parent: null, branch: null, worktree: null });
+    this.#workspaces.set(first, { id: first, name: 'Colmeia', color: 0, folder: null, parent: null, branch: null, worktree: null });
     this.#active = first;
     this.#claudePath = opts.claudePath;
     this.notes = new NoteStore(opts.persistCanvas ? opts.root : null, () => this.#active);

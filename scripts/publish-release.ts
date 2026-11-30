@@ -124,7 +124,7 @@ const zip = join(ROOT, 'dist', 'release', zipName);
 rmSync(zip, { force: true });
 // O tar do Windows (bsdtar) faz .zip; no Git Bash o `tar` do PATH é o GNU, que não faz.
 const TAR = process.platform === 'win32' ? join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
-execFileSync(TAR, ['-a', '-c', '-f', zip, '--exclude', 'Regente.lnk', '-C', dirname(DIST), basename(DIST)], { stdio: 'inherit' });
+execFileSync(TAR, ['-a', '-c', '-f', zip, '--exclude', 'Regente.lnk', '--exclude', 'Colmeia.lnk', '-C', dirname(DIST), basename(DIST)], { stdio: 'inherit' });
 process.stderr.write(`enviando ${zipName} (${mb(statSync(zip).size)})… `);
 await put(zipName, readFileSync(zip), 'application/zip', 300);
 process.stderr.write('ok\n');

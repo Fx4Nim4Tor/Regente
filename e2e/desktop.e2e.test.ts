@@ -700,7 +700,8 @@ describe('janela do Regente', () => {
       await expect.poll(() => blocks.nth(1).locator('.craft-status').innerText()).toContain('Editando');
       await blocks.nth(1).locator('button', { hasText: 'Concluir' }).click();
       await expect.poll(() => blocks.nth(1).locator('.craft-status').innerText()).toContain('clique na tela para mexer');
-      for (const i of [0, 1]) await blocks.nth(i).locator('button', { hasText: 'Fechar' }).click();
+      // O canvas ficou no segundo (editado em 100%): o botão do primeiro pode estar fora da vista.
+      for (const i of [0, 1]) await blocks.nth(i).locator('button', { hasText: 'Fechar' }).dispatchEvent('click');
       for (const i of [0, 1]) await expect.poll(() => blocks.nth(i).getAttribute('data-running'), { timeout: 20_000 }).toBe('0');
     },
     240_000,
@@ -991,7 +992,7 @@ describe('janela do Regente', () => {
 
     // De volta ao primeiro: só o Dev de lá, com a tela que continuou viva.
     await items.nth(0).click();
-    await expect.poll(() => page.innerText('#ws-switch .ws-name')).toBe('Regente');
+    await expect.poll(() => page.innerText('#ws-switch .ws-name')).toBe('Colmeia');
     expect(await page.locator('.panel').count()).toBe(1);
     expect(await page.locator('.react-flow__edge.link').count()).toBe(0);
     expect(await page.locator('.term-box[data-name="Dev"]:visible .xterm-rows').innerText()).toContain('fakeagent');
@@ -1048,7 +1049,7 @@ describe('janela do Regente', () => {
       await page.click('#rail-new');
       await page.click('#ws-import');
       await expect.poll(() => page.locator('#ws-import-summary').innerText()).toContain('2 agentes, 1 nota');
-      expect(await page.inputValue('#ws-new-name')).toBe('Regente');
+      expect(await page.inputValue('#ws-new-name')).toBe('Colmeia');
       await page.fill('#ws-new-name', 'Cópia');
       await page.click('#ws-new-submit');
       await expect.poll(() => page.innerText('#ws-switch .ws-name')).toBe('Cópia');
@@ -1420,7 +1421,7 @@ describe('janela do Regente', () => {
       const visible = () => app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('index.html'))?.isVisible() ?? null);
       const closeWindow = () => app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('index.html'))!.close());
       await expect.poll(visible, { timeout: 25_000 }).toBe(true);
-      expect(await tray<string[]>('labels')).toEqual(['Abrir o Regente', '-', 'Sair (encerra os agentes)']);
+      expect(await tray<string[]>('labels')).toEqual(['Abrir a Colmeia', '-', 'Sair (encerra os agentes)']);
 
       // 1. O X esconde a janela: o app e o daemon seguem vivos; o aviso aparece só na primeira vez.
       await closeWindow();
@@ -1428,10 +1429,10 @@ describe('janela do Regente', () => {
       expect(existsSync(daemonInfoFile(r))).toBe(true);
       const pid = (JSON.parse(readFileSync(daemonInfoFile(r), 'utf8')) as { pid: number }).pid;
       expect(() => process.kill(pid, 0)).not.toThrow();
-      expect(await tray<string[]>('notices')).toEqual(['O Regente continua aberto aqui']);
+      expect(await tray<string[]>('notices')).toEqual(['A Colmeia continua aberta aqui']);
 
       // 2. Abrir pelo ícone: a janela volta, com o canvas ligado.
-      expect(await tray<boolean>('click', 'Abrir o Regente')).toBe(true);
+      expect(await tray<boolean>('click', 'Abrir a Colmeia')).toBe(true);
       await expect.poll(visible).toBe(true);
       const page = await mainWindow(app!);
       await page.locator('#conn[data-status="open"]').waitFor();
@@ -1442,8 +1443,8 @@ describe('janela do Regente', () => {
       // 3. Saiu versão nova com o Regente aberto: só avisa (nada baixa, nada reinicia).
       published = 2;
       await app!.evaluate(() => (globalThis as { regenteCheckUpdate?: () => Promise<unknown> }).regenteCheckUpdate!());
-      expect(await tray<string[]>('labels')).toEqual(['Reiniciar e atualizar (versão 1.0.2)', '-', 'Abrir o Regente', '-', 'Sair (encerra os agentes)']);
-      expect(await tray<string[]>('notices')).toEqual(['O Regente continua aberto aqui', 'Versão nova do Regente (1.0.2)']);
+      expect(await tray<string[]>('labels')).toEqual(['Reiniciar e atualizar (versão 1.0.2)', '-', 'Abrir a Colmeia', '-', 'Sair (encerra os agentes)']);
+      expect(await tray<string[]>('notices')).toEqual(['A Colmeia continua aberta aqui', 'Versão nova da Colmeia (1.0.2)']);
       expect(asked.filter((u) => u.startsWith('/files/'))).toEqual([]);
       expect(readFileSync(join(install, 'resources', 'manifest.json'), 'utf8')).toMatch(/"build":1/);
 
@@ -1462,8 +1463,14 @@ describe('janela do Regente', () => {
     await launch(false, { REGENTE_TEST_SPLASH_MS: '4000' });
     const splash = app!.windows().find((p) => p.url().includes('splash.html'));
     expect(splash).toBeDefined();
-    await expect.poll(() => splash!.locator('img').evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBeGreaterThan(0);
-    expect(await splash!.locator('h1').innerText()).toBe('Regente');
+    // H44: a animação: os favos, a abelha voando e o nome escrito atrás dela; no fim, a pose do ícone.
+    expect(await splash!.locator('h1').innerText()).toBe('Colmeia');
+    expect(await splash!.locator('.scene .cell').count()).toBe(6);
+    expect(await splash!.evaluate(() => document.getAnimations().length)).toBeGreaterThan(5);
+    await splash!.waitForTimeout(1600);
+    await splash!.screenshot({ path: join(SHOTS, 'h44-abertura-voando.png') });
+    await expect.poll(() => splash!.locator('.bee').evaluate((b) => getComputedStyle(b).offsetDistance), { timeout: 5000 }).toBe('100%');
+    expect(await splash!.locator('.pen').evaluate((r) => getComputedStyle(r).transform)).toBe('matrix(1, 0, 0, 1, 0, 0)');
     await expect.poll(() => splash!.locator('#status').innerText()).toBe('Abrindo os workspaces…');
     await splash!.screenshot({ path: join(SHOTS, 'h17-abertura.png') });
     // A principal ainda escondida; depois ela aparece e a de abertura fecha.
@@ -2313,7 +2320,7 @@ describe('janela do Regente', () => {
     await page.fill('#ws-floor-name', 'Correção do login');
     await page.click('#ws-floor-submit');
     await expect.poll(() => page.innerText('#ws-switch .ws-branch')).toBe('regente/correcao-do-login');
-    expect(await page.innerText('#ws-switch .ws-parent')).toBe('Regente /');
+    expect(await page.innerText('#ws-switch .ws-parent')).toBe('Colmeia /');
     expect(await page.locator('#rail .rail-item.floor.active').count()).toBe(1);
 
     await addNode(page, 'Sh', 'shell');
@@ -2328,7 +2335,7 @@ describe('janela do Regente', () => {
 
     await page.click('#ws-remove');
     await page.click('#confirm-ok');
-    await expect.poll(() => page.innerText('#ws-switch .ws-name'), { timeout: 20_000 }).toBe('Regente');
+    await expect.poll(() => page.innerText('#ws-switch .ws-name'), { timeout: 20_000 }).toBe('Colmeia');
     await expect.poll(() => existsSync(cwd), { timeout: 20_000 }).toBe(false);
     expect(git('branch', '--list', 'regente/correcao-do-login')).toContain('regente/correcao-do-login');
     expect(await page.locator('#rail .rail-item[data-ws]').count()).toBe(1);

@@ -11,7 +11,7 @@ import { spawn as spawnProcess } from 'node:child_process';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BrowserWindow, ClipboardItem, Menu, Tray, app, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, net, protocol, screen, session, shell, webContents, type IpcMainInvokeEvent } from 'electron';
+import { BrowserWindow, ClipboardItem, Menu, Tray, app, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, net, protocol, screen, session, shell, webContents, type IpcMainInvokeEvent } from 'electron';
 import { AttachmentId, PORTAL_DEVICES, WorkspaceId, type PortalDevice } from '@regente/protocol';
 import { TEMPLATE_MAX_BYTES, daemonInfoFile, regenteHome } from '@regente/storage';
 import { UPDATE_BASE, UPDATE_PUBLIC_KEY, changedFiles, downloadFiles, fetchRelease, isNewer, readLocalManifest, watchUpdates, writeSwapPlan, type Manifest } from './update.ts';
@@ -265,6 +265,8 @@ let win: BrowserWindow | null = null;
  */
 let splash: BrowserWindow | null = null;
 const SPLASH_MAX_MS = 20_000;
+/** H44: tempo da animação de abertura (sem espera em desenvolvimento e nos testes). */
+const SPLASH_MIN_MS = process.env['REGENTE_DEV'] === '1' ? 0 : 3200;
 
 function createSplash(): void {
   splash = new BrowserWindow({
@@ -278,9 +280,10 @@ function createSplash(): void {
     skipTaskbar: true,
     show: false,
     center: true,
-    title: 'Regente',
+    title: 'Colmeia',
     icon: join(OUT, process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
-    backgroundColor: OVERLAY.light.color,
+    // H44: o fundo da animação (marfim; quase-preto no tema escuro), sem piscar outra cor.
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#141413' : '#f4f3ee',
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   splash.once('ready-to-show', () => splash?.show());
@@ -307,6 +310,13 @@ function splashStatus(text: string): void {
 function showMain(): void {
   // Atualizando (H23): a tela de abertura fica até o download acabar.
   if (updating) return;
+  // H44: a animação da abertura (a abelha escrevendo o nome) termina antes de a janela trocar.
+  const opened = (globalThis as { regenteSplash?: { shown: number } }).regenteSplash?.shown;
+  const wait = opened && splash && !splash.isDestroyed() ? SPLASH_MIN_MS - (Date.now() - opened) : 0;
+  if (wait > 0) {
+    setTimeout(showMain, wait);
+    return;
+  }
   // Só na abertura: depois disso, janela escondida é a que foi para a bandeja (H26).
   if (win && !win.isDestroyed() && !win.isVisible() && !mainShown) win.show();
   if (win && !win.isDestroyed()) mainShown = true;
@@ -370,8 +380,8 @@ async function updateBeforeStart(): Promise<boolean> {
         buttons: ['Atualizar agora', 'Depois'],
         defaultId: 0,
         cancelId: 1,
-        title: 'Regente',
-        message: `Há uma versão nova do Regente (${remote.version}).`,
+        title: 'Colmeia',
+        message: `Há uma versão nova da Colmeia (${remote.version}).`,
         detail: 'Os agentes abertos vão reiniciar (a conversa do Claude e do Codex continua de onde parou).',
       });
       if (r !== 0) return false;
@@ -434,7 +444,7 @@ function createWindow(): void {
     height: 920,
     minWidth: 900,
     minHeight: 600,
-    title: 'Regente',
+    title: 'Colmeia',
     icon: join(OUT, process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     backgroundColor: OVERLAY.light.color,
     show: false,
@@ -462,7 +472,7 @@ function createWindow(): void {
       appIconPath: join(OUT, 'icon.ico'),
       appIconIndex: 0,
       relaunchCommand: `"${process.execPath}"`,
-      relaunchDisplayName: 'Regente',
+      relaunchDisplayName: 'Colmeia',
     });
   }
   // Só aparece quando o canvas avisa que está pronto (H17); até lá fica a tela de abertura.
@@ -519,7 +529,7 @@ async function quitFromTray(): Promise<void> {
       buttons: ['Sair mesmo assim', 'Cancelar'],
       defaultId: 1,
       cancelId: 1,
-      title: 'Regente',
+      title: 'Colmeia',
       message: busy.length === 1 ? `${busy[0]} ainda está trabalhando.` : `${busy.length} agentes ainda estão trabalhando: ${busy.join(', ')}.`,
       detail: 'Sair encerra todos os agentes. A conversa do Claude e do Codex continua de onde parou quando você abrir de novo.',
     });
@@ -541,7 +551,7 @@ function trayMenu(): Electron.MenuItemConstructorOptions[] {
     : [];
   return [
     ...update,
-    { label: 'Abrir o Regente', click: showWindow },
+    { label: 'Abrir a Colmeia', click: showWindow },
     { type: 'separator' },
     { label: 'Sair (encerra os agentes)', click: () => void quitFromTray() },
   ];
@@ -550,7 +560,7 @@ function trayMenu(): Electron.MenuItemConstructorOptions[] {
 function refreshTray(): void {
   if (!tray || tray.isDestroyed()) return;
   tray.setContextMenu(Menu.buildFromTemplate(trayMenu()));
-  tray.setToolTip(updateReady ? `Regente: versão nova (${updateReady.version})` : 'Regente');
+  tray.setToolTip(updateReady ? `Colmeia: versão nova (${updateReady.version})` : 'Colmeia');
 }
 
 function createTray(): void {
@@ -581,7 +591,7 @@ function trayFirstNotice(): void {
   } catch {
     // sem a marca: avisa de novo da próxima vez
   }
-  trayNotice('O Regente continua aberto aqui', 'Os agentes seguem trabalhando. Para sair, clique com o botão direito no ícone e escolha Sair.');
+  trayNotice('A Colmeia continua aberta aqui', 'Os agentes seguem trabalhando. Para sair, clique com o botão direito no ícone e escolha Sair.');
 }
 
 function trayNotice(title: string, content: string): void {
@@ -600,7 +610,7 @@ function startUpdateWatch(): void {
     onNew: (remote) => {
       updateReady = remote;
       refreshTray();
-      trayNotice(`Versão nova do Regente (${remote.version})`, 'Clique aqui para reiniciar e atualizar. Os agentes reiniciam e a conversa continua de onde parou.');
+      trayNotice(`Versão nova da Colmeia (${remote.version})`, 'Clique aqui para reiniciar e atualizar. Os agentes reiniciam e a conversa continua de onde parou.');
     },
   });
   app.on('will-quit', w.stop);
@@ -1037,7 +1047,7 @@ if (!app.requestSingleInstanceLock()) {
           await dialog.showSaveDialog(win, {
             title: 'Exportar workspace',
             defaultPath: `${safe}.regente.json`,
-            filters: [{ name: 'Modelo do Regente', extensions: ['json'] }],
+            filters: [{ name: 'Modelo da Colmeia', extensions: ['json'] }],
           })
         ).filePath;
       if (!file) return null;
@@ -1052,7 +1062,7 @@ if (!app.requestSingleInstanceLock()) {
           await dialog.showOpenDialog(win, {
             title: 'Importar workspace',
             properties: ['openFile'],
-            filters: [{ name: 'Modelo do Regente', extensions: ['json'] }],
+            filters: [{ name: 'Modelo da Colmeia', extensions: ['json'] }],
           })
         ).filePaths[0];
       if (!file) return null;
@@ -1079,7 +1089,7 @@ if (!app.requestSingleInstanceLock()) {
       createWindow();
       createTray();
       startUpdateWatch();
-      splashStatus('Iniciando o Regente…');
+      splashStatus('Iniciando a Colmeia…');
       win?.webContents.once('did-finish-load', () => splashStatus('Abrindo os workspaces…'));
     })();
   });

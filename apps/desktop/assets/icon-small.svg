@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Colmeia (H44), tamanhos pequenos (16 a 24 px, bandeja): só a flor de favos, sem a abelha. -->
+  <defs>
+    <path id="h" d="M0,-22 L19.05,-11 L19.05,11 L0,22 L-19.05,11 L-19.05,-11Z"/>
+  </defs>
+  <rect x="0" y="0" width="256" height="256" rx="48" fill="#F4F3EE"/>
+  <g transform="translate(128,128) scale(2.45)">
+    <g fill="#D97757" stroke="#F4F3EE" stroke-width="2.4">
+      <use href="#h" transform="translate(0,-31.5) scale(0.72)"/>
+      <use href="#h" transform="translate(27.4,-15.7) scale(0.72)"/>
+      <use href="#h" transform="translate(27.4,15.7) scale(0.72)"/>
+      <use href="#h" transform="translate(0,31.5) scale(0.72)"/>
+      <use href="#h" transform="translate(-27.4,15.7) scale(0.72)"/>
+      <use href="#h" transform="translate(-27.4,-15.7) scale(0.72)"/>
+    </g>
+    <use href="#h" transform="scale(0.72)" fill="#141413"/>
+  </g>
+</svg>

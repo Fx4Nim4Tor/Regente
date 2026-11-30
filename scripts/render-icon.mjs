@@ -8,13 +8,15 @@
  * (16 a 256 px em PNG, Windows). Rode de novo só quando o SVG mudar; os arquivos vão no git.
  */
 import { Buffer } from 'node:buffer';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
 import { app, BrowserWindow } from 'electron';
 
 const DIR = join(import.meta.dirname, '..', 'apps', 'desktop', 'assets');
 const SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
+/** H44: até este tamanho usa `icon-small.svg` (sem os detalhes finos), se existir. */
+const SMALL_MAX = 24;
 
 /** ICO com as imagens em PNG (aceito pelo Windows desde o Vista). */
 function ico(pngs) {
@@ -38,9 +40,10 @@ function ico(pngs) {
 
 app.whenReady().then(async () => {
   const svg = readFileSync(join(DIR, 'icon.svg'), 'utf8');
+  const small = existsSync(join(DIR, 'icon-small.svg')) ? readFileSync(join(DIR, 'icon-small.svg'), 'utf8') : svg;
   const win = new BrowserWindow({ show: false, webPreferences: { offscreen: true } });
   await win.loadURL('data:text/html,<body></body>');
-  const render = (size) =>
+  const render = (size, src = size <= SMALL_MAX ? small : svg) =>
     win.webContents.executeJavaScript(`new Promise((ok, fail) => {
       const img = new Image();
       img.onload = () => {
@@ -52,7 +55,7 @@ app.whenReady().then(async () => {
         ok(c.toDataURL('image/png').split(',')[1]);
       };
       img.onerror = () => fail(new Error('SVG inválido'));
-      img.src = 'data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}';
+      img.src = 'data:image/svg+xml;base64,${Buffer.from(src).toString('base64')}';
     })`);
   const png = async (size) => Buffer.from(await render(size), 'base64');
   writeFileSync(join(DIR, 'icon.png'), await png(512));
