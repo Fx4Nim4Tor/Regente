@@ -31,7 +31,7 @@ export interface CraftDef {
   exe: string;
   cli: string;
   /** Argumentos para abrir com o canal de controle. `files` são abertos junto. */
-  launchArgs: (o: { port: number; tokenFile: string; root: string; files: string[] }) => string[];
+  launchArgs: (o: { port: number; tokenFile: string; root: string; files: string[]; dataDir: string; recover: boolean }) => string[];
   /** Variáveis de ambiente do app e da CLI (o token). */
   env: (token: string) => Record<string, string>;
   /** Argumentos do MCP da CLI ligado ao app aberto. */
@@ -57,7 +57,10 @@ export const CRAFT: Record<CraftApp, CraftDef> = {
     asset: (v) => `filmcraft-${v}-windows-x64-portable.zip`,
     exe: 'filmcraft.exe',
     cli: 'filmcraft-cli.exe',
-    launchArgs: ({ port, files }) => ['--control', String(port), ...files],
+    // H42: pasta de dados própria de cada bloco (auto-salvamento e recuperação): duas cópias abertas
+    // não veem nem gravam por cima do trabalho uma da outra. Reaberto pelo Regente depois de cair:
+    // recupera o que não estava salvo sem perguntar.
+    launchArgs: ({ port, files, dataDir, recover }) => ['--control', String(port), '--data-dir', dataDir, ...(recover ? ['--recover'] : []), ...files],
     env: (token) => ({ FILMCRAFT_CONTROL_TOKEN: token }),
     mcpArgs: ({ port }) => ['mcp', '--bridge', `127.0.0.1:${port}`],
     graphics: [

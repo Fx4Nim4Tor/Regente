@@ -139,7 +139,7 @@ export class CraftRunner {
    * Abre (ou devolve o já aberto). `dir`: a pasta do app instalado; `root`: a pasta liberada para
    * o app ler e gravar (a do workspace); `files`: o projeto a abrir.
    */
-  open(id: string, app: CraftApp, o: { dir: string; root: string; files: string[]; extraArgs?: string[]; extraEnv?: Record<string, string>; timeoutMs?: number }): Promise<CraftSession> {
+  open(id: string, app: CraftApp, o: { dir: string; root: string; files: string[]; extraArgs?: string[]; extraEnv?: Record<string, string>; timeoutMs?: number; recover?: boolean }): Promise<CraftSession> {
     const cur = this.#sessions.get(id);
     if (cur) return Promise.resolve(cur);
     const pending = this.#starting.get(id);
@@ -150,7 +150,7 @@ export class CraftRunner {
     return p;
   }
 
-  async #start(id: string, app: CraftApp, o: { dir: string; root: string; files: string[]; extraArgs?: string[]; extraEnv?: Record<string, string>; timeoutMs?: number }): Promise<CraftSession> {
+  async #start(id: string, app: CraftApp, o: { dir: string; root: string; files: string[]; extraArgs?: string[]; extraEnv?: Record<string, string>; timeoutMs?: number; recover?: boolean }): Promise<CraftSession> {
     const def = CRAFT[app];
     const port = await this.#deps.freePort();
     const token = randomBytes(32).toString('hex');
@@ -169,7 +169,11 @@ export class CraftRunner {
     let exited = false;
     let child: ChildProcess;
     try {
-      child = this.#deps.spawn(join(o.dir, def.exe), [...(o.extraArgs ?? []), ...def.launchArgs({ port, tokenFile, root: o.root, files: o.files })], { cwd: o.root, env, log: logFile });
+      // H42: a pasta de dados deste bloco (fica entre aberturas: a recuperação vale depois de cair).
+      const dataDir = join(this.#runDir, `${id}.data`);
+      mkdirSync(dataDir, { recursive: true });
+      const args = def.launchArgs({ port, tokenFile, root: o.root, files: o.files, dataDir, recover: !!o.recover });
+      child = this.#deps.spawn(join(o.dir, def.exe), [...(o.extraArgs ?? []), ...args], { cwd: o.root, env, log: logFile });
     } catch (e) {
       const error = `não consegui abrir o ${def.title}: ${(e as Error).message}`;
       this.#emit({ id, state: 'stopped', error });

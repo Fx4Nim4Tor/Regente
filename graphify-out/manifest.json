@@ -234,9 +234,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/renderer/CraftNode.tsx": {
-    "mtime": 1796001030.3167636,
-    "seen": 1796001057.0259128,
-    "ast_hash": "f74da2417c42ba76e8a70bd2b2da6580",
+    "mtime": 1796057945.3700194,
+    "seen": 1796058611.262499,
+    "ast_hash": "6dd73976098a071d59d4241deea0c6fb",
     "semantic_hash": ""
   },
   "apps/desktop/src/renderer/Drawings.tsx": {
@@ -522,9 +522,9 @@
     "semantic_hash": "8af677af34973cf7d5efa8326f1fccf9"
   },
   "e2e/desktop.e2e.test.ts": {
-    "mtime": 1796055701.3863807,
-    "seen": 1796055728.002334,
-    "ast_hash": "5705a5267a1f8aeee969c544dc6935e6",
+    "mtime": 1796058398.4920073,
+    "seen": 1796058611.262499,
+    "ast_hash": "3a1965e8169b7c4d652c12fec66738b3",
     "semantic_hash": ""
   },
   "eslint.config.js": {
@@ -636,9 +636,9 @@
     "semantic_hash": "1283b56c60394d4655c2e5201b62a21f"
   },
   "packages/cli/src/mcp.test.ts": {
-    "mtime": 1796057326.5249155,
-    "seen": 1796057352.037102,
-    "ast_hash": "cd197a1d7be658bbaae5c5917dec8e46",
+    "mtime": 1796058496.732141,
+    "seen": 1796058611.262499,
+    "ast_hash": "45a578faf590c7df6dd8d9d959d84e4f",
     "semantic_hash": ""
   },
   "packages/cli/src/mcp.ts": {
@@ -792,9 +792,9 @@
     "semantic_hash": "3599b12968bd3f37ec10daf16667ac18"
   },
   "packages/daemon/src/craft/catalog.ts": {
-    "mtime": 1796057326.5259173,
-    "seen": 1796057352.037102,
-    "ast_hash": "89f5b910e5a904a4e088203f4511cdcb",
+    "mtime": 1796058293.7613876,
+    "seen": 1796058611.2634966,
+    "ast_hash": "7ddf529e8463bd0bd32536a53a792f79",
     "semantic_hash": ""
   },
   "packages/daemon/src/craft/install.test.ts": {
@@ -810,15 +810,15 @@
     "semantic_hash": ""
   },
   "packages/daemon/src/craft/runner.ts": {
-    "mtime": 1795969281.5705678,
-    "seen": 1795997087.838869,
-    "ast_hash": "9c79e445ad6f59c33e4b2a4fd29e92ec",
-    "semantic_hash": "9c79e445ad6f59c33e4b2a4fd29e92ec"
+    "mtime": 1796058293.7613876,
+    "seen": 1796058611.2634966,
+    "ast_hash": "ab2921292cb33451fc36e90b6183918a",
+    "semantic_hash": ""
   },
   "packages/daemon/src/craft/store.ts": {
-    "mtime": 1796057326.5284166,
-    "seen": 1796057352.037102,
-    "ast_hash": "7bbdf450978fa5e78c4f20eed36d09ae",
+    "mtime": 1796058293.7627518,
+    "seen": 1796058611.2634966,
+    "ast_hash": "444fb401aaace432fc7e24f9c9c8dec7",
     "semantic_hash": ""
   },
   "packages/daemon/src/daemon.test.ts": {
