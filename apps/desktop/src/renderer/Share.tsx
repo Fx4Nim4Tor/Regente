@@ -37,7 +37,10 @@ export function SharePanel({ ws }: { ws: UiWorkspace }) {
   };
   const copy = () => {
     if (!invite) return;
-    void navigator.clipboard.writeText(invite.text).then(() => setCopied(true));
+    void window.regente
+      .copyText(invite.text)
+      .then((ok) => (ok ? setCopied(true) : session.say('não consegui copiar o convite')))
+      .catch((e: Error) => session.say(`não consegui copiar o convite: ${e.message}`));
   };
   const stop = async () => {
     if (!(await ask(`Parar de compartilhar ${ws.name}? Todos que estão nele saem, e os convites deixam de valer.`))) return;

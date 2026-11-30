@@ -60,4 +60,15 @@ describe('proposta de equipe do Mestre (H32)', () => {
     expect(out.notes[0]!.connect).toEqual(['self', 'a1']);
     expect(checkTeamSpec(out)).toEqual([]);
   });
+
+  it('H39: apps de criação na proposta: refs conferidas, tirar no modal, só FilmCraft e PhotoCraft', () => {
+    const withApps = TeamSpec.parse({ ...base, crafts: [{ ref: 'c1', app: 'filmcraft', connect: ['a1', 'a9'] }, { ref: 'c2', app: 'photocraft' }] });
+    expect(withApps.crafts[1]!.connect).toEqual([]);
+    expect(checkTeamSpec(withApps)).toEqual(['app c1 ligado a ref desconhecida: a9']);
+    const out = pruneTeamSpec(withApps, new Set(['a1', 'c2']));
+    expect(out.crafts).toEqual([{ ref: 'c1', app: 'filmcraft', connect: ['a9'] }]);
+    expect(TeamSpec.safeParse({ ...base, crafts: [{ ref: 'c1', app: 'blender' }] }).success).toBe(false);
+    expect(TeamSpec.safeParse({ ...base, crafts: [{ ref: 'x1', app: 'filmcraft' }] }).success).toBe(false);
+    expect(checkTeamSpec(TeamSpec.parse({ summary: 's', crafts: [{ ref: 'c1', app: 'photocraft' }] }))).toEqual([]);
+  });
 });

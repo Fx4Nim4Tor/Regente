@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Attachment, Envelope, LIMITS, MessageKind, MessageStatus, Priority, ReplyStatus, Sender } from './envelope.ts';
 import { ExitCode } from './exit-codes.ts';
-import { AttachmentId, FolderId, MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, PortalId, ThreadId, WorkspaceId } from './ids.ts';
+import { AttachmentId, CraftId, FolderId, MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, PortalId, ThreadId, WorkspaceId } from './ids.ts';
 import { HookEvent, NodeState, SelfStatus } from './states.ts';
 import { TeamDecision, TeamSpec } from './team.ts';
 
@@ -376,6 +376,10 @@ export const METHODS = {
       created: z.record(z.string(), NodeId),
       notes: z.record(z.string(), NoteId),
       removed: z.array(NodeId),
+      /** H39: ref → id do app de criação posto no canvas. */
+      crafts: z.record(z.string(), CraftId).optional(),
+      /** H39: refs dos apps que estão sendo instalados (entram no canvas ao terminar). */
+      installing: z.array(z.string()).optional(),
       /** O que o humano mudou ou o motivo de não ter criado. */
       message: z.string().optional(),
     }),

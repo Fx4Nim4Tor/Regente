@@ -4066,10 +4066,117 @@ button.danger-solid:hover:not(:disabled) {
 
 /* Proposta de equipe do Mestre (H32). */
 .confirm.team-proposal {
-  width: min(560px, calc(100vw - 32px));
-  max-height: calc(100vh - 80px);
+  /* H39: prévia no padrão do canvas à esquerda, ajustes à direita. */
+  width: calc(100vw - 64px);
+  max-width: 1500px;
+  height: calc(100vh - 80px);
+  max-height: 940px;
+  flex-direction: row;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.team-canvas {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  background: var(--canvas);
+  border-right: 1px solid var(--border);
+}
+
+.team-canvas .react-flow__handle {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.team-canvas-hint {
+  position: absolute;
+  left: 12px;
+  top: 10px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+  pointer-events: none;
+}
+
+.team-side {
+  width: 360px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  min-height: 0;
+}
+
+.team-side-scroll {
+  flex: 1;
+  min-height: 0;
   overflow: auto;
-  gap: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.team-pv-agent .panel-head .dot {
+  background: var(--accent);
+}
+
+.team-pv-agent.master {
+  outline: 2px dashed var(--link-lead);
+  outline-offset: 4px;
+}
+
+.team-pv-body {
+  padding: 14px 16px;
+  overflow: hidden;
+  color: var(--text);
+  font: 13px/1.5 'Cascadia Mono', Consolas, monospace;
+}
+
+.team-pv-role {
+  color: var(--link-lead);
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.team-pv-text {
+  white-space: pre-wrap;
+  opacity: 0.8;
+}
+
+.team-pv-note-text {
+  flex: 1;
+  overflow: hidden;
+  padding: 4px 12px 10px;
+  white-space: pre-wrap;
+  font-size: 12px;
+}
+
+.team-pv-craft {
+  border-radius: var(--radius);
+}
+
+.team-pv-craft-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  background: var(--term-bg);
+  color: var(--text);
+  font-size: 22px;
+}
+
+.team-pv-craft-body img {
+  width: 120px;
+  height: 120px;
+  border-radius: 24px;
 }
 
 .team-kicker {

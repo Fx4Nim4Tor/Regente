@@ -188,6 +188,12 @@ waits for that decision and prints what was created (ids by ref). Rules for a go
   linked to everyone.
 - One shared briefing note (goal, constraints, plan, who does what) connected to the team, instead
   of repeating context in every instruction.
+- Video or image work: add the creation apps in \`crafts\` — "filmcraft" (video editing) and/or
+  "photocraft" (image editing) — each with \`connect\` listing the agents that will drive it (empty:
+  you). They appear on the canvas as live blocks; those agents use their tools from the \`regente\`
+  MCP server (\`filmcraft_command_list\` first). If an app is not installed yet, Regente installs it
+  on approval and places it when done (the result lists it under \`installing\`).
+  Example: \`"crafts": [{ "ref": "c1", "app": "filmcraft", "connect": ["a1"] }]\`
 - \`remove\`: ids of agents you created before that are no longer needed (frees their cost).
 
 Example:

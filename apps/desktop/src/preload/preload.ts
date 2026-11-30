@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('regente', {
   platform: process.platform,
   connection: (): Promise<{ url: string; token: string }> => ipcRenderer.invoke('regente:connection'),
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke('regente:pick-folder'),
+  /** H39: copia um texto para a área de transferência (pelo processo principal). */
+  copyText: (text: string): Promise<boolean> => ipcRenderer.invoke('regente:copy-text', text),
   setTheme: (theme: 'light' | 'dark'): void => ipcRenderer.send('regente:theme', theme),
   /** O canvas está pronto: some a tela de abertura e aparece a janela (H17). */
   ready: (): void => ipcRenderer.send('regente:ready'),
