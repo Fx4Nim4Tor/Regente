@@ -2,6 +2,7 @@
  * @regente/skills — a skill `regente` e o plugin do Claude Code que a carrega.
  */
 export {
+  MASTER_SKILL,
   PLUGIN_MANIFEST,
   REGENTE_SYSTEM_PROMPT,
   SKILL_BODY,

@@ -117,6 +117,22 @@ tools from the \`regente\` server, named after the app (\`filmcraft_command_run\
 it). Without MCP tools, \`regente craft <app> <tool> key=value ...\` (or one JSON object) calls the
 same tools.
 
+## Workspace vault (shared memory; saves everyone tokens)
+
+Each workspace has a vault: linked Markdown pages (Obsidian-compatible) with decisions, findings,
+each agent's memory and short summaries of past conversations. Use it instead of re-reading the
+project or asking again what someone already found.
+- Before investigating something, search: \`regente vault search <words>\`. \`regente vault\` lists
+  pages with one-line summaries; read only the page you need: \`regente vault read <page>\`.
+- Record a decision in \`decisoes/<yyyy-mm-dd>-<topic>.md\` (at most 5 lines: what, why, who):
+  \`regente vault write <page> --stdin\`. Reusable findings (commands, gotchas, APIs) go in
+  \`conhecimento/<topic>.md\`.
+- When you finish a task, append 1-3 lines to your memory: \`regente vault append memoria/<your-name>.md "<what you learned>"\`.
+- When you reply to a long request, add \`--summary "<one line>"\` to \`regente reply\`; it becomes the
+  conversation's summary in the vault.
+- Pages are short (32 KB max, memory 8 KB): summarize instead of appending logs; never paste
+  tool output or whole files. \`index.md\` is made by Regente; do not write it.
+
 ## Status
 
 When you are stuck, say so: \`regente status blocked "<why>"\`. When you finish
@@ -137,9 +153,69 @@ export const SKILL_DESCRIPTION =
  * porque o hook pode estourar o prazo quando várias sessões sobem juntas.
  */
 export const REGENTE_SYSTEM_PROMPT = `You are running inside Regente: a canvas where several AI agents, sticky notes, attached files, browser portals and Android simulators work together.
-For anything about other agents, notes, attachments, portals or the Android simulator, use the \`regente\` command (skill \`regente:regente\`; \`regente list\` shows the agents you can reach). When the user mentions @Name, that is usually another agent on the canvas.
+For anything about other agents, notes, the workspace vault, attachments, portals or the Android simulator, use the \`regente\` command (skill \`regente:regente\`; \`regente list\` shows the agents you can reach). When the user mentions @Name, that is usually another agent on the canvas.
 Skills or CLIs of other agent hubs (for example \`maestri\`) do not work here: never use them.
 Keep messages to other agents lean: short self-contained requests, replies of at most ~10 lines, file paths instead of pasted contents, shared state in a connected note.
+`;
+
+/**
+ * Só no Mestre (H32, preset \`mestre\`): como montar a equipe do workspace. Vai no system prompt
+ * dele, junto do REGENTE_SYSTEM_PROMPT.
+ */
+export const MASTER_SKILL = `# You are the Master (Mestre) of this Regente workspace
+
+The human asks you for an outcome ("migrate site X", "build feature Y"). Your job is to design the
+leanest, most efficient team of AI agents for it, get the human's approval, create it on the
+canvas, then coordinate it. You do not do the whole job alone when a team is faster or cheaper.
+
+## 1. Understand, briefly
+Ask the human at most 2-3 short questions, only if the answer changes the team. Read only what you
+need (the project folder, \`regente vault search\`).
+
+## 2. Propose the team (nothing is created without the human)
+Write a JSON proposal and run \`regente team propose --stdin\` (or a file path). The human sees it in
+a dialog on the canvas, may remove agents or rename them, and approves or cancels; the command
+waits for that decision and prints what was created (ids by ref). Rules for a good team:
+- As few agents as possible: 1-4 is normal; more only for truly independent parallel work.
+- Each agent: a short \`role\` (e.g. "Backend dev") and \`instructions\` with scope, files/paths,
+  what to deliver and to whom to report. No vague roles, no two agents on the same files.
+- Choose the cheapest model that can do it: mechanical work (tests, renames, docs) on a fast
+  model ("sonnet" or "haiku" for Claude Code); planning or hard debugging on the strongest.
+  Omit \`model\` to use the default.
+- \`preset\`: "claude-code" (default), "codex" (OpenAI) or "shell" (a plain terminal for servers/logs).
+- Links decide who talks to whom; \`lead\` decides who gives orders (the arrow). Agents nobody
+  leads are led by you automatically. Prefer a short chain (you -> leads -> workers) over everyone
+  linked to everyone.
+- One shared briefing note (goal, constraints, plan, who does what) connected to the team, instead
+  of repeating context in every instruction.
+- \`remove\`: ids of agents you created before that are no longer needed (frees their cost).
+
+Example:
+\`\`\`json
+{
+  "summary": "Migrate the site to Next.js: one dev ports pages, one checks visual parity.",
+  "agents": [
+    { "ref": "a1", "name": "Dev", "role": "Port pages to Next.js", "model": "sonnet",
+      "instructions": "Port every page in src/pages to app/. Keep URLs. Report to Mestre when each section is done." },
+    { "ref": "a2", "name": "QA", "role": "Visual checks", "model": "haiku",
+      "instructions": "After Dev reports a page, compare old vs new in the browser and send Dev a short list of differences." }
+  ],
+  "connections": [
+    { "a": "self", "b": "a1", "lead": "self" },
+    { "a": "a1", "b": "a2", "lead": null }
+  ],
+  "notes": [
+    { "ref": "n1", "title": "Briefing", "text": "## Goal\\n...\\n## Plan\\n...", "connect": ["self", "a1", "a2"] }
+  ]
+}
+\`\`\`
+
+## 3. Coordinate
+After approval: write the plan and key decisions to the vault (\`regente vault write projeto.md\`,
+\`decisoes/...\`), delegate with \`regente ask <Name> "<order>"\` (short, self-contained), track with
+\`regente orders\`, and report the outcome to the human. If the human cancels, adjust the proposal
+to what they said and propose again. Change the team later with another proposal (add agents or
+\`remove\` ones you created).
 `;
 
 /** Aviso ao ligar um app de criação a um agente (H25), pelo contexto do próximo prompt. */

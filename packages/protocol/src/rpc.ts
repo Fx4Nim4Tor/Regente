@@ -3,6 +3,7 @@ import { Attachment, Envelope, LIMITS, MessageKind, MessageStatus, Priority, Rep
 import { ExitCode } from './exit-codes.ts';
 import { AttachmentId, FolderId, MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, PortalId, ThreadId, WorkspaceId } from './ids.ts';
 import { HookEvent, NodeState, SelfStatus } from './states.ts';
+import { TeamDecision, TeamSpec } from './team.ts';
 
 /**
  * RPC local do Regente: JSON-RPC 2.0, uma mensagem por linha (NDJSON), sobre
@@ -23,12 +24,17 @@ export const Capability = z.enum([
   'interrupt',
   'note.write',
   'portal.use',
+  /** H32: o Mestre propõe e monta equipes no canvas (sempre com a aprovação do humano). */
+  'team',
+  /** H32: o cofre do workspace (memória, decisões e resumos em Markdown). */
+  'vault',
 ]);
 export type Capability = z.infer<typeof Capability>;
 
 /** Notas e portais exigem também a ligação com eles no canvas (o humano vê todos). */
-export const DEFAULT_CAPABILITIES: readonly Capability[] = ['ask', 'say', 'reply', 'notify', 'note.write', 'portal.use'];
-export const MAESTRO_CAPABILITIES: readonly Capability[] = [...DEFAULT_CAPABILITIES, 'check', 'recruit', 'dismiss', 'connect'];
+export const DEFAULT_CAPABILITIES: readonly Capability[] = ['ask', 'say', 'reply', 'notify', 'note.write', 'portal.use', 'vault'];
+/** H32: o Mestre, que monta a equipe do workspace (preset `mestre`). */
+export const MAESTRO_CAPABILITIES: readonly Capability[] = [...DEFAULT_CAPABILITIES, 'team'];
 
 /**
  * Credencial: token de 256 bits (64 hex). Com `node`, é o token daquele nó
@@ -196,6 +202,27 @@ export type PortalCommand = z.infer<typeof PortalCommand>;
 
 const Queued = z.strictObject({ id: MessageId, thread: ThreadId, status: MessageStatus });
 
+/** H32: caminho de uma página do cofre, relativo a ele (`decisoes/2026-11-29-x.md`). */
+export const VaultPath = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^[^\\:*?"<>|\p{Cc}]+$/u, 'caminho com caractere proibido');
+/** Tamanho máximo de uma página do cofre (passou: resuma). */
+export const VAULT_PAGE_MAX = 32 * 1024;
+export const VaultPage = z.strictObject({
+  path: z.string(),
+  title: z.string(),
+  summary: z.string(),
+  updated: z.string(),
+  author: z.string().nullable(),
+  bytes: z.number().int(),
+});
+export type VaultPage = z.infer<typeof VaultPage>;
+export const VaultHit = z.strictObject({ path: z.string(), title: z.string(), summary: z.string(), line: z.string(), score: z.number() });
+export type VaultHit = z.infer<typeof VaultHit>;
+
 /** Catálogo de métodos do MVP. Comandos das fases 2 e 3 entram aqui quando existirem. */
 export const METHODS = {
   whoami: {
@@ -231,6 +258,8 @@ export const METHODS = {
       corr: MessageId,
       text: Text,
       status: ReplyStatus.default('ok'),
+      /** H32: resumo curto da conversa para o cofre (no lugar do resumo automático). */
+      summary: z.string().trim().min(1).max(500).optional(),
     }),
     result: z.strictObject({ id: MessageId }),
   },
@@ -334,6 +363,40 @@ export const METHODS = {
       /** Texto da página (`read`), caminho do PNG (`screenshot`), URL atual etc. */
       output: z.string(),
     }),
+  },
+  /**
+   * H32: o Mestre propõe uma equipe (agentes, ligações com quem manda, notas). A janela mostra a
+   * proposta ao humano; só com "Criar equipe" o daemon cria. Espera a decisão até `timeout_ms`.
+   */
+  'team.propose': {
+    params: z.strictObject({ spec: TeamSpec, timeout_ms: TimeoutMs.default(30 * 60 * 1000) }),
+    result: z.strictObject({
+      decision: TeamDecision,
+      /** ref da proposta → id do agente criado. */
+      created: z.record(z.string(), NodeId),
+      notes: z.record(z.string(), NoteId),
+      removed: z.array(NodeId),
+      /** O que o humano mudou ou o motivo de não ter criado. */
+      message: z.string().optional(),
+    }),
+  },
+  /** H32: páginas do cofre do workspace (só título e resumo; leia a que precisar). */
+  'vault.list': {
+    params: z.strictObject({ dir: VaultPath.optional() }),
+    result: z.strictObject({ root: z.string(), pages: z.array(VaultPage) }),
+  },
+  'vault.read': {
+    params: z.strictObject({ path: VaultPath }),
+    result: z.strictObject({ page: VaultPage, text: z.string() }),
+  },
+  'vault.write': {
+    params: z.strictObject({ path: VaultPath, text: z.string().max(VAULT_PAGE_MAX), mode: z.enum(['replace', 'append']).default('replace') }),
+    result: z.strictObject({ page: VaultPage }),
+  },
+  /** Busca por palavras em títulos, resumos e textos; sem IA, barata. */
+  'vault.search': {
+    params: z.strictObject({ query: z.string().trim().min(1).max(200), limit: z.number().int().min(1).max(30).default(10) }),
+    result: z.strictObject({ hits: z.array(VaultHit) }),
   },
 } as const;
 

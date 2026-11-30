@@ -58,6 +58,8 @@ import { useTheme } from './theme.ts';
 import { ConfirmDialog, ask, choose } from './Confirm.tsx';
 import { SkillsSidebar } from './SkillsSidebar.tsx';
 import { MdPanel } from './MdPanel.tsx';
+import { TeamProposalDialog } from './TeamProposal.tsx';
+import { VaultPanel } from './VaultPanel.tsx';
 import { toggleSkills, useSkills } from './skills-store.ts';
 
 const nodeTypes = { terminal: TerminalNode, note: NoteNode, portal: PortalNode, attachment: AttachmentNode, folder: FolderNode, automation: AutomationNode, craft: CraftNode };
@@ -163,6 +165,8 @@ function Shell() {
   sessionNow.current = s;
   const [theme, toggleTheme] = useTheme();
   const [chat, setChat] = useState(false);
+  /** H32: painel do cofre do workspace. */
+  const [vault, setVault] = useState(false);
   const skillsOpen = useSkills().open;
   const [flowNodes, setFlowNodes] = useState<CanvasNode[]>([]);
   const rf = useReactFlow();
@@ -976,13 +980,32 @@ function Shell() {
         <Toolbar />
         <div className="top-right no-drag">
           <button
+            id="toggle-vault"
+            className={`icon-btn${vault ? ' active' : ''}`}
+            title="Cofre do workspace (memória compartilhada dos agentes, abre no Obsidian)"
+            aria-label="Cofre"
+            aria-pressed={vault}
+            onClick={() => {
+              if (!vault) {
+                setChat(false);
+                toggleSkills(false);
+              }
+              setVault((v) => !v);
+            }}
+          >
+            <Icon name="vault" />
+          </button>
+          <button
             id="toggle-skills"
             className={`icon-btn${skillsOpen ? ' active' : ''}`}
             title="Biblioteca de skills (arraste até um agente para instalar)"
             aria-label="Skills"
             aria-pressed={skillsOpen}
             onClick={() => {
-              if (!skillsOpen) setChat(false);
+              if (!skillsOpen) {
+                setChat(false);
+                setVault(false);
+              }
               toggleSkills();
             }}
           >
@@ -995,7 +1018,10 @@ function Shell() {
             aria-label="Conversas"
             aria-pressed={chat}
             onClick={() => {
-              if (!chat) toggleSkills(false);
+              if (!chat) {
+                toggleSkills(false);
+                setVault(false);
+              }
               setChat((v) => !v);
             }}
           >
@@ -1019,6 +1045,8 @@ function Shell() {
       <ChatPanel open={chat} filter={filter} onFilter={setFilter} />
       <SkillsSidebar />
       <MdPanel />
+      <VaultPanel open={vault} onClose={() => setVault(false)} />
+      <TeamProposalDialog />
       <ZoomControls onOrganize={organize} canOrganize={visibleNodes.length + s.notes.filter((n) => n.ws === active).length + s.portals.filter((p) => p.ws === active).length + s.attachments.filter((a) => a.ws === active).length + s.folders.filter((f) => f.ws === active).length > 1} />
     </div>
   );

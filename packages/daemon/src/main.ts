@@ -13,8 +13,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
-import type { AgentProfile } from '@regente/adapters';
-import { WorkspaceId, newId } from '@regente/protocol';
+import { GENERIC_PROFILE, type AgentProfile } from '@regente/adapters';
+import { MAESTRO_CAPABILITIES, WorkspaceId, newId } from '@regente/protocol';
 import { daemonInfoFile, regenteHome } from '@regente/storage';
 import { Daemon, type ExtraPreset } from './daemon.ts';
 
@@ -89,6 +89,16 @@ async function main(): Promise<number> {
     extraPresets.push({
       preset: { id: 'fakeagent', label: 'Agente simulado (eco)', needsCwd: false },
       create: ({ cwd }) => ({ profile: FAKEAGENT_PROFILE, spawn: { file: node, args: [main, '--scenario', 'echo'], cwd } }),
+    });
+    // H32 (testes): um terminal com o poder do Mestre, para propor equipes pela CLI de verdade.
+    extraPresets.push({
+      preset: { id: 'shellmestre', label: 'Terminal com poder de Mestre (teste)', needsCwd: false },
+      create: ({ cwd }) => ({
+        profile: GENERIC_PROFILE,
+        capabilities: MAESTRO_CAPABILITIES,
+        role: 'Mestre',
+        spawn: process.platform === 'win32' ? { file: 'powershell.exe', args: ['-NoLogo'], cwd } : { file: process.env['SHELL'] || '/bin/sh', args: [], cwd },
+      }),
     });
   }
 

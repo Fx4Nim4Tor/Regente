@@ -120,7 +120,7 @@ function AddPopover({ placement, onClose }: { placement: TerminalPlacement; onCl
     const params: Record<string, string> = { preset: current.id, name: name.trim() };
     if (active) params['ws'] = active;
     if (current.needsCwd && dir.trim()) params['cwd'] = dir.trim();
-    if (current.id === 'claude-code' && model) params['model'] = model;
+    if ((current.id === 'claude-code' || current.id === 'mestre') && model) params['model'] = model;
     setBusy(true);
     // O nó nasce no retângulo escolhido (o canvas o pega quando o daemon anunciar o nó).
     const forget = active ? expectTerminal(active, params['name']!, placement.rect) : () => {};
@@ -180,7 +180,7 @@ function AddPopover({ placement, onClose }: { placement: TerminalPlacement; onCl
           </span>
         </label>
       )}
-      {current?.id === 'claude-code' && (
+      {(current?.id === 'claude-code' || current?.id === 'mestre') && (
         <label>
           Modelo
           <select id="add-model" value={model} onChange={(e) => setModel(e.target.value)}>

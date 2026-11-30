@@ -2274,6 +2274,75 @@ describe('janela do Regente', () => {
   );
 });
 
+describe('H32: Mestre e cofre', () => {
+  it('o Mestre propõe pela CLI; o modal mostra, você tira um agente e cria (com a seta); cancelar não cria; o cofre aparece no painel', async () => {
+    const page = await launch();
+    await addNode(page, 'Mestre', 'shellmestre');
+    await expect.poll(() => term(page, 'Mestre').locator('.xterm-rows').innerText(), { timeout: 20_000 }).toMatch(/PS .*>/);
+    const propose = async (file: string, spec: unknown) => {
+      writeFileSync(join(root!, file), JSON.stringify(spec));
+      await term(page, 'Mestre').click();
+      await page.keyboard.insertText(`regente team propose "${join(root!, file)}"`);
+      await page.keyboard.press('Enter');
+      const modal = page.locator('#team-proposal');
+      await modal.waitFor({ timeout: 30_000 }).catch(async (e: unknown) => {
+        throw new Error(`sem modal; terminal do Mestre:
+${await term(page, 'Mestre').locator('.xterm-rows').innerText()}
+${String(e)}`);
+      });
+      return modal;
+    };
+    const out = () => term(page, 'Mestre').locator('.xterm-rows').innerText();
+
+    // 1. Proposta com dois agentes, uma ligação em que o Dev manda e uma nota.
+    const modal = await propose('equipe.json', {
+      summary: 'Equipe de teste',
+      agents: [
+        { ref: 'a1', name: 'Dev', preset: 'shell', role: 'Faz a parte A', instructions: 'Faça a parte A.' },
+        { ref: 'a2', name: 'QA', preset: 'shell', role: 'Confere', instructions: 'Confira a parte A.' },
+      ],
+      connections: [{ a: 'a1', b: 'a2', lead: 'a1' }],
+      notes: [{ ref: 'n1', title: 'Briefing', text: '## Meta', connect: ['self', 'a1'] }],
+    });
+    const text = await modal.innerText();
+    expect(text).toMatch(/Equipe proposta por Mestre/i);
+    expect(text).toContain('Equipe de teste');
+    expect(text).toContain('Faz a parte A');
+    expect(text).toContain('Dev → QA');
+    expect(text).toContain('Briefing');
+    // Tira o QA (a ligação dele some junto) e cria.
+    await modal.locator('.team-agent[data-ref="a2"] input[type="checkbox"]').uncheck();
+    expect(await modal.innerText()).not.toContain('Dev → QA');
+    await modal.locator('#team-create').click();
+    await modal.waitFor({ state: 'detached' });
+    await panel(page, 'Dev').waitFor();
+    expect(await panel(page, 'QA').count()).toBe(0);
+    await page.locator('.note', { hasText: 'Briefing' }).waitFor();
+    await expect.poll(out, { timeout: 20_000 }).toContain('decision: edited');
+    // Ninguém manda no Dev: o Mestre manda (a seta).
+    await expect.poll(() => page.locator('.react-flow__edge.link.lead').count()).toBe(1);
+
+    // 2. Cancelar: nada é criado e o Mestre fica sabendo.
+    const again = await propose('outra.json', { summary: 'Mais um', agents: [{ ref: 'a1', name: 'Outro', preset: 'shell', role: 'r', instructions: 'i' }] });
+    await again.locator('#team-cancel').click();
+    await again.waitFor({ state: 'detached' });
+    await expect.poll(out, { timeout: 20_000 }).toContain('decision: rejected');
+    expect(await panel(page, 'Outro').count()).toBe(0);
+
+    // 3. O cofre: um agente grava uma decisão pela CLI e ela aparece no painel do cofre.
+    await expect.poll(() => term(page, 'Dev').locator('.xterm-rows').innerText(), { timeout: 20_000 }).toMatch(/PS .*>/);
+    await term(page, 'Dev').click();
+    await page.keyboard.insertText('regente vault write decisoes/2026-11-29-teste.md "Decidimos usar o teste"');
+    await page.keyboard.press('Enter');
+    await page.click('#toggle-vault');
+    const item = page.locator('.vault-panel [data-vault="decisoes/2026-11-29-teste.md"]');
+    await expect.poll(() => item.count(), { timeout: 20_000 }).toBe(1);
+    expect(await item.innerText()).toContain('Decidimos usar o teste');
+    await item.locator('.md-open').click();
+    await expect.poll(() => page.locator('.vault-panel textarea').inputValue()).toContain('author: Dev');
+  }, 180_000);
+});
+
 describe('C6: compartilhar ao vivo (duas janelas, mesma máquina)', () => {
   it('convite para editar: o convidado vê, edita a nota, digita com liberação, traz o próprio agente; parar derruba', async () => {
     const host = await launch();

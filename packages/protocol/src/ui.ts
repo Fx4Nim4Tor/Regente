@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { MessageKind, MessageStatus, ReplyStatus } from './envelope.ts';
 import { AttachmentId, AutomationId, CraftId, FolderId, MessageId, NodeId, NodeName, NoteId, NoteText, NoteTitle, PortalId, ThreadId, WorkspaceId } from './ids.ts';
-import type { PortalCommand } from './rpc.ts';
+import { VAULT_PAGE_MAX, VaultPath, type PortalCommand } from './rpc.ts';
+import { TeamSpec, type TeamProposal } from './team.ts';
 import { ShareRole, type PresenceView, type ShareStatus } from './share.ts';
 import { NodeState } from './states.ts';
 
@@ -453,6 +454,14 @@ export const UiParams = {
   'craft.details': z.strictObject({ app: CraftApp }),
   /** Tira o app do computador (nenhum bloco dele pode estar aberto). */
   'craft.uninstall': z.strictObject({ app: CraftApp }),
+  /** H32: decisão do humano sobre a proposta de equipe do Mestre (`spec`: a proposta editada). */
+  'team.decide': z.strictObject({ req: z.string().min(1).max(40), decision: z.enum(['approved', 'edited', 'rejected']), spec: TeamSpec.optional() }),
+  /** Propostas abertas (a janela que reconecta mostra de novo). */
+  'team.pending': z.strictObject({}),
+  /** H32: o cofre de um workspace (páginas, ler, gravar). */
+  'vault.list': z.strictObject({ ws: WorkspaceId.optional() }),
+  'vault.read': z.strictObject({ ws: WorkspaceId.optional(), path: VaultPath }),
+  'vault.write': z.strictObject({ ws: WorkspaceId.optional(), path: VaultPath, text: z.string().max(VAULT_PAGE_MAX) }),
   /** Desfazer (H17): volta itens apagados pela UI (agente, nota, navegador, anexo, pasta). */
   'trash.restore': z.strictObject({ ids: z.array(LayoutTarget).min(1).max(200) }),
   /** Compartilhar (C6): convite novo para o workspace (abre o servidor na primeira vez). */
@@ -676,7 +685,13 @@ export type UiNotification =
   /** Cursor de alguém (nulo em `x`: saiu). */
   | { method: 'presence'; params: PresenceView }
   /** O workspace remoto saiu (você saiu, o anfitrião parou ou expulsou, a conexão caiu). */
-  | { method: 'share.left'; params: { ws: string; reason: string } };
+  | { method: 'share.left'; params: { ws: string; reason: string } }
+  /** H32: o Mestre propôs uma equipe; a janela mostra o modal. */
+  | { method: 'team.proposal'; params: { proposal: TeamProposal } }
+  /** A proposta saiu (decidida ou expirada): o modal fecha. */
+  | { method: 'team.gone'; params: { req: string } }
+  /** Uma página do cofre mudou. */
+  | { method: 'vault.changed'; params: { ws: string } };
 
 export type UiParamsOf<M extends UiMethod> = z.infer<(typeof UiParams)[M]>;
 

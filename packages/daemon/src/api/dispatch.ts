@@ -24,6 +24,7 @@ import {
   type UiFolder,
   type AttachmentInfo,
   type CraftInfo,
+  type TeamSpec,
 } from '@regente/protocol';
 import type { CraftStore } from '../craft/store.ts';
 import type { MessageBus } from '../bus/bus.ts';
@@ -34,6 +35,8 @@ import type { PortalReply, PortalStore } from '../portals.ts';
 import type { AttachmentStore } from '../attachments.ts';
 import { FolderError, folderName, listFolder, type FolderStore } from '../folders.ts';
 import type { NodeRuntime } from '../state/runtime.ts';
+import { TeamError, type TeamResult } from '../team.ts';
+import { VaultError, type VaultStore } from '../vault.ts';
 import type { Principal, TokenRegistry } from './tokens.ts';
 
 /**
@@ -99,13 +102,31 @@ export interface ApiContext {
   browserGuide?(node: string | null): string;
   /** O guia do navegador, só na primeira vez de um agente sem a skill; senão nulo. */
   browserIntro?(node: string): string | null;
+  /** H32: o Mestre propõe uma equipe; espera a decisão do humano. */
+  proposeTeam?(master: NodeInfo, spec: TeamSpec, timeoutMs: number): Promise<TeamResult>;
+  /** H32: o cofre de um workspace. */
+  vault?(ws: string): VaultStore;
+  /** H32: resumo de conversa mandado junto com a resposta (vai para o cofre). */
+  onReplySummary?(corr: string, summary: string, by: string): void;
 }
 
 /** Capacidade exigida por método; os ausentes são livres para qualquer identidade autenticada. */
-const REQUIRES: Partial<Record<MethodName, Capability>> = { ask: 'ask', say: 'say', reply: 'reply', 'note.write': 'note.write', 'portal.do': 'portal.use', 'craft.open': 'portal.use' };
+const REQUIRES: Partial<Record<MethodName, Capability>> = {
+  ask: 'ask',
+  say: 'say',
+  reply: 'reply',
+  'note.write': 'note.write',
+  'portal.do': 'portal.use',
+  'craft.open': 'portal.use',
+  'team.propose': 'team',
+  'vault.list': 'vault',
+  'vault.read': 'vault',
+  'vault.write': 'vault',
+  'vault.search': 'vault',
+};
 
 /** Métodos que só fazem sentido para um nó (o humano não tem terminal nem hooks). */
-const NODE_ONLY = new Set<MethodName>(['reply', 'hook', 'status.set']);
+const NODE_ONLY = new Set<MethodName>(['reply', 'hook', 'status.set', 'team.propose', 'vault.list', 'vault.read', 'vault.write', 'vault.search']);
 
 class RpcFailure extends Error {
   readonly code: RpcErrorCode;
@@ -208,6 +229,7 @@ const HANDLERS: { [M in MethodName]: Handler<M> } = {
 
   reply: (ctx, c, p) => {
     const r = ctx.bus.reply({ from: c.info!.ref, corr: p.corr, text: p.text, status: p.status });
+    if (p.summary) ctx.onReplySummary?.(p.corr, p.summary, c.sender.name);
     return { id: r.id };
   },
 
@@ -343,7 +365,34 @@ const HANDLERS: { [M in MethodName]: Handler<M> } = {
     }
     return { craft: ctx.crafts.info(found.id, found.label) };
   },
+
+  // Mestre (H32): a proposta vai para o humano; nada é criado sem ele aprovar.
+  'team.propose': async (ctx, c, p) => {
+    if (!ctx.proposeTeam) throw new RpcFailure(RpcErrorCode.REJECTED, 'este Regente não monta equipes');
+    try {
+      return await ctx.proposeTeam(c.info!, p.spec, p.timeout_ms);
+    } catch (e) {
+      if (e instanceof TeamError) throw new RpcFailure(e.reason === 'invalid' ? RpcErrorCode.INVALID_PARAMS : RpcErrorCode.REJECTED, e.message);
+      throw e;
+    }
+  },
+
+  // Cofre (H32): o do workspace de quem pergunta.
+  'vault.list': (ctx, c, p) => vaultCall(ctx, c, (v) => ({ root: v.dir, pages: v.list(p.dir) })),
+  'vault.read': (ctx, c, p) => vaultCall(ctx, c, (v) => v.read(p.path)),
+  'vault.write': (ctx, c, p) => vaultCall(ctx, c, (v) => ({ page: v.write(p.path, p.text, { mode: p.mode, author: c.sender.name }) })),
+  'vault.search': (ctx, c, p) => vaultCall(ctx, c, (v) => ({ hits: v.search(p.query, p.limit) })),
 };
+
+function vaultCall<T>(ctx: ApiContext, c: Caller, fn: (v: VaultStore) => T): T {
+  if (!ctx.vault || c.sender.kind !== 'node') throw new RpcFailure(RpcErrorCode.REJECTED, 'o cofre é do workspace de um agente');
+  try {
+    return fn(ctx.vault(c.sender.ws));
+  } catch (e) {
+    if (e instanceof VaultError) throw new RpcFailure(e.reason === 'not_found' ? RpcErrorCode.NOT_FOUND : RpcErrorCode.REJECTED, e.message);
+    throw e;
+  }
+}
 
 /** Apps de criação ligados (o humano vê todos), com o prefixo das ferramentas: `filmcraft`, `filmcraft_2`… */
 function linkedCrafts(ctx: ApiContext, c: Caller): CraftInfo[] {

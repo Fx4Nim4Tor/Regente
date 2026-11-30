@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { SKILL_BODY, skillMarkdown, writeClaudePlugin } from './regente-skill.ts';
+import { MASTER_SKILL, SKILL_BODY, skillMarkdown, writeClaudePlugin } from './regente-skill.ts';
 
 let dir: string | undefined;
 afterEach(() => {
@@ -11,7 +11,7 @@ afterEach(() => {
 });
 
 /** Subcomandos que a CLI tem hoje (tarefa 8). A skill não pode ensinar comando inexistente. */
-const CLI_COMMANDS = new Set(['whoami', 'list', 'ask', 'say', 'reply', 'wait', 'orders', 'inbox', 'status', 'debug', 'hook', 'note', 'portal', 'attach', 'folder', 'android', 'browser', 'craft', 'mcp']);
+const CLI_COMMANDS = new Set(['whoami', 'list', 'ask', 'say', 'reply', 'wait', 'orders', 'inbox', 'status', 'debug', 'hook', 'note', 'portal', 'attach', 'folder', 'android', 'browser', 'craft', 'mcp', 'vault', 'team']);
 
 describe('skill regente', () => {
   it('tem frontmatter com nome e descrição', () => {
@@ -23,6 +23,13 @@ describe('skill regente', () => {
     const used = [...SKILL_BODY.matchAll(/`regente ([a-z]+)/g)].map((m) => m[1]!);
     expect(used.length).toBeGreaterThan(5);
     for (const c of used) expect(CLI_COMMANDS.has(c), c).toBe(true);
+  });
+
+  it('a skill do Mestre (H32) só cita comandos que a CLI tem e não usa marca de terceiros', () => {
+    const used = [...MASTER_SKILL.matchAll(/`regente ([a-z]+)/g)].map((m) => m[1]!);
+    expect(used).toContain('team');
+    for (const c of used) expect(CLI_COMMANDS.has(c), c).toBe(true);
+    expect(MASTER_SKILL.toLowerCase()).not.toMatch(/maestri|maestro\b/);
   });
 
   it('descreve os cabeçalhos exatamente como o daemon os entrega', () => {

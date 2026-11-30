@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AgentProfile } from '@regente/adapters';
 import { Daemon } from '@regente/daemon';
-import { ExitCode, newId } from '@regente/protocol';
+import { ExitCode, MAESTRO_CAPABILITIES, newId } from '@regente/protocol';
 import { FAKEAGENT_MAIN } from '@regente/testkit';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseDuration, run, type CliIO } from './commands.ts';
@@ -194,6 +194,46 @@ describe('regente note (L6)', () => {
     expect(await cli(['note', 'append', 'Plano', '- item novo'], agentEnv('Dev'))).toMatchObject({ code: ExitCode.OK });
     expect(daemon.notes.find('Plano')?.text).toBe('tudo feito\n- item novo');
     expect((await cli(['note', 'write', 'Plano', 'x'], agentEnv('Líder'))).code).toBe(ExitCode.TARGET_NOT_FOUND);
+  });
+});
+
+describe('regente vault e regente team (H32)', () => {
+  it('o cofre do workspace: gravar, acrescentar, listar, ler e procurar; o humano não tem cofre pela CLI', async () => {
+    expect(await cli(['vault', 'write', 'decisoes/2026-11-29-db.md', '--stdin'], agentEnv('Dev'), '# Banco\n\nUsar Postgres 16.')).toMatchObject({ code: ExitCode.OK });
+    expect((await cli(['vault', 'append', 'memoria/dev.md', '- testes com vitest'], agentEnv('Dev'))).code).toBe(ExitCode.OK);
+    const list = await cli(['vault'], agentEnv('QA'));
+    expect(list.out).toContain('decisoes/2026-11-29-db.md\tUsar Postgres 16.');
+    expect(list.out).toContain('index.md');
+    expect((await cli(['vault', 'read', 'memoria/dev.md'], agentEnv('QA'))).out).toContain('- testes com vitest');
+    const found = await cli(['vault', 'search', 'postgres'], agentEnv('QA'));
+    expect(found.out).toBe('decisoes/2026-11-29-db.md\tBanco\n  Usar Postgres 16.\n');
+    expect((await cli(['vault', 'write', 'index.md', 'x'], agentEnv('Dev'))).code).toBe(ExitCode.REJECTED);
+    expect((await cli(['vault', 'read', '../workspace.json'], agentEnv('Dev'))).code).toBe(ExitCode.REJECTED);
+    expect((await cli(['vault'], humanEnv())).code).toBe(ExitCode.PERMISSION_DENIED);
+  });
+
+  it('team propose: só o Mestre; espera o humano; aprovada cria, cancelada não', async () => {
+    const { info, token } = daemon.addExternalNode({ name: 'Mestre', ws: WS, preset: 'external', capabilities: MAESTRO_CAPABILITIES });
+    const env = { ...agentEnv('Dev'), REGENTE_NODE_ID: info.ref.node, REGENTE_TOKEN: token };
+    const spec = JSON.stringify({ summary: 'Só o briefing', notes: [{ ref: 'n1', title: 'Briefing', text: '## Meta', connect: ['self'] }] });
+    expect((await cli(['team', 'propose', '--stdin'], agentEnv('Dev'), spec)).code).toBe(ExitCode.PERMISSION_DENIED);
+    // Sem a janela aberta, ninguém aprova: erro claro.
+    const closed = await cli(['team', 'propose', '--stdin'], env, spec);
+    expect(closed.code).toBe(ExitCode.REJECTED);
+    expect(closed.err).toMatch(/precisa estar aberto/);
+    const decisions: Array<'approved' | 'rejected'> = ['approved', 'rejected'];
+    daemon.team.addSink({ show: (p) => void daemon.team.decide(p.req, decisions.shift()!), gone: () => {} });
+    const ok = await cli(['team', 'propose', '--stdin'], env, spec);
+    expect(ok.code).toBe(ExitCode.OK);
+    expect(ok.out).toMatch(/^decision: approved\nnote n1: o_/);
+    expect(ok.err).toMatch(/waiting for the human/);
+    const note = daemon.notes.find('Briefing')!;
+    expect(daemon.directory.connected(note.id, info.ref.node)).toBe(true);
+    const no = await cli(['team', 'propose', '--stdin'], env, spec.replace('Briefing', 'Outro'));
+    expect(no.code).toBe(ExitCode.REJECTED);
+    expect(no.out).toMatch(/decision: rejected/);
+    expect(daemon.notes.find('Outro')).toBeUndefined();
+    expect((await cli(['team', 'propose', '--stdin'], env, '{ruim')).code).toBe(ExitCode.USAGE);
   });
 });
 

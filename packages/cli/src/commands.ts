@@ -47,7 +47,7 @@ export const USAGE = `regente ${REGENTE_VERSION} — talk to other agents throug
   regente ask <target> [text] [--stdin|--file F] [--timeout 10m] [--thread T] [--no-wait] [--json]
   regente ask --batch <json|-> [--timeout 10m]
   regente say <target> [text] [--stdin|--file F] [--thread T] [--json]
-  regente reply <msgId> [text] [--stdin|--file F] [--status ok|error|partial]
+  regente reply <msgId> [text] [--stdin|--file F] [--status ok|error|partial] [--summary "one line"]
   regente wait <msgId> [--timeout 10m] [--json]
   regente orders [--all] [--limit N] [--json]     orders you sent to agents you lead, and how each is going
   regente inbox [list] [--unread] [--limit N] [--json]
@@ -57,6 +57,12 @@ export const USAGE = `regente ${REGENTE_VERSION} — talk to other agents throug
   regente note [list] [--json]                    notes connected to you on the canvas
   regente note read <title|id> [--json]
   regente note write|append <title|id> [text] [--stdin|--file F]
+  regente vault [list [folder]] [--json]          the workspace vault: pages with one-line summaries
+  regente vault read <page> [--json]
+  regente vault write|append <page> [text] [--stdin|--file F]
+  regente vault search <words> [--limit N] [--json]
+  regente team propose [file.json] [--stdin] [--timeout 30m] [--json]
+                                                  (Mestre) propose a team; the human approves it on the canvas
   regente attach [list] [--json]                  files attached to the canvas and connected to you
   regente attach read <name|id>                   text files: prints the text; images/PDFs: prints the path
   regente attach path <name|id>
@@ -296,6 +302,88 @@ const COMMANDS: Record<string, Command> = {
       return ExitCode.OK;
     }
     throw new CliError(ExitCode.USAGE, `unknown note command: ${sub} (list, read, write, append)`);
+  },
+
+  /** H32: o cofre do workspace (memória compartilhada em Markdown). */
+  async vault(client, args, io) {
+    const [sub = 'list', ...rest] = args;
+    if (sub === 'list') {
+      const { values, positionals } = parse(rest, JSON_OPT);
+      const r = await client.call('vault.list', positionals[0] ? { dir: positionals[0] } : {});
+      if (values['json']) printJson(io, r);
+      else if (r.pages.length === 0) io.stdout(`the vault is empty (${r.root})\n`);
+      else for (const pg of r.pages) io.stdout(`${pg.path}\t${pg.summary || pg.title}\n`);
+      return ExitCode.OK;
+    }
+    if (sub === 'read') {
+      const { values, positionals } = parse(rest, JSON_OPT);
+      const [path] = positionals;
+      if (!path) throw new CliError(ExitCode.USAGE, 'usage: regente vault read <page>');
+      const r = await client.call('vault.read', { path });
+      if (values['json']) printJson(io, r);
+      else io.stdout(r.text.endsWith('\n') || r.text === '' ? r.text : `${r.text}\n`);
+      return ExitCode.OK;
+    }
+    if (sub === 'write' || sub === 'append') {
+      // Como nas notas: texto que começa com "- " é texto, não opção.
+      const { values, positionals } = parse(
+        rest.map((a, i) => (/^-[\s\d]/.test(a) && rest[i - 1] !== '--file' ? `\u0000${a}` : a)),
+        { ...TEXT_OPTS, ...JSON_OPT },
+      );
+      for (let i = 0; i < positionals.length; i++) if (positionals[i]!.startsWith('\u0000')) positionals[i] = positionals[i]!.slice(1);
+      const [path, ...words] = positionals;
+      if (!path) throw new CliError(ExitCode.USAGE, `usage: regente vault ${sub} <page> [text]`);
+      const text = await bodyText(io, words, values);
+      const r = await client.call('vault.write', { path, text, mode: sub === 'append' ? 'append' : 'replace' });
+      if (values['json']) printJson(io, r);
+      else io.stderr(`${sub === 'append' ? 'appended to' : 'wrote'} ${r.page.path} (${r.page.bytes} bytes)\n`);
+      return ExitCode.OK;
+    }
+    if (sub === 'search') {
+      const { values, positionals } = parse(rest, { ...JSON_OPT, limit: { type: 'string' } });
+      const query = positionals.join(' ').trim();
+      if (!query) throw new CliError(ExitCode.USAGE, 'usage: regente vault search <words>');
+      const limit = values['limit'] ? Math.max(1, Math.min(30, Number(values['limit']) || 10)) : 10;
+      const r = await client.call('vault.search', { query, limit });
+      if (values['json']) printJson(io, r);
+      else if (r.hits.length === 0) io.stdout('nothing found\n');
+      else for (const h of r.hits) io.stdout(`${h.path}\t${h.title}\n  ${h.line}\n`);
+      return ExitCode.OK;
+    }
+    throw new CliError(ExitCode.USAGE, `unknown vault command: ${sub} (list, read, write, append, search)`);
+  },
+
+  /** H32: o Mestre propõe uma equipe; espera o humano aprovar no canvas. */
+  async team(client, args, io) {
+    const [sub, ...rest] = args;
+    if (sub !== 'propose') throw new CliError(ExitCode.USAGE, 'usage: regente team propose [file.json] [--stdin] [--timeout 30m]');
+    const { values, positionals } = parse(rest, { ...TEXT_OPTS, ...JSON_OPT, timeout: { type: 'string' } });
+    const file = positionals[0] && positionals[0] !== '-' ? positionals[0] : typeof values['file'] === 'string' ? values['file'] : null;
+    let raw: string;
+    if (file) {
+      try {
+        raw = io.readFile(file);
+      } catch {
+        throw new CliError(ExitCode.USAGE, `cannot read ${file}`);
+      }
+    } else raw = await io.readStdin();
+    let spec: unknown;
+    try {
+      spec = JSON.parse(raw);
+    } catch (e) {
+      throw new CliError(ExitCode.USAGE, `the proposal is not valid JSON: ${(e as Error).message}`);
+    }
+    const timeout = typeof values['timeout'] === 'string' ? parseDuration(values['timeout']) : 30 * 60_000;
+    io.stderr('[regente] proposal sent; waiting for the human to approve it on the canvas…\n');
+    const r = await client.call('team.propose', { spec: spec as never, timeout_ms: timeout });
+    if (values['json']) printJson(io, r);
+    else {
+      io.stdout(`decision: ${r.decision}${r.message ? ` — ${r.message}` : ''}\n`);
+      for (const [ref, id] of Object.entries(r.created)) io.stdout(`agent ${ref}: ${id}\n`);
+      for (const [ref, id] of Object.entries(r.notes)) io.stdout(`note ${ref}: ${id}\n`);
+      for (const id of r.removed) io.stdout(`removed: ${id}\n`);
+    }
+    return r.decision === 'approved' || r.decision === 'edited' ? ExitCode.OK : r.decision === 'timeout' ? ExitCode.TIMEOUT : ExitCode.REJECTED;
   },
 
   /** Anexos (arquivos) ligados a você (C5): list, read, path. */
@@ -601,12 +689,13 @@ const COMMANDS: Record<string, Command> = {
   },
 
   async reply(client, args, io) {
-    const { values, positionals } = parse(args, { ...TEXT_OPTS, ...JSON_OPT, status: { type: 'string' } });
+    const { values, positionals } = parse(args, { ...TEXT_OPTS, ...JSON_OPT, status: { type: 'string' }, summary: { type: 'string' } });
     const [corr, ...rest] = positionals;
     if (!corr) throw new CliError(ExitCode.USAGE, 'usage: regente reply <msgId> [text]');
     const status = ReplyStatus.safeParse(values['status'] ?? 'ok');
     if (!status.success) throw new CliError(ExitCode.USAGE, '--status must be ok, error or partial');
-    const r = await client.call('reply', { corr, text: await bodyText(io, rest, values), status: status.data });
+    const summary = typeof values['summary'] === 'string' && values['summary'].trim() ? values['summary'].trim().slice(0, 500) : undefined;
+    const r = await client.call('reply', { corr, text: await bodyText(io, rest, values), status: status.data, ...(summary && { summary }) });
     if (values['json']) printJson(io, r);
     else io.stdout(`${r.id}\n`);
     return ExitCode.OK;

@@ -50,6 +50,7 @@ contextBridge.exposeInMainWorld('regente', {
   setPortalDownloads: (id: number, dir: string | null): Promise<boolean> => ipcRenderer.invoke('regente:portal-downloads', id, dir),
   folderList: (dir: string): Promise<Array<{ name: string; size: number; mtime: number }> | null> => ipcRenderer.invoke('regente:folder-list', dir),
   folderOpen: (dir: string, name: string | null): Promise<string> => ipcRenderer.invoke('regente:folder-open', dir, name),
+  vaultOpen: (ws: string, how: 'obsidian' | 'folder'): Promise<string> => ipcRenderer.invoke('regente:vault-open', ws, how),
   /** Navegador para os agentes (F3): roteiro `regente browser` rodado pelo CDP no portal. */
   browserExec: (id: number, script: string, quiet: boolean): Promise<{ ok: boolean; output: string }> => ipcRenderer.invoke('regente:browser-exec', id, script, quiet),
   /** Portal (G1): busca na página e avisos (download bloqueado, Ctrl+F). */

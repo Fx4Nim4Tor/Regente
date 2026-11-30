@@ -83,7 +83,7 @@ export const AutomationId = idSchema('automation');
 export const CraftId = idSchema('craft');
 
 /** Título de nota: curto, sem caracteres de controle (aparece em `regente note list`). */
-export const NoteTitle = z.string().trim().min(1).max(60).regex(/^[^p{Cc}p{Cf}]+$/u, 'título com caractere proibido');
+export const NoteTitle = z.string().trim().min(1).max(60).regex(/^[^\p{Cc}\p{Cf}]+$/u, 'título com caractere proibido');
 
 /** Texto de uma nota (Markdown). */
 export const NOTE_MAX_CHARS = 64 * 1024;
