@@ -989,6 +989,12 @@ if (!app.requestSingleInstanceLock()) {
       if (!fromApp(e)) throw new Error('origem recusada');
       return supervisor!.connection();
     });
+    // H39: copiar texto (convite etc.). A página não tem a permissão da área de transferência.
+    ipcMain.handle('regente:copy-text', async (e, text: unknown) => {
+      if (!fromApp(e) || typeof text !== 'string' || text.length > 100_000) return false;
+      await clipboard.writeText(text);
+      return (await clipboard.readText()) === text;
+    });
     ipcMain.handle('regente:pick-folder', async (e) => {
       if (!fromApp(e) || !win) return null;
       const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Pasta de trabalho do agente' });

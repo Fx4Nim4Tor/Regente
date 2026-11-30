@@ -381,6 +381,8 @@ const COMMANDS: Record<string, Command> = {
       io.stdout(`decision: ${r.decision}${r.message ? ` — ${r.message}` : ''}\n`);
       for (const [ref, id] of Object.entries(r.created)) io.stdout(`agent ${ref}: ${id}\n`);
       for (const [ref, id] of Object.entries(r.notes)) io.stdout(`note ${ref}: ${id}\n`);
+      for (const [ref, id] of Object.entries(r.crafts ?? {})) io.stdout(`app ${ref}: ${id}\n`);
+      for (const ref of r.installing ?? []) io.stdout(`app ${ref}: installing (appears on the canvas when done)\n`);
       for (const id of r.removed) io.stdout(`removed: ${id}\n`);
     }
     return r.decision === 'approved' || r.decision === 'edited' ? ExitCode.OK : r.decision === 'timeout' ? ExitCode.TIMEOUT : ExitCode.REJECTED;

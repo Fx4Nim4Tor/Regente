@@ -101,6 +101,45 @@ describe('Mestre que monta a equipe (H32)', () => {
     expect(lay[note.id]!.y).toBeGreaterThan(lay[dev.ref.node]!.y + 300);
   });
 
+  it('H39: com FilmCraft e PhotoCraft: o instalado entra junto, ligado a quem usa; o outro instala e entra ao terminar', async () => {
+    root = mkdtempSync(join(tmpdir(), 'regente-team-'));
+    const { d, shown } = await open();
+    // O FilmCraft já está no computador; o PhotoCraft não (a "instalação" só marca como instalado).
+    const have = new Set<string>(['filmcraft']);
+    const inst = d.crafts.installer as unknown as { installed: (a: string) => unknown; install: (a: string) => Promise<unknown> };
+    inst.installed = (a) => (have.has(a) ? { app: a, version: '1.0.0', dir: root } : null);
+    inst.install = async (a) => {
+      await tick();
+      have.add(a);
+      return { app: a, version: '1.0.0', dir: root };
+    };
+    const m = d.addFromPreset({ ws, preset: 'mestre', name: 'Mestre', cwd: root });
+    d.setLayout([{ node: m.ref.node, x: 0, y: 0, w: 560, h: 360 }], null, ws);
+    const result = d.proposeTeam(
+      m.ref.node,
+      spec({
+        crafts: [
+          { ref: 'c1', app: 'filmcraft', connect: ['a1'] },
+          { ref: 'c2', app: 'photocraft' },
+        ],
+      }),
+      5000,
+    );
+    await tick();
+    await d.team.decide(shown[0]!.req, 'approved');
+    const r = await result;
+    const film = d.crafts.get(r.crafts!['c1']!)!;
+    expect(film).toMatchObject({ app: 'filmcraft', ws });
+    expect(d.directory.connected(film.id, r.created['a1']!)).toBe(true);
+    expect(d.layout().nodes[film.id]!.y).toBeGreaterThan(d.layout().nodes[r.notes['n1']!]!.y);
+    expect(r.installing).toEqual(['c2']);
+    // Ao terminar de instalar, o PhotoCraft aparece ligado ao Mestre (ninguém foi indicado).
+    await expect.poll(() => d.crafts.all().find((c) => c.app === 'photocraft'), { timeout: 3000 }).toBeTruthy();
+    const photo = d.crafts.all().find((c) => c.app === 'photocraft')!;
+    expect(d.directory.connected(photo.id, m.ref.node)).toBe(true);
+    expect(d.layout().nodes[photo.id]!.x).toBeGreaterThan(d.layout().nodes[film.id]!.x);
+  });
+
   it('cancelada ou sem resposta: nada é criado; editada: só o que ficou', async () => {
     root = mkdtempSync(join(tmpdir(), 'regente-team-'));
     const { d, shown } = await open();

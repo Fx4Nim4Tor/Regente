@@ -2308,11 +2308,18 @@ ${String(e)}`);
     expect(text).toMatch(/Equipe proposta por Mestre/i);
     expect(text).toContain('Equipe de teste');
     expect(text).toContain('Faz a parte A');
-    expect(text).toContain('Dev → QA');
     expect(text).toContain('Briefing');
-    // Tira o QA (a ligação dele some junto) e cria.
+    // H39: prévia no padrão do canvas: os blocos (Mestre, Dev, QA), a nota e as setas de quem manda
+    // (Mestre → Dev, Dev → QA).
+    const preview = modal.locator('.team-canvas');
+    await expect.poll(() => preview.locator('.panel-name').allInnerTexts()).toEqual(['Mestre', 'Dev', 'QA']);
+    await preview.locator('.note', { hasText: 'Briefing' }).waitFor();
+    await expect.poll(() => preview.locator('.react-flow__edge.link.lead').count()).toBe(2);
+    await shot(page, 'h39-previa-equipe');
+    // Tira o QA (o bloco e a ligação dele somem da prévia) e cria.
     await modal.locator('.team-agent[data-ref="a2"] input[type="checkbox"]').uncheck();
-    expect(await modal.innerText()).not.toContain('Dev → QA');
+    await expect.poll(() => preview.locator('.panel-name').allInnerTexts()).toEqual(['Mestre', 'Dev']);
+    await expect.poll(() => preview.locator('.react-flow__edge.link.lead').count()).toBe(1);
     await modal.locator('#team-create').click();
     await modal.waitFor({ state: 'detached' });
     await panel(page, 'Dev').waitFor();
@@ -2434,6 +2441,11 @@ describe('C6: compartilhar ao vivo (duas janelas, mesma máquina)', () => {
     await host.click('#share-invite');
     const invite = await host.locator('#share-invite-text').inputValue();
     expect(invite).toMatch(/^regente:/);
+    // H39: o botão copia de verdade para a área de transferência do Windows.
+    await app!.evaluate(({ clipboard }) => clipboard.writeText('antes'));
+    await host.click('#share-copy');
+    await expect.poll(() => host.locator('#share-copy').innerText()).toBe('Copiado');
+    expect(await app!.evaluate(({ clipboard }) => clipboard.readText())).toBe(invite);
     await host.keyboard.press('Escape');
     await expect.poll(() => host.locator('#share-banner').innerText()).toContain('esperando');
 

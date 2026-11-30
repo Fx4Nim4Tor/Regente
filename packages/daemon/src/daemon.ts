@@ -1708,6 +1708,9 @@ export class Daemon {
     const master = p.master;
     const created: Record<string, string> = {};
     const notes: Record<string, string> = {};
+    const crafts: Record<string, string> = {};
+    const installing: string[] = [];
+    const later: Array<{ app: CraftApp; rect: SavedRect; users: string[] }> = [];
     const idOf = (r: string): string => (r === 'self' ? master : (created[r] ?? notes[r] ?? r));
     const base = this.#layout.get(master) ?? { x: 0, y: 0, w: TEAM_NODE_W, h: TEAM_NODE_H };
     const cols = Math.min(3, Math.max(1, spec.agents.length));
@@ -1738,14 +1741,45 @@ export class Daemon {
         this.setLinkLead(master, created[a.ref]!, master);
       }
       for (const n of spec.notes) for (const c of n.connect) this.connect(notes[n.ref]!, idOf(c));
+      // H39: apps de criação abaixo das notas, ligados a quem vai usar (sem ninguém: o Mestre).
+      const craftY = base.y + rows * (TEAM_NODE_H + TEAM_GAP) + (spec.notes.length ? NOTE_H + TEAM_GAP : 0);
+      spec.crafts.forEach((c, i) => {
+        const rect = { x: base.x + base.w + TEAM_GAP + i * (CRAFT_W + TEAM_GAP), y: craftY, w: CRAFT_W, h: CRAFT_H };
+        const users = (c.connect.length ? c.connect : ['self']).map(idOf);
+        if (this.crafts.installer.installed(c.app)) {
+          const k = this.crafts.add({ ws: p.ws, app: c.app });
+          crafts[c.ref] = k.id;
+          rects.push({ node: k.id, ...rect });
+          for (const u of users) this.connect(k.id, u);
+        } else {
+          installing.push(c.ref);
+          later.push({ app: c.app, rect, users });
+        }
+      });
       this.setLayout(rects, null, p.ws, null);
     } catch (e) {
       for (const id of Object.values(created)) await this.removeNode(id).catch(() => {});
       for (const id of Object.values(notes)) this.notes.remove(id);
+      for (const id of Object.values(crafts)) this.crafts.remove(id);
       throw e;
     }
     for (const id of spec.remove) await this.removeNode(id).catch(() => {});
-    return { created, notes, removed: [...spec.remove] };
+    for (const l of later) this.#craftWhenInstalled(p.ws, l.app, l.rect, l.users);
+    return { created, notes, removed: [...spec.remove], ...(Object.keys(crafts).length && { crafts }), ...(installing.length && { installing }) };
+  }
+
+  /** H39: instala o app de criação e, ao terminar, põe no canvas ligado a quem vai usar. */
+  #craftWhenInstalled(ws: string, app: CraftApp, rect: SavedRect, users: string[]): void {
+    this.crafts.install(app);
+    void this.crafts
+      .installing(app)
+      .then(() => {
+        if (!this.#workspaces.has(ws) || !this.crafts.installer.installed(app)) return;
+        const k = this.crafts.add({ ws, app });
+        this.setLayout([{ node: k.id, ...rect }], null, ws, null);
+        for (const u of users) if (this.#nodes.has(u)) this.connect(k.id, u);
+      })
+      .catch((e: unknown) => console.error(`regented: instalando ${app} para a equipe:`, e));
   }
 
   #pruned = new Map<string, number>();

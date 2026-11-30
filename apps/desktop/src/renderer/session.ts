@@ -72,6 +72,7 @@ declare global {
       platform: string;
       connection(): Promise<Connection>;
       pickFolder(): Promise<string | null>;
+      copyText(text: string): Promise<boolean>;
       setTheme(theme: 'light' | 'dark'): void;
       ready(): void;
       saveTemplate(name: string, text: string): Promise<string | null>;
