@@ -198,6 +198,7 @@ public static class Catcher {
   const uint ASYNC = 0x4000, NOSIZE = 0x0001, NOMOVE = 0x0002, NOZORDER = 0x0004, NOACTIVATE = 0x0010, FRAME = 0x0020;
   static readonly WinEventProc proc = OnEvent;
   static System.Threading.Thread hookThread, finisher;
+  static readonly System.Threading.ManualResetEvent hooked = new System.Threading.ManualResetEvent(false);
   static volatile int deadline;
   static volatile string root = "";
   static readonly object gate = new object();
@@ -220,6 +221,8 @@ public static class Catcher {
         hookThread.IsBackground = true;
         hookThread.Start();
       }
+      // Só responde com o gancho já instalado: o app pode abrir logo em seguida.
+      hooked.WaitOne(3000);
       // O app pode ter criado a janela (ainda invisível) antes deste aviso chegar.
       System.Threading.ThreadPool.QueueUserWorkItem(_ => RegWin.EnumWindows((h, l) => { if (!RegWin.IsWindowVisible(h)) { try { Touch(h, true); } catch { } } return true; }, IntPtr.Zero));
       if (finisher == null || !finisher.IsAlive) {
@@ -264,6 +267,7 @@ public static class Catcher {
   static void HookLoop() {
     SetWinEventHook(0x8000, 0x800B, IntPtr.Zero, proc, 0, 0, 0x0000 | 0x0002);
     SetWinEventHook(0x0003, 0x0003, IntPtr.Zero, proc, 0, 0, 0x0000 | 0x0002);
+    hooked.Set();
     MSG m;
     while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) { TranslateMessage(ref m); DispatchMessage(ref m); }
   }

@@ -15,7 +15,7 @@ import { appPixels } from '../shared/craft-input.ts';
 import { Icon } from './Icon.tsx';
 import { ConnHandles } from './Links.tsx';
 import { renderSkillMarkdown } from './skill-markdown.ts';
-import { session, useSession } from './session.ts';
+import { openCraft, session, useSession } from './session.ts';
 import { setCraftToPlace } from './placement-store.ts';
 import { setTool } from './tool-store.ts';
 import { ask } from './Confirm.tsx';
@@ -285,7 +285,7 @@ export function CraftNode({ data, selected, width, height, positionAbsoluteX, po
     return () => window.removeEventListener('pointerdown', down, true);
   }, [editing]);
 
-  const open = () => session.request('craft.open', { craft: c.id }).catch(fail(`não consegui abrir o ${title}`));
+  const open = () => openCraft(c.id).catch(fail(`não consegui abrir o ${title}`));
   const close = () => session.request('craft.close', { craft: c.id }).catch(fail(`não consegui fechar o ${title}`));
   const remove = async () => {
     if (!(await ask(`Tirar o ${title} do canvas?${c.running ? ' O app aberto vai fechar.' : ''}`))) return;

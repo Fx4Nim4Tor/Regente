@@ -4036,3 +4036,30 @@ button.danger-solid:hover:not(:disabled) {
   padding-left: 18px;
   line-height: 1.8;
 }
+
+/* Escolha (H31): ao ligar dois agentes, como eles vão conversar. */
+.choose-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.choose-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 12px;
+  text-align: left;
+}
+
+.choose-label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.choose-hint {
+  font-size: 12px;
+  opacity: 0.75;
+}
