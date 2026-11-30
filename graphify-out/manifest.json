@@ -150,9 +150,9 @@
     "semantic_hash": "a25f35237b0dba89d13823afb52b8228"
   },
   "apps/desktop/src/main/craft-window.ts": {
-    "mtime": 1795998979.15156,
-    "seen": 1795999019.5082486,
-    "ast_hash": "1a282619ca1e2faa9df67440d1e26b3c",
+    "mtime": 1796001030.30857,
+    "seen": 1796001057.0249155,
+    "ast_hash": "dfa4faa41488e1db302c462664ea5593",
     "semantic_hash": ""
   },
   "apps/desktop/src/main/daemon-process.test.ts": {
@@ -168,10 +168,10 @@
     "semantic_hash": "3a42630c9049c8ce1afabb61bd198eb6"
   },
   "apps/desktop/src/main/main.ts": {
-    "mtime": 1795996504.4930937,
-    "seen": 1795997087.838869,
-    "ast_hash": "0a215fa85b0297d045771a1a97f8bfb3",
-    "semantic_hash": "0a215fa85b0297d045771a1a97f8bfb3"
+    "mtime": 1796001030.3102214,
+    "seen": 1796001057.0259128,
+    "ast_hash": "53cb87ce4a7774c7f08748719e3f2eac",
+    "semantic_hash": ""
   },
   "apps/desktop/src/main/update.test.ts": {
     "mtime": 1795899211.710319,
@@ -198,10 +198,10 @@
     "semantic_hash": "7ddaad106d9b0f9d2472379377f98076"
   },
   "apps/desktop/src/renderer/App.tsx": {
-    "mtime": 1795996504.4978862,
-    "seen": 1795997087.838869,
-    "ast_hash": "77094ce00c9b586e5c712b397e81c2f5",
-    "semantic_hash": "77094ce00c9b586e5c712b397e81c2f5"
+    "mtime": 1796001030.3133845,
+    "seen": 1796001057.0259128,
+    "ast_hash": "7e50c9f4773c1a56ba05601bba60f285",
+    "semantic_hash": ""
   },
   "apps/desktop/src/renderer/AttachmentNode.tsx": {
     "mtime": 1795730015.6023302,
@@ -228,15 +228,15 @@
     "semantic_hash": "83ad417ac4810497965118f3b9f9fd39"
   },
   "apps/desktop/src/renderer/Confirm.tsx": {
-    "mtime": 1795730015.6033304,
-    "seen": 1795997087.838869,
-    "ast_hash": "3a1d6bd2d5f874dec0ec55f59fd236bc",
-    "semantic_hash": "3a1d6bd2d5f874dec0ec55f59fd236bc"
+    "mtime": 1796001030.314732,
+    "seen": 1796001057.0259128,
+    "ast_hash": "25ddada79ab2cbe64ab120862f86be7b",
+    "semantic_hash": ""
   },
   "apps/desktop/src/renderer/CraftNode.tsx": {
-    "mtime": 1795998979.1526241,
-    "seen": 1795999019.5082486,
-    "ast_hash": "03e25f1a312b8d02d8c9e380c0d2a307",
+    "mtime": 1796001030.3167636,
+    "seen": 1796001057.0259128,
+    "ast_hash": "f74da2417c42ba76e8a70bd2b2da6580",
     "semantic_hash": ""
   },
   "apps/desktop/src/renderer/Drawings.tsx": {
@@ -390,10 +390,10 @@
     "semantic_hash": "179c115fe9feb095fd8eb106f6d0251c"
   },
   "apps/desktop/src/renderer/session.ts": {
-    "mtime": 1795996504.4988997,
-    "seen": 1795997087.838869,
-    "ast_hash": "a8f47a11d1d6d02023db6d60278ee596",
-    "semantic_hash": "a8f47a11d1d6d02023db6d60278ee596"
+    "mtime": 1796001030.317979,
+    "seen": 1796001057.0259128,
+    "ast_hash": "d86765b745401024d3fbbfd30a454c0a",
+    "semantic_hash": ""
   },
   "apps/desktop/src/renderer/shot-marks.test.ts": {
     "mtime": 1795811696.7768183,
@@ -522,10 +522,10 @@
     "semantic_hash": "8af677af34973cf7d5efa8326f1fccf9"
   },
   "e2e/desktop.e2e.test.ts": {
-    "mtime": 1795969281.5599623,
-    "seen": 1795997087.838869,
-    "ast_hash": "9ee00c6d7321c0912a3548a36dafbf72",
-    "semantic_hash": "9ee00c6d7321c0912a3548a36dafbf72"
+    "mtime": 1796001030.3262074,
+    "seen": 1796001057.0259128,
+    "ast_hash": "1dfef9f22540303c7a8a2a2f08e0f2be",
+    "semantic_hash": ""
   },
   "eslint.config.js": {
     "mtime": 1795694103.7239947,
