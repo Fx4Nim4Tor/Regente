@@ -168,9 +168,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/main/main.ts": {
-    "mtime": 1796068374.450868,
-    "seen": 1796068409.079503,
-    "ast_hash": "be93370ab5d59ce5d4fc45dce3ef0c50",
+    "mtime": 1796068830.4994075,
+    "seen": 1796068940.0441856,
+    "ast_hash": "066d723677453fe98860741bfed414f5",
     "semantic_hash": ""
   },
   "apps/desktop/src/main/update.test.ts": {

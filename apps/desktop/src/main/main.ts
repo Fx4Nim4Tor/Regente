@@ -7,7 +7,8 @@
  * ficam em `<raiz>/electron`, junto com o resto do Regente.
  */
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync as writeFileSyncFs } from 'node:fs';
-import { spawn as spawnProcess } from 'node:child_process';
+import { execFile, spawn as spawnProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -185,7 +186,48 @@ function endCraftEdit(): void {
 /** A janela de app escondida que a próxima captura da página recebe (H27). */
 let craftCapture: { source: Electron.DesktopCapturerSource; at: number } | null = null;
 app.setPath('userData', join(root, 'electron'));
-app.setAppUserModelId('Regente');
+// H45: a identidade do app na barra de tarefas. Era "Regente": o Windows mostrava esse nome e
+// guardava o ícone velho em cache junto com ela. Com a identidade nova, ele lê nome e ícone de novo.
+const APP_ID = 'Colmeia';
+app.setAppUserModelId(APP_ID);
+
+/**
+ * H45: o ícone com um nome que muda junto com a imagem (o Windows guarda o ícone da barra de
+ * tarefas em cache pelo caminho do arquivo; com o mesmo nome, a troca de ícone não aparecia).
+ */
+let iconCopy: string | null = null;
+function appIcon(): string {
+  const src = join(OUT, process.platform === 'win32' ? 'icon.ico' : 'icon.png');
+  if (process.platform !== 'win32') return src;
+  if (iconCopy) return iconCopy;
+  try {
+    const data = readFileSync(src);
+    const file = join(root, 'run', 'icons', `colmeia-${createHash('sha256').update(data).digest('hex').slice(0, 10)}.ico`);
+    if (!existsSync(file)) {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSyncFs(file, data);
+    }
+    iconCopy = file;
+  } catch {
+    iconCopy = src;
+  }
+  return iconCopy;
+}
+
+/**
+ * H45: o Windows guarda o nome amigável do executável (o do primeiro build era "Electron") e não
+ * relê. Só a entrada do próprio executável do app, no registro do usuário.
+ */
+function fixFriendlyName(): void {
+  if (process.platform !== 'win32' || !app.isPackaged) return;
+  const key = 'HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\MuiCache';
+  for (const [suffix, value] of [
+    ['FriendlyAppName', 'Colmeia'],
+    ['ApplicationCompany', 'Colmeia'],
+  ] as const) {
+    execFile('reg', ['add', key, '/v', `${process.execPath}.${suffix}`, '/t', 'REG_SZ', '/d', value, '/f'], { windowsHide: true }, () => {});
+  }
+}
 
 function findOnPath(name: string): string | null {
   for (const dir of (process.env['PATH'] ?? '').split(delimiter).filter(Boolean)) {
@@ -281,7 +323,7 @@ function createSplash(): void {
     show: false,
     center: true,
     title: 'Colmeia',
-    icon: join(OUT, process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
+    icon: appIcon(),
     // H44: o fundo da animação (marfim; quase-preto no tema escuro), sem piscar outra cor.
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#141413' : '#f4f3ee',
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
@@ -445,7 +487,7 @@ function createWindow(): void {
     minWidth: 900,
     minHeight: 600,
     title: 'Colmeia',
-    icon: join(OUT, process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
+    icon: appIcon(),
     backgroundColor: OVERLAY.light.color,
     show: false,
     // Sem moldura do sistema: o canvas vai até o topo. No Windows/Linux os botões
@@ -468,8 +510,8 @@ function createWindow(): void {
   // (nome, ícone e como reabrir). Sem eles, o Windows grava "Electron" e o ícone que tiver em cache.
   if (process.platform === 'win32' && app.isPackaged) {
     win.setAppDetails({
-      appId: 'Regente',
-      appIconPath: join(OUT, 'icon.ico'),
+      appId: APP_ID,
+      appIconPath: appIcon(),
       appIconIndex: 0,
       relaunchCommand: `"${process.execPath}"`,
       relaunchDisplayName: 'Colmeia',
@@ -564,7 +606,7 @@ function refreshTray(): void {
 }
 
 function createTray(): void {
-  tray = new Tray(join(OUT, process.platform === 'win32' ? 'icon.ico' : 'icon.png'));
+  tray = new Tray(appIcon());
   tray.on('click', showWindow);
   tray.on('balloon-click', () => (updateReady ? restartToUpdate() : showWindow()));
   refreshTray();
@@ -671,6 +713,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   void app.whenReady().then(() => {
+    fixFriendlyName();
     // H31: o vigia das janelas dos apps de criação já pronto e armado antes de qualquer app abrir
     // (o ajudante leva uns segundos para subir; os editores do workspace abrem sozinhos logo).
     if (process.platform === 'win32') void craftWindows.arm(join(root, 'apps'), 120_000).catch(() => {});
