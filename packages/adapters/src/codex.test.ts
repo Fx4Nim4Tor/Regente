@@ -45,7 +45,8 @@ describe('adaptador Codex (H22)', () => {
     try {
       writeFileSync(join(d, 'codex.cmd'), '@echo off');
       writeFileSync(join(d, 'node.exe'), '');
-      expect(findCodex({ PATH: d })).toBeNull(); // sem o pacote, não arrisca o .cmd
+      // H38: sem o pacote ao lado (pnpm, yarn, nvm...), roda o próprio .cmd pelo cmd.
+      expect(findCodex({ PATH: d })).toEqual({ file: 'cmd.exe', prefix: ['/d', '/c', join(d, 'codex.cmd')] });
       mkdirSync(join(d, 'node_modules', '@openai', 'codex', 'bin'), { recursive: true });
       writeFileSync(join(d, 'node_modules', '@openai', 'codex', 'bin', 'codex.js'), '');
       expect(findCodex({ PATH: d })).toEqual({ file: join(d, 'node.exe'), prefix: [join(d, 'node_modules', '@openai', 'codex', 'bin', 'codex.js')] });

@@ -239,6 +239,8 @@ class UiConnection {
           reply(errorResponse(id, e.code, e.message));
           if (e.closeCode) this.close(e.closeCode, e.message);
         } else {
+          // H38: falhas inesperadas ficam no daemon.log (para achar o motivo sem pedir print).
+          console.error(`regented: ${method} falhou:`, e);
           reply(errorResponse(id, RpcErrorCode.INVALID_PARAMS, e instanceof Error ? e.message : String(e)));
         }
       }

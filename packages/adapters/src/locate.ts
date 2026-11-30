@@ -1,7 +1,7 @@
-import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { basename, delimiter, join, sep } from 'node:path';
 
 /**
  * Achar CLIs e saber se a conta está logada (H35). O PATH do Regente é o de quando ele abriu:
@@ -103,4 +103,144 @@ export function codexLoggedIn(env: Record<string, string | undefined> = process.
   if (envGet(env, 'OPENAI_API_KEY')) return true;
   const home = envGet(env, 'CODEX_HOME') ?? join(homedir(), '.codex');
   return existsSync(join(home, 'auth.json'));
+}
+
+/**
+ * H38: CLIs que vêm dentro de apps e extensões (fora do PATH). Quem usa o Claude Code pelo app
+ * Claude ou pela extensão do VS Code/Cursor/Windsurf, ou o Codex pelo app ou pela extensão,
+ * já tem o programa: não precisa instalar de novo.
+ */
+function editorExtensionDirs(env: Record<string, string | undefined>): string[] {
+  const home = envGet(env, 'USERPROFILE') ?? homedir();
+  return ['.vscode', '.vscode-insiders', '.cursor', '.windsurf', '.vscodium', '.trae', '.kiro'].map((d) => join(home, d, 'extensions'));
+}
+
+/** Procura `name` até `depth` pastas abaixo de `root` (sem seguir atalhos), só onde `ok` aceitar. */
+function findBelow(root: string, name: string, depth: number, ok: (file: string) => boolean, out: string[]): void {
+  let entries;
+  try {
+    entries = readdirSync(root, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const e of entries) {
+    const full = join(root, e.name);
+    if (e.isFile() && e.name.toLowerCase() === name && ok(full)) out.push(full);
+    else if (e.isDirectory() && depth > 0) findBelow(full, name, depth - 1, ok, out);
+  }
+}
+
+/** O mais novo (data do arquivo) entre os achados. */
+function newest(files: string[]): string | null {
+  let best: string | null = null;
+  let when = -1;
+  for (const f of files) {
+    try {
+      const t = statSync(f).mtimeMs;
+      if (t > when) {
+        when = t;
+        best = f;
+      }
+    } catch {
+      // sumiu
+    }
+  }
+  return best;
+}
+
+/** O `claude.exe` (a CLI) do app Claude ou de uma extensão de editor, o mais novo. */
+export function bundledClaude(env: Record<string, string | undefined> = process.env): string | null {
+  if (process.platform !== 'win32') return null;
+  const found: string[] = [];
+  // Só a CLI: o executável do app (que também se chama Claude.exe) não fica numa pasta "claude-code".
+  const cli = (f: string) => f.toLowerCase().split(sep).some((part) => part === 'claude-code' || part === 'native-binary');
+  const local = envGet(env, 'LOCALAPPDATA');
+  const roaming = envGet(env, 'APPDATA');
+  // Só as pastas "claude-code" que o app Claude mantém (a CLI fica em <versão>[\<hash>]\claude.exe).
+  const roots: string[] = [];
+  const dataDirs = (base: string) => {
+    try {
+      for (const d of readdirSync(base)) roots.push(join(base, d, 'claude-code'));
+    } catch {
+      // sem a pasta
+    }
+  };
+  if (local) {
+    dataDirs(join(local, 'Claude-Data'));
+    try {
+      for (const pkg of readdirSync(join(local, 'Packages'))) {
+        if (!/^claude/i.test(pkg)) continue;
+        roots.push(join(local, 'Packages', pkg, 'LocalCache', 'Roaming', 'Claude', 'claude-code'));
+        dataDirs(join(local, 'Packages', pkg, 'LocalCache', 'Local', 'Claude-Data'));
+      }
+    } catch {
+      // sem a pasta
+    }
+  }
+  if (roaming) roots.push(join(roaming, 'Claude', 'claude-code'));
+  for (const r of roots) findBelow(r, 'claude.exe', 2, cli, found);
+  for (const ext of editorExtensionDirs(env)) {
+    try {
+      for (const d of readdirSync(ext)) if (/^anthropic\.claude-code/i.test(d)) findBelow(join(ext, d), 'claude.exe', 4, () => true, found);
+    } catch {
+      // sem o editor
+    }
+  }
+  return newest(found);
+}
+
+/** O `codex.exe` (a CLI) de uma extensão de editor ou do app Codex, o mais novo. */
+export function bundledCodex(env: Record<string, string | undefined> = process.env): string | null {
+  if (process.platform !== 'win32') return null;
+  const found: string[] = [];
+  // Só a CLI (numa pasta bin/resources/vendor), nunca o executável do app, que fica na raiz dele.
+  const cli = (f: string) => f.toLowerCase().split(sep).some((part) => ['bin', 'resources', 'vendor', 'windows-x86_64', 'windows-aarch64'].includes(part));
+  for (const ext of editorExtensionDirs(env)) {
+    try {
+      for (const d of readdirSync(ext)) if (/^openai\.chatgpt/i.test(d)) findBelow(join(ext, d), 'codex.exe', 4, cli, found);
+    } catch {
+      // sem o editor
+    }
+  }
+  const local = envGet(env, 'LOCALAPPDATA');
+  if (local) {
+    for (const base of [join(local, 'Programs'), join(local, 'OpenAI'), join(local, 'Packages')]) {
+      try {
+        for (const d of readdirSync(base)) if (/codex|openai|chatgpt/i.test(d)) findBelow(join(base, d), 'codex.exe', 6, cli, found);
+      } catch {
+        // sem a pasta
+      }
+    }
+  }
+  for (const dir of storeAppDirs(/codex|openai/i)) findBelow(dir, 'codex.exe', 4, cli, found);
+  return newest(found.filter((f) => basename(f).toLowerCase() === 'codex.exe'));
+}
+
+let storeApps: { at: number; dirs: Array<{ name: string; dir: string }> } = { at: 0, dirs: [] };
+let storeAsking = false;
+/**
+ * Pastas de apps da Microsoft Store (ficam em WindowsApps, que não dá para listar). A consulta ao
+ * Windows leva ~1 s: roda em segundo plano, no máximo a cada 5 minutos, e vale o que já se sabe
+ * (o daemon procura de novo a cada poucos segundos e pega o resultado na próxima).
+ */
+function storeAppDirs(name: RegExp): string[] {
+  if (process.platform !== 'win32') return [];
+  if (!storeAsking && Date.now() - storeApps.at > 5 * 60_000) {
+    storeAsking = true;
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-Command', 'Get-AppxPackage | ForEach-Object { $_.Name + "|" + $_.InstallLocation }'],
+      { encoding: 'utf8', windowsHide: true, timeout: 8000 },
+      (_err, stdout) => {
+        const dirs: Array<{ name: string; dir: string }> = [];
+        for (const line of (stdout ?? '').split(/\r?\n/)) {
+          const [n, d] = line.split('|');
+          if (n && d) dirs.push({ name: n.trim(), dir: d.trim() });
+        }
+        storeApps = { at: Date.now(), dirs };
+        storeAsking = false;
+      },
+    ).unref();
+  }
+  return storeApps.dirs.filter((a) => name.test(a.name)).map((a) => a.dir);
 }

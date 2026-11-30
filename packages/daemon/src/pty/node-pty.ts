@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process';
+import { statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { spawn as nodePtySpawn, type IPty } from 'node-pty';
 import type { PtyProcess } from './session.ts';
 
@@ -81,6 +83,21 @@ export interface NodePtySpawnOptions {
   env: Record<string, string>;
 }
 
+/**
+ * H38: pasta que não existe neste computador (a de outro PC, de um workspace importado ou
+ * compartilhado, uma pasta apagada) faz o Windows recusar o terminal (erro 267) e o agente não
+ * nasce. Nesse caso o terminal abre na pasta do usuário.
+ */
+export function usableCwd(cwd: string): string {
+  try {
+    if (statSync(cwd).isDirectory()) return cwd;
+  } catch {
+    // não existe ou sem acesso
+  }
+  console.error(`regented: a pasta ${cwd} não existe neste computador; usando ${homedir()}`);
+  return homedir();
+}
+
 export function spawnNodePty(file: string, args: string[], opts: NodePtySpawnOptions): NodePtyProcess {
-  return new NodePtyProcess(nodePtySpawn(file, args, { name: 'xterm-256color', ...opts }));
+  return new NodePtyProcess(nodePtySpawn(file, args, { name: 'xterm-256color', ...opts, cwd: usableCwd(opts.cwd) }));
 }
