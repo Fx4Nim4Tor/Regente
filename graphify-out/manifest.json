@@ -168,9 +168,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/main/main.ts": {
-    "mtime": 1796069073.3071768,
-    "seen": 1796069103.546849,
-    "ast_hash": "066d723677453fe98860741bfed414f5",
+    "mtime": 1796069619.855798,
+    "seen": 1796069751.7217915,
+    "ast_hash": "7797105dfd6fab3612b0f143ee1a5894",
     "semantic_hash": ""
   },
   "apps/desktop/src/main/update.test.ts": {
@@ -1677,6 +1677,18 @@
     "mtime": 1796068374.4438605,
     "seen": 1796068409.0805113,
     "ast_hash": "922decbe1bba9f282f132494fa13eed4",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/main/shortcuts.test.ts": {
+    "mtime": 1796069544.8096392,
+    "seen": 1796069751.7217915,
+    "ast_hash": "b20b6a38cae5c866c91de402060a6aab",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/main/shortcuts.ts": {
+    "mtime": 1796069592.7885425,
+    "seen": 1796069751.7217915,
+    "ast_hash": "66fb55db3088557d0b49b05cad6f12e9",
     "semantic_hash": ""
   }
 }

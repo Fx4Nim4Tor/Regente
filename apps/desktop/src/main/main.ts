@@ -17,6 +17,7 @@ import { AttachmentId, PORTAL_DEVICES, WorkspaceId, type PortalDevice } from '@r
 import { TEMPLATE_MAX_BYTES, daemonInfoFile, regenteHome } from '@regente/storage';
 import { UPDATE_BASE, UPDATE_PUBLIC_KEY, changedFiles, downloadFiles, fetchRelease, isNewer, readLocalManifest, watchUpdates, writeSwapPlan, type Manifest } from './update.ts';
 import { DaemonSupervisor } from './daemon-process.ts';
+import { fixAppShortcuts, shortcutDirs } from './shortcuts.ts';
 import { CraftWindows } from './craft-window.ts';
 import { AndroidManager, type AndroidInput } from './android.ts';
 import { BrowserManager } from './browser/manager.ts';
@@ -714,6 +715,25 @@ if (!app.requestSingleInstanceLock()) {
 
   void app.whenReady().then(() => {
     fixFriendlyName();
+    // H46: atalhos do app (fixado na barra, Menu Iniciar, Área de Trabalho) com a identidade
+    // antiga: atualiza, para a janela aberta se juntar ao ícone fixado.
+    if (process.platform === 'win32' && app.isPackaged) {
+      setTimeout(() => {
+        try {
+          const changed = fixAppShortcuts({
+            exe: process.execPath,
+            appId: APP_ID,
+            icon: appIcon(),
+            description: 'Colmeia: equipes de agentes de IA',
+            dirs: shortcutDirs(process.env),
+            io: { read: (lnk) => shell.readShortcutLink(lnk), update: (lnk, f) => shell.writeShortcutLink(lnk, 'update', f) },
+          });
+          if (changed.length) execFile(join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'ie4uinit.exe'), ['-show'], { windowsHide: true }, () => {});
+        } catch {
+          // sem os atalhos atualizados: o ícone fixado só fica separado
+        }
+      }, 1500);
+    }
     // H31: o vigia das janelas dos apps de criação já pronto e armado antes de qualquer app abrir
     // (o ajudante leva uns segundos para subir; os editores do workspace abrem sozinhos logo).
     if (process.platform === 'win32') void craftWindows.arm(join(root, 'apps'), 120_000).catch(() => {});
