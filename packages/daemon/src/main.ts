@@ -130,6 +130,8 @@ async function main(): Promise<number> {
     trustClaudeFolders: true,
     ...(skillSource && { skillSource }),
     ...(testClaude && { claudePath: testClaude }),
+    // Testes de ponta a ponta: o Claude/Codex são falsos; não pergunta a eles sobre login.
+    ...(values.fakeagent && { checkLogin: false }),
     ...(craft && { craft }),
   });
   const warnings = await daemon.start();

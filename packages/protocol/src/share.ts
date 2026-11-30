@@ -97,6 +97,7 @@ export const SHARE_EDIT_METHODS = new Set([
   'pty.input',
   'agent.join',
   'agent.leave',
+  'agent.pty',
   'bridge.send',
   'bridge.reply',
 ]);
@@ -135,6 +136,14 @@ export const ShareTarget = z.strictObject({ ws: WorkspaceId });
 /** O Claude do convidado entrando no canvas do anfitrião (S4): mesmo id dos dois lados. */
 export const AgentJoin = z.strictObject({ id: NodeId, name: NodeName });
 export const AgentLeave = z.strictObject({ id: NodeId });
+/** H35: a tela do Claude do convidado, para todos verem (a inteira ou o que veio depois). */
+export const AgentPty = z.strictObject({
+  id: NodeId,
+  kind: z.enum(['snapshot', 'data', 'exit']),
+  data: z.string().max(4 * 1024 * 1024),
+  cols: z.number().int().min(1).max(1000).optional(),
+  rows: z.number().int().min(1).max(500).optional(),
+});
 
 /** Mensagem do Claude do convidado para um agente do anfitrião (vai pela ponte). */
 export const BridgeSend = z.strictObject({

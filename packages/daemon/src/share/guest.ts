@@ -283,6 +283,12 @@ export class RemoteLink {
     for (const p of s.presence) this.presence.set(p.id, p);
     this.drawings = s.drawings;
     this.#offs.push(this.#d.bus.onEvent((e) => e.type === 'message' && setImmediate(() => this.#pump(e.message.id))));
+    // H35: seu Claude reiniciado (trocar modelo, MDs): a tela volta a ir para o anfitrião.
+    this.#offs.push(
+      this.#d.onNodeAdded((info) => {
+        if (this.agents.has(info.ref.node)) setImmediate(() => void this.#streamAgent(info.ref.node));
+      }),
+    );
     // Avisa a janela na ordem: workspace, posições, itens, telas (que chegam depois).
     this.#shares.emit({ method: 'workspaces', params: { workspaces: [], active: '' } });
     this.#shares.emit({ method: 'layout', params: { nodes: Object.fromEntries(this.layout) } });
@@ -412,6 +418,10 @@ export class RemoteLink {
       case 'bridge.deliver':
         this.#arrive(n.params);
         return;
+      // H35: alguém (o anfitrião ou outro convidado) digitou no seu Claude.
+      case 'agent.input':
+        if (this.agents.has(n.params.id)) this.#d.node(n.params.id)?.runtime?.humanInput(n.params.data);
+        return;
       default:
         return;
     }
@@ -468,7 +478,47 @@ export class RemoteLink {
       throw e;
     }
     this.#mirrorConnections();
+    void this.#streamAgent(id);
     return info;
+  }
+
+  /**
+   * H35: a tela do seu Claude vai para o anfitrião (e de lá para todos): a inteira e depois o que
+   * muda, juntando os pedaços a cada 40 ms.
+   */
+  async #streamAgent(id: string): Promise<void> {
+    const s = this.#d.session(id);
+    if (!s || this.#closed) return;
+    let pending: string[] | null = [];
+    let buf = '';
+    let timer: NodeJS.Timeout | null = null;
+    const flush = () => {
+      timer = null;
+      if (!buf || this.#closed) return;
+      const data = buf;
+      buf = '';
+      void this.request('agent.pty', { id, kind: 'data', data }).catch(() => {});
+    };
+    const off = s.onData((d) => {
+      if (pending) return void pending.push(d);
+      buf += d;
+      timer ??= setTimeout(flush, 40);
+    });
+    this.#offs.push(off);
+    const snapshot = await s.mirror.serializeNow();
+    const { cols, rows } = s.mirror.term;
+    await this.request('agent.pty', { id, kind: 'snapshot', data: snapshot, cols, rows }).catch(() => {});
+    const early = pending;
+    pending = null;
+    if (early.length) {
+      buf += early.join('');
+      timer ??= setTimeout(flush, 40);
+    }
+    void s.whenExited().then(() => {
+      if (timer) clearTimeout(timer);
+      flush();
+      off();
+    });
   }
 
   async removeAgent(id: string): Promise<void> {

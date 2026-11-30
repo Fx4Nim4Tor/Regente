@@ -205,12 +205,9 @@ describe('compartilhar: editar', () => {
     expect(guest.ui.notes.some((n) => n.method === 'workspaces' && n.params.workspaces.some((w) => w.id === other.id))).toBe(false);
   });
 
-  it('digitar só depois de o anfitrião liberar aquele terminal', async () => {
+  it('H35: quem entra para editar digita em todos os terminais (acesso total), sem liberar um a um', async () => {
     const { host, guest, agent } = await pair('edit');
     await guest.ui.note('node.added', (p) => p.node.id === agent);
-    expect((await guest.ui.call('pty.input', { node: agent, data: 'a' })).error?.message).toMatch(/não liberou/);
-    await host.ui.ok('share.grant', { node: agent, enabled: true });
-    await guest.ui.note('workspaces', (p) => p.workspaces.some((w) => w.remote?.grants.includes(agent)));
     await guest.ui.ok('pty.input', { node: agent, data: 'echo oi\r' });
     await guest.ui.until(() => host.ptys[0]!.written.join('').includes('echo oi'));
   });
@@ -247,6 +244,14 @@ describe('compartilhar: o Claude do convidado', () => {
     const there = await guest.ui.until(() => guest.daemon.bus.all().find((m) => m.to.kind === 'node' && m.to.node === mine.id && m.body.text === 'pronto?'));
     guest.daemon.bus.reply({ from: gref, corr: there.id, text: 'sim' });
     expect((await host.daemon.bus.wait(hask.id, 5000)).reply?.text).toBe('sim');
+
+    // H35: a tela do Claude do convidado chega ao anfitrião, ao vivo, e o anfitrião digita nele.
+    await host.ui.note('pty.snapshot', (p) => p.node === mine.id);
+    await host.ui.until(() => host.ui.notes.some((n) => n.method === 'node.state' && n.params.node.id === mine.id && n.params.node.terminal));
+    guest.ptys.at(-1)!.emit('saida do ajudante');
+    await host.ui.note('pty.data', (p) => p.node === mine.id && p.data.includes('saida do ajudante'));
+    await host.ui.ok('pty.input', { node: mine.id, data: 'do anfitriao' });
+    await guest.ui.until(() => guest.ptys.at(-1)!.written.join('').includes('do anfitriao'));
 
     // Saindo, o agente dele sai do canvas do anfitrião.
     await guest.ui.ok('share.leave', { ws });

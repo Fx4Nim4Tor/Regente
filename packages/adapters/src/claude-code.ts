@@ -1,6 +1,7 @@
+import { searchDirs } from './locate.ts';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { HookEvent } from '@regente/protocol';
 import type { AgentProfile } from './profile.ts';
 
@@ -174,12 +175,14 @@ export function trustClaudeFolder(dir: string, configDir?: string): boolean {
   return true;
 }
 
-/** Acha o executável do Claude Code: PATH, depois o instalador nativo (`~/.local/bin`). */
+/**
+ * Acha o executável do Claude Code: o PATH do Regente, as pastas de instalação comuns e, se ainda
+ * não achou, o PATH atual do registro do Windows (instalado depois de o Regente abrir, H35).
+ */
 export function findClaude(env: Record<string, string | undefined> = process.env): string | null {
   const names = process.platform === 'win32' ? ['claude.exe', 'claude.cmd'] : ['claude'];
-  const pathVar = Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
-  const dirs = (pathVar ? env[pathVar] ?? '' : '').split(delimiter).filter(Boolean);
-  dirs.push(join(homedir(), '.local', 'bin'));
-  for (const d of dirs) for (const n of names) if (existsSync(join(d, n))) return join(d, n);
+  for (const registry of [false, true]) {
+    for (const d of searchDirs(env, registry)) for (const n of names) if (existsSync(join(d, n))) return join(d, n);
+  }
   return null;
 }

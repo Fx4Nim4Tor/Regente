@@ -62,7 +62,8 @@ export function toUiNode(daemon: Daemon, info: NodeInfo): UiNode {
     state: s ? s.state : alive ? 'unknown' : 'exited',
     reason: s?.reason ?? null,
     humanDraft: s?.humanDraft ?? false,
-    terminal: info.runtime !== undefined,
+    // H35: o agente de um convidado também tem tela aqui, quando ele a manda.
+    terminal: info.runtime !== undefined || daemon.remoteTermOf(info.ref.node) !== null,
     cwd: info.cwd ?? null,
     ...(info.owner && { owner: info.owner }),
     ...(daemon.usageOf(info.ref.node) && { usage: daemon.usageOf(info.ref.node)! }),
@@ -297,7 +298,8 @@ class UiConnection {
       case 'pty.input': {
         const link = r.linkOf(p['node'] as string);
         if (!link) return LOCAL;
-        if (!link.info.grants.includes(p['node'] as string)) throw new UiFailure(RpcErrorCode.FORBIDDEN, `${link.info.host} não liberou a digitação neste terminal`);
+        // H35: quem entrou para editar digita em todos os terminais (acesso total).
+        if (link.info.role !== 'edit' && !link.info.grants.includes(p['node'] as string)) throw new UiFailure(RpcErrorCode.FORBIDDEN, `${link.info.host} não liberou a digitação neste terminal`);
         return link.forward('pty.input', params);
       }
       case 'pty.resize':
@@ -529,6 +531,16 @@ class UiConnection {
             gone: (req) => this.#notify({ method: 'team.gone', params: { req } }),
           }),
           d.onVaultChanged((ws) => this.#notify({ method: 'vault.changed', params: { ws } })),
+          // H35: tela de agente de um convidado, ao vivo.
+          d.onRemoteTerm((node, kind, data, cols, rows) =>
+            this.#notify(
+              kind === 'snapshot'
+                ? { method: 'pty.snapshot', params: { node, data, cols: cols ?? 80, rows: rows ?? 24 } }
+                : kind === 'data'
+                  ? { method: 'pty.data', params: { node, data } }
+                  : { method: 'pty.exit', params: { node, exitCode: 0 } },
+            ),
+          ),
           d.folders.onChange((e) =>
             this.#notify(e.type === 'folder' ? { method: 'folder', params: { folder: e.folder } } : { method: 'folder.removed', params: { id: e.id } }),
           ),
@@ -561,6 +573,8 @@ class UiConnection {
       case 'pty.input': {
         const { node, data } = params as { node: string; data: string };
         const info = d.node(node);
+        // H35: agente de um convidado: o que você digita vai para o computador dele.
+        if (!info?.runtime && d.remoteInput(node, data)) return { ok: true };
         if (!info?.runtime) throw new UiFailure(RpcErrorCode.NOT_FOUND, `nó sem terminal: ${node}`);
         info.runtime.humanInput(data);
         return { ok: true };
@@ -893,6 +907,11 @@ class UiConnection {
 
   #attachAll(): void {
     for (const n of this.#daemon.nodes()) void this.#attach(n);
+    // H35: telas guardadas de agentes de convidados.
+    for (const n of this.#daemon.nodes()) {
+      const t = this.#daemon.remoteTermOf(n.ref.node);
+      if (t) this.#notify({ method: 'pty.snapshot', params: { node: n.ref.node, data: t.data, cols: t.cols, rows: t.rows } });
+    }
   }
 
   /**

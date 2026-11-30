@@ -7,6 +7,7 @@ import type { TLSSocket } from 'node:tls';
 import {
   AgentJoin,
   AgentLeave,
+  AgentPty,
   AttachmentUpload,
   BridgeReply,
   BridgeSend,
@@ -90,7 +91,9 @@ export type ShareNotification =
   | UiNotification
   | { method: 'share.workspace'; params: { workspace: UiWorkspace } }
   | { method: 'share.grants'; params: { grants: string[] } }
-  | { method: 'bridge.deliver'; params: BridgeDelivery };
+  | { method: 'bridge.deliver'; params: BridgeDelivery }
+  /** H35: alguém digitou no Claude do convidado: vai para o computador dele. */
+  | { method: 'agent.input'; params: { id: string; data: string } };
 
 type Tagged = TLSSocket & { regenteInvite?: string };
 
@@ -417,7 +420,10 @@ class GuestConnection {
     if (this.#helloTimer) clearTimeout(this.#helloTimer);
     for (const off of this.#offs.splice(0)) off();
     // O Claude do convidado sai junto com ele.
-    for (const a of this.#agents) void this.#d.removeNode(a).catch(() => {});
+    for (const a of this.#agents) {
+      this.#d.setRemoteInput(a, null);
+      void this.#d.removeNode(a).catch(() => {});
+    }
     this.#agents.clear();
     if (this.name) this.#host.log(`${this.name} (${this.#addr}) saiu`);
     this.#host.removeGuest(this);
@@ -498,6 +504,11 @@ class GuestConnection {
         // As telas vão logo depois da resposta.
         setImmediate(() => {
           for (const n of d.nodes()) if (n.ref.ws === this.ws) void this.#attach(n);
+          // H35: telas dos Claudes de outros convidados.
+          for (const n of d.nodes()) {
+            const t = n.ref.ws === this.ws && !this.#agents.has(n.ref.node) ? d.remoteTermOf(n.ref.node) : null;
+            if (t) this.notify({ method: 'pty.snapshot', params: { node: n.ref.node, data: t.data, cols: t.cols, rows: t.rows } });
+          }
         });
         return snapshot;
       }
@@ -596,8 +607,11 @@ class GuestConnection {
       case 'pty.input': {
         const { node, data } = this.#parse(UiParams['pty.input'], params);
         this.#mine(node);
-        if (!this.#host.canType(node)) throw new Refused('o anfitrião não liberou a digitação neste terminal');
+        // H35: quem entrou para editar tem acesso total (digita em todos os terminais).
+        if (this.role !== 'edit' && !this.#host.canType(node)) throw new Refused('o anfitrião não liberou a digitação neste terminal');
         const info = d.node(node);
+        // Claude de outro convidado: vai para o computador dele.
+        if (!info?.runtime && d.remoteInput(node, data)) return { ok: true };
         if (!info?.runtime) throw new Refused(`nó sem terminal: ${node}`, RpcErrorCode.NOT_FOUND);
         info.runtime.humanInput(data);
         return { ok: true };
@@ -607,13 +621,22 @@ class GuestConnection {
         if (this.#agents.size >= 8) throw new Refused('limite de 8 agentes por convidado', RpcErrorCode.REJECTED);
         d.addExternalNode({ id, name, ws: this.ws, preset: 'remote', owner: this.name ?? 'convidado', capabilities: [] });
         this.#agents.add(id);
+        // H35: o que alguém digitar nele (você ou outro convidado) vai para o computador do dono.
+        d.setRemoteInput(id, (data) => this.notify({ method: 'agent.input', params: { id, data } }));
         this.#host.log(`${this.name} trouxe o agente ${name}`);
         return { ok: true };
       }
       case 'agent.leave': {
         const { id } = this.#parse(AgentLeave, params);
         if (!this.#agents.delete(id)) throw new Refused('esse agente não é seu', RpcErrorCode.NOT_FOUND);
+        d.setRemoteInput(id, null);
         await d.removeNode(id);
+        return { ok: true };
+      }
+      case 'agent.pty': {
+        const { id, kind, data, cols, rows } = this.#parse(AgentPty, params);
+        if (!this.#agents.has(id)) throw new Refused('esse agente não é seu');
+        d.remoteTerm(id, kind, data, cols, rows);
         return { ok: true };
       }
       case 'bridge.send': {
@@ -760,6 +783,17 @@ class GuestConnection {
       }),
       d.onDrawingsChanged((ws, drawings, origin) => {
         if (ws === this.ws && origin !== this) this.notify({ method: 'drawings', params: { ws, drawings } });
+      }),
+      // H35: tela do Claude de outro convidado (o seu, você já vê aí).
+      d.onRemoteTerm((node, kind, data, cols, rows) => {
+        if (this.#agents.has(node) || d.wsOf(node) !== this.ws) return;
+        this.notify(
+          kind === 'snapshot'
+            ? { method: 'pty.snapshot', params: { node, data, cols: cols ?? 80, rows: rows ?? 24 } }
+            : kind === 'data'
+              ? { method: 'pty.data', params: { node, data } }
+              : { method: 'pty.exit', params: { node, exitCode: 0 } },
+        );
       }),
       d.onWorkspacesChanged((list) => {
         const w = list.find((x) => x.id === this.ws);

@@ -2344,8 +2344,10 @@ ${String(e)}`);
     const item = app.locator('[data-vault="decisoes/2026-11-29-teste.md"]');
     await expect.poll(() => item.count(), { timeout: 20_000 }).toBe(1);
     await item.click();
+    // O índice também mostra o resumo: espera a página trocar antes de conferir as propriedades.
+    await expect.poll(() => app.locator('.vault-crumb').inputValue()).toBe('decisoes/2026-11-29-teste');
     await expect.poll(() => app.locator('.vault-read').innerText()).toContain('Decidimos usar o teste');
-    expect(await app.locator('.vault-props').innerText()).toMatch(/autor\s+Dev/);
+    await expect.poll(() => app.locator('.vault-props').innerText()).toMatch(/autor\s+Dev/);
     // Página nova com [[link]] para a decisão: no modo de leitura, o link abre a outra página.
     await app.locator('button[aria-label="Nova página"]').click();
     await app.locator('.vault-new').fill('conhecimento/guia');
@@ -2468,9 +2470,7 @@ describe('C6: compartilhar ao vivo (duas janelas, mesma máquina)', () => {
       await guest.mouse.move(720, 520, { steps: 4 });
       await host.locator('.cursor[data-who="Bia"]').waitFor({ timeout: 10_000 });
 
-      // Digitar: bloqueado até o anfitrião liberar aquele terminal.
-      expect(await panel(guest, 'Líder').locator('.panel-lock.on').count()).toBe(0);
-      await panel(host, 'Líder').locator('.panel-grant').click();
+      // H35: quem entrou para editar tem acesso total: digita sem o anfitrião liberar terminal por terminal.
       await panel(guest, 'Líder').locator('.panel-lock.on').waitFor({ timeout: 10_000 });
       await term(guest, 'Líder').click();
       await guest.keyboard.type('xyz');
@@ -2486,6 +2486,13 @@ describe('C6: compartilhar ao vivo (duas janelas, mesma máquina)', () => {
       await term(guest, 'Ajudante').click();
       await guest.keyboard.type('ok');
       await expect.poll(() => panel(guest, 'Ajudante').locator('.panel-state').innerText(), { timeout: 10_000 }).toContain('rascunho');
+      await guest.keyboard.press('Backspace');
+      await guest.keyboard.press('Backspace');
+      // H35: o anfitrião vê a tela do agente do convidado ao vivo e digita nele (vai para a máquina dela).
+      await expect.poll(() => term(host, 'Ajudante').locator('.xterm-rows').innerText(), { timeout: 20_000 }).toContain('fakeagent');
+      await term(host, 'Ajudante').click();
+      await host.keyboard.type('zz');
+      await expect.poll(() => term(guest, 'Ajudante').locator('.xterm-rows').innerText(), { timeout: 10_000 }).toContain('zz');
       await shot(host, 'c6-anfitriao');
       await shot(guest, 'c6-convidado');
 

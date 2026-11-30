@@ -213,13 +213,14 @@ function Shell() {
         const i = perWs.get(node.ws) ?? 0;
         perWs.set(node.ws, i + 1);
         const was = old.get(node.id);
-        // Terminal remoto (C6): digita só com liberação; terminal seu compartilhado: botão de liberar.
+        // Terminal remoto (C6): quem entrou para editar digita em todos (H35: acesso total); quem
+        // entrou para ver, só com liberação. Terminal seu compartilhado: botão de liberar.
         const r0 = wsById.get(node.ws)?.remote;
         const share = s.shares[node.ws];
         const data = {
           node,
           remote: !!r0 && !node.local,
-          canType: !r0 || !!node.local || r0.grants.includes(node.id),
+          canType: !r0 || !!node.local || r0.role === 'edit' || r0.grants.includes(node.id),
           ...(share && node.terminal && { granted: share.grants.includes(node.id) }),
         };
         if (was?.type === 'terminal') return keepNode(was, hidden, data);
