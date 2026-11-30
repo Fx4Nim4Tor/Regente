@@ -106,13 +106,18 @@ function AddPopover({ placement, onClose }: { placement: TerminalPlacement; onCl
 
   // A lista de agora: um CLI instalado com o app aberto (ex.: o Codex) já aparece.
   const [fresh, setFresh] = useState<UiPreset[] | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [tries, setTries] = useState(0);
   useEffect(() => {
+    setLoadError('');
     session
       .request('presets.list', {})
       .then((r) => setFresh((r as { presets: UiPreset[] }).presets))
-      .catch(() => {});
-  }, []);
-  const list = fresh ?? presets;
+      .catch((e: Error) => setLoadError(e.message));
+  }, [tries]);
+  // H36: lista vazia nunca: a de agora, senão a da conexão, senão pelo menos o terminal comum.
+  const list = fresh?.length ? fresh : presets.length ? presets : [{ id: 'shell', label: 'Terminal', needsCwd: false }];
+  const partial = !fresh?.length && !presets.length;
   const current = list.find((p) => p.id === (preset || list[0]?.id));
   const dir = cwd || wsFolder || defaultCwd;
 
@@ -165,6 +170,14 @@ function AddPopover({ placement, onClose }: { placement: TerminalPlacement; onCl
       {current?.missing && (
         <p id="add-missing" className="add-missing" role="note">
           {current.missing}
+        </p>
+      )}
+      {partial && (
+        <p id="add-missing" className="add-missing" role="note">
+          Não consegui carregar os tipos de agente{loadError ? ` (${loadError})` : ''}.{' '}
+          <button type="button" className="link-btn" onClick={() => setTries((n) => n + 1)}>
+            Tentar de novo
+          </button>
         </p>
       )}
       {current?.needsCwd && !current.missing && (

@@ -1954,7 +1954,13 @@ export class Daemon {
     if (this.#opts.claudePath !== undefined) return this.#opts.claudePath;
     if (this.#claudePath === undefined || (this.#claudePath === null && Date.now() - this.#claudeLookedAt > 3000)) {
       this.#claudeLookedAt = Date.now();
-      this.#claudePath = findClaude();
+      // H36: um erro procurando (PATH estranho, registro) não pode derrubar a lista de agentes.
+      try {
+        this.#claudePath = findClaude();
+      } catch (e) {
+        console.error('regented: procurando o Claude Code:', e);
+        this.#claudePath = null;
+      }
     }
     return this.#claudePath;
   }
@@ -1966,7 +1972,12 @@ export class Daemon {
     if (this.#opts.codexPath !== undefined) return this.#opts.codexPath;
     if (this.#codexPath === undefined || (this.#codexPath === null && Date.now() - this.#codexLookedAt > 3000)) {
       this.#codexLookedAt = Date.now();
-      this.#codexPath = findCodex();
+      try {
+        this.#codexPath = findCodex();
+      } catch (e) {
+        console.error('regented: procurando o Codex:', e);
+        this.#codexPath = null;
+      }
     }
     return this.#codexPath;
   }

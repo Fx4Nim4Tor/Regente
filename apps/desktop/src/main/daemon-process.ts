@@ -97,6 +97,8 @@ export class DaemonSupervisor {
       const timer = setTimeout(() => fail(`o daemon não ficou pronto em ${o.readyTimeoutMs ?? 20_000} ms`), o.readyTimeoutMs ?? 20_000);
       const fail = (why: string) => {
         clearTimeout(timer);
+        // H36: o motivo também vai para o registro (run/daemon.log).
+        o.log?.(`não subiu: ${why}`);
         child.kill();
         reject(new Error(`${why}\n${this.#stderrTail.join('\n')}`.trim()));
       };
