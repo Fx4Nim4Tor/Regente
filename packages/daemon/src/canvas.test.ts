@@ -372,7 +372,7 @@ describe('workspaces (L7)', () => {
     expect(second.warnings).toEqual([]);
     expect(e.workspace).toBe(api.id);
     expect(e.workspaces().map((w) => [w.name, w.color])).toEqual([
-      ['Regente', 0],
+      ['Colmeia', 0],
       ['Backend', 5],
     ]);
     expect(e.nodes().map((n) => [n.ref.name, n.ref.ws])).toEqual([

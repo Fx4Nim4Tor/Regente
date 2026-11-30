@@ -201,7 +201,7 @@ export function WorkspaceSwitch({ open, onToggle }: { open: boolean; onToggle: (
     <button id="ws-switch" className={`workspace ws-switch${open ? ' open' : ''}`} title="Opções do workspace" aria-expanded={open} onClick={onToggle} disabled={!w}>
       {w && <span className="ws-chip" style={wsColor(w)} />}
       {parent && <span className="ws-parent">{parent.name} /</span>}
-      <span className="ws-name">{w?.name ?? 'Regente'}</span>
+      <span className="ws-name">{w?.name ?? 'Colmeia'}</span>
       {w?.branch && (
         <span className="ws-branch" title="Branch do andar">
           <Icon name="branch" size={12} />

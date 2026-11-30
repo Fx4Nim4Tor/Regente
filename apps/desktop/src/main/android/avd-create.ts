@@ -41,7 +41,7 @@ export function phoneConfig(spec: PhoneSpec = PHONE_SPEC): string {
     AvdId: REGENTE_PHONE,
     'PlayStore.enabled': 'true',
     'abi.type': PHONE_IMAGE.abi,
-    'avd.ini.displayname': 'Regente Phone',
+    'avd.ini.displayname': 'Colmeia Phone',
     'avd.ini.encoding': 'UTF-8',
     'disk.dataPartition.size': '8G',
     'fastboot.forceColdBoot': 'no',

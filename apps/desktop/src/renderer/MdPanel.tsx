@@ -266,7 +266,7 @@ export function MdPanel() {
               </select>
             </label>
             <p className="md-hint">
-              {usagePct !== null && info?.usage ? `Agora: ${usagePct}% de ${fmt(info.usage.limit)} tokens. ` : ''}O Regente manda <code>/compact</code> quando o agente está parado, guardando decisões, tarefas abertas e
+              {usagePct !== null && info?.usage ? `Agora: ${usagePct}% de ${fmt(info.usage.limit)} tokens. ` : ''}A Colmeia manda <code>/compact</code> quando o agente está parado, guardando decisões, tarefas abertas e
               combinados; o próprio Claude também compacta nesse ponto depois de aplicar.
             </p>
           </section>

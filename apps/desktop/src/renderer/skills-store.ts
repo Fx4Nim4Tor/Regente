@@ -136,7 +136,7 @@ export async function installSkill(node: UiNode, skill: UiSkill): Promise<void> 
   }
   const warn = [
     skill.code ? 'Ela traz scripts que o agente poderá rodar (leia os arquivos no detalhe antes, se quiser).' : '',
-    skill.verified ? '' : 'Ela NÃO é da lista curada do Regente: veio de um repositório que você adicionou.',
+    skill.verified ? '' : 'Ela NÃO é da lista curada da Colmeia: veio de um repositório que você adicionou.',
   ]
     .filter(Boolean)
     .join(' ');

@@ -73,7 +73,7 @@ function PhoneSetupCard({ onReady }: { onReady: (avd: string) => void }) {
               ? 'Conferindo o arquivo (SHA-1)…'
               : progress.phase === 'extract'
                 ? 'Descompactando…'
-                : 'Criando o Regente Phone…'}
+                : 'Criando o Colmeia Phone…'}
         </span>
       </div>
     );
@@ -111,7 +111,7 @@ function PhoneSetupCard({ onReady }: { onReady: (avd: string) => void }) {
         className="primary android-install"
         onClick={() => (setup.installed || setup.license?.accepted ? install(false) : setLicense(true))}
       >
-        {setup.installed ? 'Criar o Regente Phone' : 'Instalar Android 14'}
+        {setup.installed ? 'Criar o Colmeia Phone' : 'Instalar Android 14'}
       </button>
       {!setup.installed && <span className="android-setup-note small">Ou pelo Android Studio: SDK Manager → Android 14 → Google Play Intel x86_64 Atom System Image.</span>}
     </div>
@@ -201,7 +201,7 @@ function PerfPopover({ avd, title, at, onClose, onRestart }: { avd: string; titl
               </select>
             </label>
             <p className="perf-note">
-              Este computador: {gb(info.limits.totalMb)} de RAM ({gb(info.limits.freeMb)} livres agora), {info.limits.logical} núcleos. O máximo oferecido deixa sobra para o Regente e os agentes.
+              Este computador: {gb(info.limits.totalMb)} de RAM ({gb(info.limits.freeMb)} livres agora), {info.limits.logical} núcleos. O máximo oferecido deixa sobra para a Colmeia e os agentes.
             </p>
             <div className="row end">
               <button type="button" onClick={onClose}>
@@ -379,7 +379,7 @@ export function AndroidNode({ data, selected, width, height }: NodeProps<PortalF
   const lastWheel = useRef(0);
 
   const remove = async () => {
-    if (!(await ask(`Fechar o Android "${p.title}"? O aparelho continua ligado até você fechar o Regente.`))) return;
+    if (!(await ask(`Fechar o Android "${p.title}"? O aparelho continua ligado até você fechar a Colmeia.`))) return;
     session.request('portal.remove', { portal: p.id }).catch((e: Error) => session.say(`não consegui fechar: ${e.message}`));
   };
   const restart = async () => {

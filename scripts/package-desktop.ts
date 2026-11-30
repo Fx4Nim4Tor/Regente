@@ -9,7 +9,7 @@
  * app a procura quando empacotado. Nada é baixado: usa o Electron e a CLI do repositório.
  *
  * No Windows, o `rcedit` (do Electron) grava no `Regente.exe` o ícone e os dados do arquivo
- * (nome do produto, descrição), e um atalho `Regente.lnk` fica ao lado do executável.
+ * (nome do produto, descrição), e um atalho `Colmeia.lnk` fica ao lado do executável.
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -23,6 +23,8 @@ const APP = join(ROOT, 'apps', 'desktop');
 const WIN = process.platform === 'win32';
 const EXE = WIN ? '.exe' : '';
 const NAME = 'Regente';
+/** H44: o nome que a pessoa vê (o arquivo e as pastas continuam NAME). */
+const DISPLAY = 'Colmeia';
 // `--out <pasta>`: outra pasta (o publicador monta à parte, sem mexer no Regente que você usa).
 const outAt = process.argv.indexOf('--out');
 const DEST = outAt > 0 && process.argv[outAt + 1] ? process.argv[outAt + 1]! : join(ROOT, 'dist', `${NAME}-${process.platform}-${process.arch}`);
@@ -65,22 +67,24 @@ if (WIN) {
     icon: join(APP, 'assets', 'icon.ico'),
     'file-version': version,
     'product-version': version,
+    // H44: o nome que o Windows mostra é Colmeia; o arquivo continua Regente.exe (atualizações e
+    // atalhos de quem já usa apontam para ele).
     'version-string': {
-      ProductName: NAME,
-      FileDescription: NAME,
+      ProductName: DISPLAY,
+      FileDescription: DISPLAY,
       InternalFilename: NAME,
       OriginalFilename: `${NAME}${EXE}`,
-      CompanyName: NAME,
+      CompanyName: DISPLAY,
       LegalCopyright: '',
     },
   });
-  const lnk = join(DEST, `${NAME}.lnk`);
+  const lnk = join(DEST, `${DISPLAY}.lnk`);
   const ps = [
     `$s = (New-Object -ComObject WScript.Shell).CreateShortcut('${lnk}')`,
     `$s.TargetPath = '${join(DEST, NAME + EXE)}'`,
     `$s.WorkingDirectory = '${DEST}'`,
     `$s.IconLocation = '${join(appDir, 'out', 'icon.ico')},0'`,
-    `$s.Description = 'Regente: hub de agentes de IA'`,
+    `$s.Description = 'Colmeia: equipes de agentes de IA'`,
     '$s.Save()',
   ].join('; ');
   execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { stdio: 'inherit' });
@@ -98,7 +102,7 @@ const walk = (dir: string, rel: string) => {
   for (const e of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     const r = rel ? `${rel}/${e.name}` : e.name;
     if (e.isDirectory()) walk(join(dir, e.name), r);
-    else if (r !== `${NAME}.lnk` && r !== 'resources/manifest.json') {
+    else if (r !== `${NAME}.lnk` && r !== `${DISPLAY}.lnk` && r !== 'resources/manifest.json') {
       const data = readFileSync(join(dir, e.name));
       files.push({ path: r, sha256: createHash('sha256').update(data).digest('hex'), size: data.length });
     }
