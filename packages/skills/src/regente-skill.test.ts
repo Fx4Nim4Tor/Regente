@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { MASTER_SKILL, SKILL_BODY, skillMarkdown, writeClaudePlugin } from './regente-skill.ts';
+import { MASTER_SKILL, SKILL_BODY, SKILL_CORE, manualText, skillMarkdown, writeClaudePlugin } from './regente-skill.ts';
 
 let dir: string | undefined;
 afterEach(() => {
@@ -52,5 +52,23 @@ describe('skill regente', () => {
     const before = statSync(skill).mtimeMs;
     writeClaudePlugin(dir);
     expect(statSync(skill).mtimeMs).toBe(before);
+  });
+});
+
+describe('H47: núcleo do manual e o resto sob demanda', () => {
+  it('o núcleo tem receber, responder e falar com os outros, e aponta para regente manual; é bem menor', () => {
+    expect(SKILL_CORE).toContain('## Incoming messages');
+    expect(SKILL_CORE).toContain('regente reply <id>');
+    expect(SKILL_CORE).toContain('regente manual <topic>');
+    expect(SKILL_CORE).not.toContain('## Workspace vault');
+    expect(SKILL_CORE.length).toBeLessThan(SKILL_BODY.length * 0.5);
+  });
+
+  it('regente manual <tópico> devolve só as seções do tópico; sem tópico, tudo; desconhecido lista as seções', () => {
+    expect(manualText()).toBe(SKILL_BODY);
+    const vault = manualText('vault');
+    expect(vault.startsWith('## Workspace vault')).toBe(true);
+    expect(vault).not.toContain('## Notes');
+    expect(manualText('nada-disso')).toMatch(/Sections:[\s\S]*Incoming messages/);
   });
 });

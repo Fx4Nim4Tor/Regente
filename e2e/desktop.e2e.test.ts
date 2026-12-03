@@ -2373,6 +2373,25 @@ describe('janela do Regente', () => {
   );
 });
 
+describe('H47: uso do workspace', () => {
+  it('o painel de uso mostra os agentes do workspace, acordados e dormindo, com tokens e cache', async () => {
+    const page = await launch();
+    await addNode(page, 'Dev', 'fakeagent');
+    await addNode(page, 'QA', 'fakeagent');
+    await expect.poll(() => panel(page, 'QA').getAttribute('data-state'), { timeout: 20_000 }).toBe('idle');
+    await page.click('#toggle-usage');
+    const p = page.locator('#usage-panel');
+    await p.waitFor();
+    expect(await p.locator('.usage-card[data-k="awake"] b').innerText()).toBe('2');
+    expect(await p.locator('.usage-card[data-k="asleep"] b').innerText()).toBe('0');
+    expect(await p.locator('.usage-table tbody tr').count()).toBe(2);
+    expect(await p.locator('.usage-table').innerText()).toContain('Dev');
+    await shot(page, 'h47-uso');
+    await page.keyboard.press('Escape');
+    await p.waitFor({ state: 'detached' });
+  });
+});
+
 describe('H32: Mestre e cofre', () => {
   it('o Mestre propõe pela CLI; o modal mostra, você tira um agente e cria (com a seta); cancelar não cria; o cofre aparece no painel', async () => {
     const page = await launch();

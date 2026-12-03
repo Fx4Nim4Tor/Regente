@@ -60,6 +60,7 @@ import { SkillsSidebar } from './SkillsSidebar.tsx';
 import { MdPanel } from './MdPanel.tsx';
 import { TeamProposalDialog } from './TeamProposal.tsx';
 import { VaultPanel } from './VaultPanel.tsx';
+import { UsagePanel } from './UsagePanel.tsx';
 import { toggleSkills, useSkills } from './skills-store.ts';
 
 const nodeTypes = { terminal: TerminalNode, note: NoteNode, portal: PortalNode, attachment: AttachmentNode, folder: FolderNode, automation: AutomationNode, craft: CraftNode };
@@ -167,6 +168,8 @@ function Shell() {
   const [chat, setChat] = useState(false);
   /** H32: painel do cofre do workspace. */
   const [vault, setVault] = useState(false);
+  // H47: painel de uso do workspace.
+  const [usage, setUsage] = useState(false);
   const skillsOpen = useSkills().open;
   const [flowNodes, setFlowNodes] = useState<CanvasNode[]>([]);
   const rf = useReactFlow();
@@ -996,6 +999,17 @@ function Shell() {
           >
             <Icon name="vault" />
           </button>
+          {/* H47: o uso do workspace (acordados, dormindo, tokens, cache). */}
+          <button
+            id="toggle-usage"
+            className={`icon-btn${usage ? ' active' : ''}`}
+            title="Uso deste workspace: agentes acordados e dormindo, tokens e cache"
+            aria-label="Uso do workspace"
+            aria-pressed={usage}
+            onClick={() => setUsage((v) => !v)}
+          >
+            <Icon name="gauge" />
+          </button>
         </div>
         <Toolbar />
         <div className="top-right no-drag">
@@ -1050,6 +1064,7 @@ function Shell() {
       <SkillsSidebar />
       <MdPanel />
       <VaultPanel open={vault} onClose={() => setVault(false)} />
+      <UsagePanel open={usage} onClose={() => setUsage(false)} />
       <TeamProposalDialog />
       <ZoomControls onOrganize={organize} canOrganize={visibleNodes.length + s.notes.filter((n) => n.ws === active).length + s.portals.filter((p) => p.ws === active).length + s.attachments.filter((a) => a.ws === active).length + s.folders.filter((f) => f.ws === active).length > 1} />
     </div>

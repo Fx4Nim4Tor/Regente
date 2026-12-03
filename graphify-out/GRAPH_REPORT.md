@@ -1,17 +1,17 @@
-# Graph Report - Maestri  (2026-11-30)
+# Graph Report - Maestri  (2026-12-03)
 
 ## Corpus Check
-- 272 files · ~300,246 words
+- 274 files · ~302,288 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 7 file(s) not represented in the graph (top: (none) 4, .dex 1, .ico 1)
 
 ## Summary
-- 3547 nodes · 9461 edges · 133 communities (116 shown, 17 thin omitted)
-- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 530 edges (avg confidence: 0.85)
+- 3618 nodes · 9339 edges · 130 communities (114 shown, 16 thin omitted)
+- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 533 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `dd3fe374`
+- Built from commit: `83b69cb1`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -19,30 +19,29 @@
 - client.test.ts
 - mcp.ts
 - App.tsx
-- MdPanel.tsx
-- session
+- daemon.ts
+- TeamProposal.tsx
 - skills-store.ts
 - Sessão da tela e bloco Android
 - Espelho de tela e PTY
-- StaticDirectory
-- dependencies
+- daemon/src/index.ts
 - host.ts
 - PortalLayer.tsx
 - Screenshot.tsx
 - Documentos de plano e arquitetura
 - Daemon
 - Envelope e envio do barramento
-- PtySession
+- Placement.tsx
 - src/client.ts
-- VaultPanel.tsx
+- skills/src/index.ts
 - Comandos do Android
-- delivery.ts
+- bus.test.ts
 - RemoteLink
-- rpc.ts
+- ui.ts
 - Dependências do app desktop
 - agent-md.ts
 - dispatch.ts
-- .start
+- DeviceAgent
 - Automações (rotinas)
 - src/commands.ts
 - NodeRuntime
@@ -55,7 +54,7 @@
 - locate.ts
 - Atualização automática
 - model.ts
-- attachments.ts
+- .trashItem
 - vault.ts
 - .exec
 - Dependências do daemon
@@ -64,20 +63,19 @@
 - Agente Java do Android
 - Página de navegador (CDP)
 - Visão do portal no Electron
-- newId
+- storage/src/index.ts
 - Empacotamento do desktop
-- UiWorkspace
+- PortalStore
 - NdjsonDecoder
-- daemon/src/index.ts
+- vitest
+- RemoteShares
 - ui-server.ts
-- page.ts
-- UiConnection
-- Loja de notas
-- skills/src/index.ts
+- NoteStore
+- SkillLibrary
 - Publicação de versões
-- daemon.ts
-- Composer.tsx
-- store.ts
+- ApiContext
+- TerminalNode.tsx
+- CraftStore
 - Browser
 - Janela dos editores (Catcher)
 - Configuração base do TypeScript
@@ -87,38 +85,40 @@
 - Navegador falso de teste
 - Pacote raiz
 - Dependências de desenvolvimento
-- runtime.ts
-- ui-server.test.ts
-- FakePty
+- daemon/src/index.ts
+- rpc.ts
+- bench-daemon-cpu.ts
 - testkit/src/index.ts
 - bus.ts
-- NoteNode.tsx
+- newId
 - shortcuts.ts
-- install.ts
+- share.test.ts
 - ref_node_fs
-- CraftStore
-- ref_node_crypto
-- canvas-file.ts
-- electron
-- CraftApp
+- cli.test.ts
+- .addNode
+- thread-log.ts
+- BrowserManager
+- ref_node_os
 - AutomationNode.tsx
-- CraftRunner
-- McpClient
-- stub-cli.ts
-- Scripts npm
-- cli/src/index.ts
-- arrange.test.ts
-- runtime.test.ts
+- .join
 - daemon-process.ts
+- floors.ts
+- Scripts npm
+- portals.ts
+- arrange.test.ts
+- persist.ts
+- daemon/src/main.ts
 - Dependências do storage
 - Dependências do testkit
-- Emulator
+- delivery.ts
 - .#handle
-- share.test.ts
-- ref_xyflow_react
+- src/catalog.ts
+- notes.ts
+- ui-server.test.ts
 - Configuração TS do renderer
 - Dependências dos adaptadores
 - Dependências do protocolo
+- library.ts
 - browser/commands.ts
 - PtyHarness
 - Icon
@@ -128,48 +128,44 @@
 - Ícone e mascote do Regente
 - tsconfig raiz
 - Ícone do PhotoCraft
-- build-android-agent.ts
+- electron
 - Ícone do FilmCraft
 - Tela de abertura (splash)
-- PtyBatcher
+- ref_node_url
 - Tipos de CSS
-- dependencies
+- workspace-index.ts
 - Tipos do postject
-- .graphicsMode
+- test.mjs
 - build-cli.ts
-- ApiContext
-- build-desktop.ts
 - input.ts
 - .handle
 - NodePtyProcess
-- test.mjs
 - ref_node_crypto
-- mcp.test.ts
 - fake-craft.ts
 
 ## God Nodes (most connected - your core abstractions)
-1. `Daemon` - 182 edges
-2. `vitest` - 72 edges
-3. `Shell()` - 61 edges
+1. `Daemon` - 189 edges
+2. `vitest` - 73 edges
+3. `Shell()` - 62 edges
 4. `MessageBus` - 60 edges
-5. `newId()` - 55 edges
-6. `Icon()` - 47 edges
+5. `Icon()` - 50 edges
+6. `newId()` - 48 edges
 7. `AndroidManager` - 43 edges
 8. `session` - 43 edges
-9. `Envelope` - 43 edges
-10. `NodeRuntime` - 42 edges
+9. `NodeRuntime` - 42 edges
+10. `useSession()` - 39 edges
 
 ## Surprising Connections (you probably didn't know these)
 - `L0 throwaway prototype page (xyflow + xterm)` --semantically_similar_to--> `Renderer index.html (CSP, #root, app.js)`  [INFERRED] [semantically similar]
   proto/l0/index.html → apps/desktop/src/renderer/index.html
 - `TLS-PSK invite (regente:<base64url>, ECDHE-PSK)` --semantically_similar_to--> `Maestri Wire remote protocol (HTTPS/WSS, SPKI pin, pairing)`  [INFERRED] [semantically similar]
   docs/ADR-002-compartilhar.md → PROMPT-PLANEJAMENTO-MAESTRI-CLONE.md
-- `msg()` --calls--> `newId()`  [EXTRACTED]
-  apps/desktop/src/shared/model.test.ts → packages/protocol/src/ids.ts
 - `launch()` --indirect_call--> `app()`  [INFERRED]
   e2e/desktop.e2e.test.ts → packages/testkit/src/fake-craft.ts
-- `readUiConnection()` --calls--> `daemonInfoFile()`  [EXTRACTED]
-  apps/desktop/src/main/daemon-process.ts → packages/storage/src/paths.ts
+- `daemon` --calls--> `FakePty`  [EXTRACTED]
+  scripts/bench-daemon-cpu.ts → packages/daemon/src/pty/fake-pty.ts
+- `msg()` --calls--> `newId()`  [EXTRACTED]
+  apps/desktop/src/shared/model.test.ts → packages/protocol/src/ids.ts
 
 ## Import Cycles
 - None detected.
@@ -179,139 +175,135 @@
 - **Canvas terminal rendering approach (xyflow frame + overlay xterm + clip-path)** — docs_plano_layout_canvas_xyflow_canvas, docs_plano_layout_canvas_overlay_terminal_layer, docs_plano_layout_canvas_clip_path_overlap, proto_l0_index_page [EXTRACTED 1.00]
 - **Live share security model (TLS-PSK invite, roles, external node, connection-as-permission)** — docs_adr_002_compartilhar_tls_psk_invite, docs_adr_002_compartilhar_roles, docs_adr_002_compartilhar_guest_claude_external_node, docs_plano_layout_canvas_l3_connections_as_permission [INFERRED 0.85]
 
-## Communities (133 total, 17 thin omitted)
+## Communities (130 total, 16 thin omitted)
 
 ### Community 0 - "client.test.ts"
-Cohesion: 0.12
-Nodes (13): ClientStatus, Pending, SocketFactory, SocketLike, client(), clients, daemons, UiClient (+5 more)
+Cohesion: 0.10
+Nodes (12): Pending, SocketFactory, SocketLike, client(), clients, daemons, startDaemon(), UiClient (+4 more)
 
 ### Community 1 - "mcp.ts"
-Cohesion: 0.24
-Nodes (7): McpCallResult, McpTool, CraftBackend, CraftTools, McpServeOptions, serveMcp(), CraftInfo
+Cohesion: 0.16
+Nodes (9): McpCallResult, McpTool, CraftBackend, CraftTools, McpServeOptions, serveMcp(), CraftInfo, PROTOCOL_VERSION (+1 more)
 
 ### Community 2 - "App.tsx"
-Cohesion: 0.05
-Nodes (70): ATTACHMENT_SIZE, CanvasNode, edgeTypes, FIT, keepNode(), linkInBox(), NO_DRAWINGS, nodeTypes (+62 more)
+Cohesion: 0.06
+Nodes (59): App(), ATTACHMENT_SIZE, CanvasNode, edgeTypes, FIT, keepNode(), linkInBox(), NO_DRAWINGS (+51 more)
 
-### Community 3 - "MdPanel.tsx"
-Cohesion: 0.20
-Nodes (13): listeners, toggleMdPanel(), useMdPanel(), Entry, fileName(), fmt(), folderOf(), GROUPS (+5 more)
+### Community 3 - "daemon.ts"
+Cohesion: 0.03
+Nodes (14): ADR-0001, CraftCommand, ATTACHMENT_SIZE, AUTO_COMPACT_DEFAULT, COMPACT_FOCUS, DaemonOptions, ExtraPreset, FOLDER_SIZE (+6 more)
 
-### Community 4 - "session"
-Cohesion: 0.14
-Nodes (6): craftArm(), openCraft(), run(), session, noteRemoval(), UiNode
+### Community 4 - "TeamProposal.tsx"
+Cohesion: 0.07
+Nodes (33): AttachmentData, AttachmentFlowNode, AttachmentNode(), fileUrl(), formatSize(), Entry, FolderData, FolderFlowNode (+25 more)
 
 ### Community 5 - "skills-store.ts"
-Cohesion: 0.06
-Nodes (63): AgentModelButton(), choosesModel(), CLAUDE_MODELS, CODEX_EFFORTS, effortLabel(), EFFORTS, modelLabel(), ModelPicker() (+55 more)
+Cohesion: 0.08
+Nodes (51): choosesModel(), openComposer(), addToNote(), imageFiles(), isImageName(), nameOf(), pathOfImage(), quotePath() (+43 more)
 
 ### Community 6 - "Sessão da tela e bloco Android"
-Cohesion: 0.03
-Nodes (25): ANDROID_H, ANDROID_W, AndroidNode(), deviceLabel(), gb(), KEYS, mb(), PerfPopover() (+17 more)
+Cohesion: 0.04
+Nodes (11): PortalRunner, PtySink, Queued, REMOVALS, SessionState, Window, ClientStatus, Connection (+3 more)
 
 ### Community 7 - "Espelho de tela e PTY"
-Cohesion: 0.08
-Nodes (5): draftOf(), joinCells(), ScreenMirror, screen(), idlePrompt()
+Cohesion: 0.06
+Nodes (7): draftOf(), joinCells(), ScreenMirror, screen(), idlePrompt(), forceKill(), PtySession
 
-### Community 8 - "StaticDirectory"
-Cohesion: 0.08
-Nodes (5): pairKey(), StaticDirectory, SavedLink, SavedRect, SavedViewport
-
-### Community 9 - "dependencies"
-Cohesion: 0.15
-Nodes (13): dependencies, @grpc/grpc-js, @grpc/proto-loader, marked, node-pty, perfect-freehand, react, react-dom (+5 more)
+### Community 9 - "daemon/src/index.ts"
+Cohesion: 0.12
+Nodes (22): Clock, AddClaudeCodeInput, CHECK_DEFAULT_LINES, CHECK_MAX_LINES, CheckOptions, checkScreen(), REDACTED, redactSecrets() (+14 more)
 
 ### Community 10 - "host.ts"
 Cohesion: 0.05
-Nodes (34): toUiMessage(), Pending, ATTACHMENT_SIZE, attachmentSize(), Invite, Json, ShareSnapshot, Tagged (+26 more)
+Nodes (34): Pending, ATTACHMENT_SIZE, attachmentSize(), Invite, Json, localAddresses(), Tagged, ADR-0002 (+26 more)
 
 ### Community 11 - "PortalLayer.tsx"
 Cohesion: 0.06
-Nodes (39): emit(), EMPTY, folderPicked, listeners, noticeTimers, onDownloadFolder(), portalOfContents(), portalUi (+31 more)
+Nodes (40): Stacking, emit(), EMPTY, folderPicked, listeners, noticeTimers, onDownloadFolder(), portalOfContents() (+32 more)
 
 ### Community 12 - "Screenshot.tsx"
-Cohesion: 0.08
-Nodes (49): ZoomControls(), onStage(), DrawCapture(), DrawingLayer(), freehand(), Shape, IconName, expectTerminal() (+41 more)
+Cohesion: 0.14
+Nodes (24): sharpShot(), capture(), COLORS, contentOf(), coverWith(), EditTool, frames(), grabRegion() (+16 more)
 
 ### Community 13 - "Documentos de plano e arquitetura"
 Cohesion: 0.06
 Nodes (36): CI check job (Windows/Ubuntu/macOS matrix), Renderer index.html (CSP, #root, app.js), graphify usage rules for Claude, ADR-002: share a live workspace (C6), Guest Claude as remote external node (addExternalNode), ADR-001: how agents communicate in Regente, Claude Code hooks for state (SessionStart, UserPromptSubmit, Stop, Notification), Inferred reply fallback (last_assistant_message, inferred:true) (+28 more)
 
 ### Community 14 - "Daemon"
-Cohesion: 0.07
-Nodes (14): startDaemon(), open(), NodeInfo, open(), claudeSessionExists(), Daemon, installSpec(), isClaude() (+6 more)
+Cohesion: 0.08
+Nodes (5): NodeInfo, close(), open(), Daemon, isClaude()
 
 ### Community 15 - "Envelope e envio do barramento"
 Cohesion: 0.13
-Nodes (7): MessageBus, participantKey(), execute(), deliver(), BusError, Envelope, isTerminal()
+Nodes (8): MessageBus, participantKey(), execute(), deliver(), BusError, Envelope, isTerminal(), MessageStatus
 
-### Community 16 - "PtySession"
-Cohesion: 0.12
-Nodes (5): PtyManager, startAgent(), forceKill(), PtySession, start()
+### Community 16 - "Placement.tsx"
+Cohesion: 0.06
+Nodes (49): AgentModelButton(), CLAUDE_MODELS, CODEX_EFFORTS, effortLabel(), EFFORTS, modelLabel(), ModelPicker(), craftMinSize() (+41 more)
 
 ### Community 17 - "src/client.ts"
-Cohesion: 0.17
-Nodes (9): Identity, Pending, RpcClient, rpcCraftBackend(), targetNotice(), Auth, buildRequest(), MethodName (+1 more)
+Cohesion: 0.15
+Nodes (8): Identity, Pending, newToken(), Principal, same(), ADR-0001, Auth, MethodName
 
-### Community 18 - "VaultPanel.tsx"
-Cohesion: 0.19
-Nodes (13): md, renderVaultMarkdown(), splitFrontmatter(), wikilink, WikiToken, fmtDate(), FOLDER_LABEL, pageName() (+5 more)
+### Community 18 - "skills/src/index.ts"
+Cohesion: 0.16
+Nodes (25): ANDROID_SKILL_DESCRIPTION, ANDROID_SKILL_NAME, androidConnectedNotice(), androidGuide(), androidProfile(), PROFILES, BROWSER_SKILL_DESCRIPTION, BROWSER_SKILL_NAME (+17 more)
 
 ### Community 19 - "Comandos do Android"
-Cohesion: 0.06
-Nodes (40): Adb, AdbStream, Reader, AGENT_IDLE_MS, decodeXml(), DeviceAgent, freePort(), parseUiXml() (+32 more)
+Cohesion: 0.09
+Nodes (31): UiNode, APP_ALIASES, CHANGE_WAIT_MS, Device, DeviceSession, findApp(), IMAGE_MARK(), KEYS (+23 more)
 
-### Community 20 - "delivery.ts"
-Cohesion: 0.11
-Nodes (26): matchesDelivery(), deliverUntilEnter(), AUTOMATION_SENDER_PREFIX, INLINE_BODY_MAX_CHARS, ParsedHeader, parseHeader(), renderDelivery(), RenderedDelivery (+18 more)
+### Community 20 - "bus.test.ts"
+Cohesion: 0.08
+Nodes (21): DEV, FORA, HUMAN, LIDER, open(), QA, REV, setup() (+13 more)
 
 ### Community 21 - "RemoteLink"
-Cohesion: 0.08
-Nodes (7): close(), RemoteLink, RemoteShares, ShareNotification, BridgeDelivery, Invite, RemoteInfo
+Cohesion: 0.18
+Nodes (3): RemoteLink, ShareNotification, Invite
 
-### Community 22 - "rpc.ts"
-Cohesion: 0.04
-Nodes (72): ReplyInput, SendInput, Attachment, Body, HumanRef, LIMITS, MessageKind, NewEnvelopeInput (+64 more)
+### Community 22 - "ui.ts"
+Cohesion: 0.08
+Nodes (30): AttachmentId, AutomationId, ConnectionId, CraftId, FolderId, ID_PREFIXES, IdKind, idTime() (+22 more)
 
 ### Community 23 - "Dependências do app desktop"
-Cohesion: 0.06
-Nodes (30): description, devDependencies, electron, @regente/adapters, @regente/daemon, @regente/storage, @regente/testkit, @types/react (+22 more)
+Cohesion: 0.04
+Nodes (44): dependencies, @grpc/grpc-js, @grpc/proto-loader, marked, node-pty, perfect-freehand, react, react-dom (+36 more)
 
 ### Community 24 - "agent-md.ts"
-Cohesion: 0.21
+Cohesion: 0.15
 Nodes (17): agentRulesDir(), ancestors(), importsOf(), isFile(), isLazyRule(), listAgentMd(), MD_MAX_BYTES, mdAllowed() (+9 more)
 
 ### Community 25 - "dispatch.ts"
 Cohesion: 0.05
-Nodes (24): ALL_CAPABILITIES, Caller, callerFor(), canUseNote(), clip(), dispatch(), Handler, HANDLERS (+16 more)
+Nodes (25): ALL_CAPABILITIES, Caller, callerFor(), canUseNote(), clip(), Handler, HANDLERS, interruptAllowed() (+17 more)
 
-### Community 26 - ".start"
-Cohesion: 0.15
-Nodes (24): AndroidFrame, AndroidInput, AvdEntry, BootKind, Client, freePort(), AndroidPerf, clampPerf() (+16 more)
+### Community 26 - "DeviceAgent"
+Cohesion: 0.18
+Nodes (4): Adb, Reader, DeviceAgent, freePort()
 
 ### Community 27 - "Automações (rotinas)"
 Cohesion: 0.10
 Nodes (14): AUTOMATION_DEFAULTS, AutomationDeps, AutomationEvent, AutomationStore, DEV, NAMES, QA, REV (+6 more)
 
 ### Community 28 - "src/commands.ts"
-Cohesion: 0.12
-Nodes (26): CliError, resolveIdentity(), ANDROID_COMMANDS, askBatch(), bodyText(), BROWSER_COMMANDS, Command, COMMANDS (+18 more)
+Cohesion: 0.07
+Nodes (39): CliError, Env, resolveIdentity(), RpcClient, ANDROID_COMMANDS, askBatch(), bodyText(), BROWSER_COMMANDS (+31 more)
 
 ### Community 30 - "self-update.ts"
 Cohesion: 0.22
 Nodes (7): inside(), realSwapDeps, selfUpdate(), swap(), SwapDeps, SwapPlan, dirs
 
 ### Community 31 - "protocol/src/team.ts"
-Cohesion: 0.06
-Nodes (39): SessionState, CanvasNow, CRAFT_TITLE, edgeTypes, Mark, markClass(), markLabel(), nodeTypes (+31 more)
+Cohesion: 0.09
+Nodes (27): previewGraph(), NoteTitle, AgentRef, checkTeamSpec(), CraftRef, ExistingRef, isExistingRef(), LinkEnd (+19 more)
 
 ### Community 32 - "FakeAgent"
 Cohesion: 0.14
 Nodes (3): AgentIO, burst(), FakeAgent
 
 ### Community 33 - "Bloco dos editores (CraftNode)"
-Cohesion: 0.09
-Nodes (30): Attached, attachQueue, attachScreen(), blankAsked, CAPTURE, CRAFT_ABOUT, CRAFT_H, CRAFT_HEAD (+22 more)
+Cohesion: 0.08
+Nodes (32): Attached, attachQueue, attachScreen(), blankAsked, CAPTURE, CRAFT_ABOUT, CRAFT_H, CRAFT_HEAD (+24 more)
 
 ### Community 34 - "Imagens do SDK Android"
 Cohesion: 0.14
@@ -319,123 +311,115 @@ Nodes (26): createPhone(), PHONE_SPEC, phoneConfig(), phoneDir(), phoneExists(),
 
 ### Community 35 - "Processo principal e bandeja"
 Cohesion: 0.09
-Nodes (33): android, appIcon(), browsers, busyAgents(), craftAnchor(), craftLog(), craftWatched, craftWindows (+25 more)
+Nodes (34): AndroidInput, android, appIcon(), browsers, busyAgents(), craftAnchor(), craftLog(), craftWatched (+26 more)
 
 ### Community 36 - "locate.ts"
-Cohesion: 0.08
-Nodes (50): CLAUDE_CODE_PROFILE, CLAUDE_HOOK_EVENTS, claudeArgs(), ClaudeArgsOptions, claudeEnv(), claudeProjectKey(), claudeSettings(), ClaudeSettingsOptions (+42 more)
+Cohesion: 0.06
+Nodes (60): CLAUDE_CODE_PROFILE, CLAUDE_HOOK_EVENTS, claudeArgs(), ClaudeArgsOptions, claudeEnv(), claudeProjectKey(), claudeSettings(), ClaudeSettingsOptions (+52 more)
 
 ### Community 37 - "Atualização automática"
 Cohesion: 0.11
 Nodes (28): splashProgress(), splashStatus(), startUpdateWatch(), updateBeforeStart(), updateConfig(), blobPath(), changedFiles(), downloadFiles() (+20 more)
 
 ### Community 38 - "model.ts"
-Cohesion: 0.11
-Nodes (18): activePairs(), between(), clip(), describeNode(), FAILED, gridShape(), KIND_LABEL, MessageLog (+10 more)
+Cohesion: 0.08
+Nodes (16): session, activePairs(), clip(), describeNode(), FAILED, gridShape(), KIND_LABEL, MessageLog (+8 more)
 
 ### Community 40 - "vault.ts"
-Cohesion: 0.11
-Nodes (22): Folder, oneLine(), Parsed, parseFrontmatter(), plain(), quote(), slug(), summaryOf() (+14 more)
+Cohesion: 0.08
+Nodes (35): md, renderVaultMarkdown(), splitFrontmatter(), wikilink, WikiToken, fmtDate(), Folder, FOLDER_LABEL (+27 more)
 
 ### Community 41 - ".exec"
-Cohesion: 0.12
-Nodes (6): AndroidManager, alive(), killTree(), runningEmulators(), ImageInfo, touch()
+Cohesion: 0.10
+Nodes (8): AndroidManager, alive(), killTree(), AndroidPerf, gpuInUse(), isSoftwareGpu(), touch(), Emulator
 
 ### Community 42 - "Dependências do daemon"
-Cohesion: 0.10
-Nodes (19): description, devDependencies, @regente/testkit, @types/ws, exports, ./testing, node-pty, @regente/adapters (+11 more)
+Cohesion: 0.07
+Nodes (28): dependencies, node-pty, @regente/adapters, @regente/protocol, @regente/skills, @regente/storage, ws, @xterm/addon-serialize (+20 more)
 
 ### Community 43 - "update-skill-catalog.ts"
 Cohesion: 0.17
 Nodes (10): collected, headers, json(), OUT, ranked, REPO_ROOT, repos, Source (+2 more)
 
 ### Community 44 - "desktop.e2e.test.ts"
-Cohesion: 0.09
+Cohesion: 0.08
 Nodes (15): addNode(), APP, ELECTRON, getAttribute(), launch(), link(), mainWindow(), openChat() (+7 more)
+
+### Community 46 - "Página de navegador (CDP)"
+Cohesion: 0.11
+Nodes (3): BrowserPage, keyInfo(), agentSizedPortalView()
 
 ### Community 47 - "Visão do portal no Electron"
 Cohesion: 0.13
 Nodes (26): agentSized, applied, apply(), cdp(), check(), CHECK_AT_MS, checking, checkNow() (+18 more)
 
-### Community 48 - "newId"
+### Community 48 - "storage/src/index.ts"
 Cohesion: 0.07
-Nodes (30): running, ws, ATTACHMENT_READ_MAX, COMPACT_FOCUS, FOLDER_LIST_MAX, FolderError, FolderEvent, folderName() (+22 more)
+Nodes (32): atomicWriteAsync(), CANVAS_SCHEMA_VERSION, canvasFile, CanvasFileInput, Finite, Linkable, SavedAttachment, SavedCraft (+24 more)
 
 ### Community 49 - "Empacotamento do desktop"
 Cohesion: 0.11
 Nodes (17): APP, appDir, build, cli, commit, electronDir, files, manifest (+9 more)
 
-### Community 50 - "UiWorkspace"
-Cohesion: 0.10
-Nodes (6): PortalStore, titleFor(), UiParamsOf, UiPortal, UiWorkspace, TemplateFile
+### Community 50 - "PortalStore"
+Cohesion: 0.16
+Nodes (3): PortalStore, titleFor(), UiPortal
 
 ### Community 51 - "NdjsonDecoder"
-Cohesion: 0.24
-Nodes (6): DecodedFrame, DEFAULT_MAX_FRAME_CHARS, encodeFrame(), NdjsonDecoder, parse(), enc
+Cohesion: 0.13
+Nodes (9): defaultSocketPath(), RpcServer, DecodedFrame, DEFAULT_MAX_FRAME_CHARS, encodeFrame(), NdjsonDecoder, parse(), enc (+1 more)
 
-### Community 52 - "daemon/src/index.ts"
-Cohesion: 0.08
-Nodes (34): defaultSocketPath(), CHECK_DEFAULT_LINES, CHECK_MAX_LINES, CheckOptions, checkScreen(), REDACTED, redactSecrets(), SECRET_PATTERNS (+26 more)
-
-### Community 53 - "ui-server.ts"
-Cohesion: 0.14
-Nodes (6): HUMAN_METHODS, isAllowedOrigin(), Json, LOCAL, UiServer, UiParams
-
-### Community 54 - "page.ts"
-Cohesion: 0.18
-Nodes (11): HOME, LOGIN, ConsoleEntry, keyInfo(), Msg, NAMED, NetEntry, agentSizedPortalView() (+3 more)
-
-### Community 55 - "UiConnection"
-Cohesion: 0.19
-Nodes (5): toUiConnections(), toUiNode(), UiConnection, isUiMethod(), UiMethod
-
-### Community 56 - "Loja de notas"
-Cohesion: 0.14
-Nodes (8): safeFileName(), NoteError, NoteEvent, NoteStore, NOTE_MAX_CHARS, NoteImage, UiNote, readNoteText()
-
-### Community 57 - "skills/src/index.ts"
+### Community 52 - "vitest"
 Cohesion: 0.06
-Nodes (51): GITHUB, Manifest, parseFrontmatter(), RepoHit, safeRel(), sha256(), SkillDetail, SkillFile (+43 more)
+Nodes (35): open(), running, ws, running, ws, AddNodeInput, start(), running (+27 more)
+
+### Community 55 - "ui-server.ts"
+Cohesion: 0.07
+Nodes (14): PTY_BATCH_DELAY_MS, PTY_BATCH_MAX_BYTES, PtyBatcher, PtyBatchOptions, batcher(), HUMAN_METHODS, isAllowedOrigin(), Json (+6 more)
+
+### Community 56 - "NoteStore"
+Cohesion: 0.27
+Nodes (3): NoteError, NoteStore, UiNote
+
+### Community 57 - "SkillLibrary"
+Cohesion: 0.23
+Nodes (5): safeRel(), sha256(), SkillLibrary, CatalogSkill, validSkillName()
 
 ### Community 58 - "Publicação de versões"
 Cohesion: 0.09
 Nodes (18): args, auth, body, DIST, FileEntry, have, keep, key (+10 more)
 
-### Community 59 - "daemon.ts"
-Cohesion: 0.05
-Nodes (40): CodexCommand, CraftCommand, AddClaudeCodeInput, AddNodeInput, ATTACHMENT_SIZE, AUTO_COMPACT_DEFAULT, DaemonOptions, ExtraPreset (+32 more)
+### Community 59 - "ApiContext"
+Cohesion: 0.08
+Nodes (10): ApiContext, Apply, Sink, TeamBroker, TeamError, TeamResult, ResultOf, TeamDecision (+2 more)
 
-### Community 60 - "Composer.tsx"
-Cohesion: 0.17
-Nodes (18): Composer(), ComposerCard(), drafts, NBSP, OpenComposer(), placeCaretAtEnd(), queryAtCaret(), serialize() (+10 more)
+### Community 60 - "TerminalNode.tsx"
+Cohesion: 0.10
+Nodes (29): bodyRect(), CanvasNode, FOOT_H, grow(), HEAD_H, MIN_H, MIN_W, NODE_H (+21 more)
 
-### Community 61 - "store.ts"
-Cohesion: 0.11
-Nodes (13): CRAFT, CRAFT_APPS, CraftDef, GraphicsMode, CraftSession, panicOf(), realDeps, RunnerDeps (+5 more)
+### Community 61 - "CraftStore"
+Cohesion: 0.06
+Nodes (31): CRAFT, CRAFT_APPS, CraftDef, GraphicsMode, appsDir(), CraftInstall, CraftInstaller, CraftSettings (+23 more)
 
 ### Community 62 - "Browser"
-Cohesion: 0.17
-Nodes (4): Browser, runOne(), target(), findItem()
-
-### Community 63 - "Janela dos editores (Catcher)"
-Cohesion: 0.13
-Nodes (5): CRAFT_MIN_PX, CraftWindowInfo, CraftWindows, killCraftProcess(), SCRIPT
+Cohesion: 0.19
+Nodes (4): Browser, num(), runOne(), DownloadEntry
 
 ### Community 64 - "Configuração base do TypeScript"
 Cohesion: 0.10
 Nodes (20): compilerOptions, allowImportingTsExtensions, erasableSyntaxOnly, exactOptionalPropertyTypes, forceConsistentCasingInFileNames, isolatedModules, lib, module (+12 more)
 
 ### Community 65 - "Dependências da CLI"
-Cohesion: 0.11
-Nodes (18): dependencies, @regente/adapters, @regente/protocol, @regente/storage, description, devDependencies, @regente/daemon, @regente/testkit (+10 more)
+Cohesion: 0.10
+Nodes (20): dependencies, @regente/adapters, @regente/protocol, @regente/skills, @regente/storage, description, devDependencies, @regente/daemon (+12 more)
 
 ### Community 66 - ".constructor"
 Cohesion: 0.13
 Nodes (10): AttachmentError, AttachmentEvent, AttachmentStore, IMAGE, kindOf(), TEXT, ATTACHMENT_MAX_BYTES, AttachmentKind (+2 more)
 
 ### Community 67 - "Dependências do protótipo L0"
-Cohesion: 0.11
-Nodes (18): dependencies, react, react-dom, @xterm/addon-fit, @xterm/addon-webgl, @xterm/xterm, @xyflow/react, description (+10 more)
+Cohesion: 0.07
+Nodes (25): dependencies, react, react-dom, @xterm/addon-fit, @xterm/addon-webgl, @xterm/xterm, @xyflow/react, description (+17 more)
 
 ### Community 69 - "Pacote raiz"
 Cohesion: 0.09
@@ -445,85 +429,89 @@ Nodes (21): description, engines, node, @regente/adapters, @regente/daemon, @reg
 Cohesion: 0.11
 Nodes (18): devDependencies, esbuild, eslint, @eslint/js, fast-check, playwright-core, postject, rcedit (+10 more)
 
-### Community 71 - "runtime.ts"
-Cohesion: 0.10
-Nodes (23): DialogRule, Clock, realClock, PromptMatch, applyHumanInput(), submitsPrompt(), nextState(), PASSIVE_NOTIFICATIONS (+15 more)
+### Community 71 - "daemon/src/index.ts"
+Cohesion: 0.09
+Nodes (25): realClock, applyHumanInput(), submitsPrompt(), nextState(), PASSIVE_NOTIFICATIONS, SELF_TO_STATE, StateSignal, target() (+17 more)
 
-### Community 72 - "ui-server.test.ts"
-Cohesion: 0.30
-Nodes (5): Client, connected(), ParamsOf, sockets, DaemonInfo
+### Community 72 - "rpc.ts"
+Cohesion: 0.07
+Nodes (32): dispatch(), AttachmentInfo, AttachmentRef, Capability, DEFAULT_CAPABILITIES, Empty, errorResponse, EXIT_FOR_ERROR (+24 more)
 
-### Community 73 - "FakePty"
-Cohesion: 0.08
-Nodes (18): start(), FakePty, SpawnerOptions, PtyProcess, BUSY, busyTimer, c0, c1 (+10 more)
+### Community 73 - "bench-daemon-cpu.ts"
+Cohesion: 0.11
+Nodes (14): BUSY, busyTimer, c0, c1, client, daemon, IDLE, ptys (+6 more)
 
 ### Community 74 - "testkit/src/index.ts"
-Cohesion: 0.27
-Nodes (13): AskAction, DEFAULT_SCENARIO, isScenarioName(), resolveScenario(), Scenario, ScenarioName, SCENARIOS, PtyExit (+5 more)
+Cohesion: 0.25
+Nodes (14): AskAction, DEFAULT_SCENARIO, isScenarioName(), resolveScenario(), Scenario, ScenarioName, SCENARIOS, FAKEAGENT_MAIN (+6 more)
 
 ### Community 75 - "bus.ts"
-Cohesion: 0.04
-Nodes (42): BusEvent, BusOptions, DEFAULT_MAX_QUEUE, DEFAULT_RATE_LIMIT, InboxQuery, HUMAN, idx, NODES (+34 more)
+Cohesion: 0.05
+Nodes (38): BusEvent, BusOptions, DEFAULT_MAX_QUEUE, DEFAULT_RATE_LIMIT, InboxQuery, HUMAN, idx, NODES (+30 more)
 
-### Community 76 - "NoteNode.tsx"
-Cohesion: 0.40
-Nodes (9): addToNote(), imageFiles(), isImageName(), nameOf(), pathOfImage(), toBase64(), NoteData, NoteFlowNode (+1 more)
+### Community 76 - "newId"
+Cohesion: 0.14
+Nodes (22): HOSTILE, multi, single, Body, createEnvelope(), HumanRef, LIMITS, MessageKind (+14 more)
 
 ### Community 77 - "shortcuts.ts"
 Cohesion: 0.39
 Nodes (5): fixAppShortcuts(), links(), shortcutDirs(), ShortcutInfo, ShortcutIo
 
-### Community 78 - "install.ts"
-Cohesion: 0.14
-Nodes (11): appsDir(), CraftInstall, CraftSettings, ENTITIES, extractZip(), InstallerOptions, readmeText(), releaseNotes() (+3 more)
+### Community 78 - "share.test.ts"
+Cohesion: 0.21
+Nodes (8): Client, daemons, pair(), ParamsOf, roots, sockets, start(), ws
 
 ### Community 79 - "ref_node_fs"
-Cohesion: 0.05
-Nodes (35): ADB_PORT, MAIN, REPO, sups, EXE, FAKEAGENT, REPO, agentEnv() (+27 more)
+Cohesion: 0.06
+Nodes (28): ADB_PORT, AdbStream, AGENT_IDLE_MS, decodeXml(), parseUiXml(), sdkDir(), CRAFT_MIN_PX, CraftWindowInfo (+20 more)
 
-### Community 80 - "CraftStore"
-Cohesion: 0.22
-Nodes (4): CraftError, CraftStore, UiCraft, UiCraftCatalogEntry
+### Community 80 - "cli.test.ts"
+Cohesion: 0.14
+Nodes (10): EXE, FAKEAGENT, REPO, agentEnv(), answerOnce(), cli(), CLI_MAIN, Result (+2 more)
 
-### Community 81 - "ref_node_crypto"
-Cohesion: 0.20
-Nodes (5): newToken(), Principal, same(), TokenRegistry, ADR-0001
+### Community 82 - "thread-log.ts"
+Cohesion: 0.14
+Nodes (13): safeSegment(), threadFile(), workspaceDir(), LoadResult, MessageLine, parseThreadFile(), Participant, ReadLine (+5 more)
 
-### Community 82 - "canvas-file.ts"
-Cohesion: 0.05
-Nodes (48): WorkspaceId, MAX_DRAWINGS, PortalDeviceId, atomicWriteAsync(), CanvasFileInput, Finite, Linkable, noteFile() (+40 more)
-
-### Community 83 - "electron"
-Cohesion: 0.18
-Nodes (5): { app, BrowserWindow }, path, electron, DIR, SIZES
+### Community 84 - "ref_node_os"
+Cohesion: 0.08
+Nodes (17): dirs, DEV, LIDER, startAgent(), WS, Call, findSessionFile(), SessionUsage (+9 more)
 
 ### Community 85 - "AutomationNode.tsx"
-Cohesion: 0.09
-Nodes (31): AttachmentData, AttachmentFlowNode, AttachmentNode(), fileUrl(), formatSize(), AUTOMATION_H, AUTOMATION_W, AutomationData (+23 more)
+Cohesion: 0.05
+Nodes (49): ANDROID_H, ANDROID_W, AndroidNode(), deviceLabel(), gb(), KEYS, mb(), PerfPopover() (+41 more)
 
-### Community 88 - "stub-cli.ts"
-Cohesion: 0.83
-Nodes (3): json(), main(), readStdin()
+### Community 86 - ".join"
+Cohesion: 0.14
+Nodes (5): claudeSessionExists(), installSpec(), isDir(), roleText(), safeFileName()
+
+### Community 87 - "daemon-process.ts"
+Cohesion: 0.19
+Nodes (7): Connection, DaemonSupervisor, isAlive(), readUiConnection(), SupervisorOptions, supervisor(), uiReachable()
+
+### Community 88 - "floors.ts"
+Cohesion: 0.42
+Nodes (8): branchExists(), createFloor(), floorDirty(), FloorError, floorRepo(), git(), removeFloor(), slugify()
 
 ### Community 89 - "Scripts npm"
 Cohesion: 0.15
 Nodes (13): scripts, build:cli, build:desktop, check, desktop, desktop:demo, lint, package (+5 more)
 
-### Community 90 - "cli/src/index.ts"
-Cohesion: 0.23
-Nodes (7): Env, CliIO, parseDuration(), USAGE, versionText(), PROTOCOL_VERSION, REGENTE_VERSION
+### Community 90 - "portals.ts"
+Cohesion: 0.16
+Nodes (6): PortalBroker, PortalEvent, PortalReply, Sink, PortalCommand, PortalDevice
 
 ### Community 91 - "arrange.test.ts"
 Cohesion: 0.36
 Nodes (3): arrange(), ARRANGE_GAP, ArrangeItem
 
-### Community 92 - "runtime.test.ts"
-Cohesion: 0.11
-Nodes (13): setup(), openBus(), OpenedBus, persistTo(), FakeClock, DEV, GENERIC, HOOKED (+5 more)
+### Community 92 - "persist.ts"
+Cohesion: 0.39
+Nodes (4): openBus(), OpenedBus, persistTo(), ThreadLog
 
-### Community 93 - "daemon-process.ts"
-Cohesion: 0.19
-Nodes (7): Connection, DaemonSupervisor, isAlive(), readUiConnection(), SupervisorOptions, supervisor(), uiReachable()
+### Community 93 - "daemon/src/main.ts"
+Cohesion: 0.27
+Nodes (6): defaultWorkspace(), FAKEAGENT_PROFILE, isAlive(), main(), runningDaemon(), MAESTRO_CAPABILITIES
 
 ### Community 94 - "Dependências do storage"
 Cohesion: 0.17
@@ -533,17 +521,25 @@ Nodes (11): dependencies, @regente/protocol, zod, description, exports, @regente
 Cohesion: 0.17
 Nodes (11): dependencies, node-pty, @regente/protocol, description, exports, node-pty, @regente/protocol, name (+3 more)
 
+### Community 96 - "delivery.ts"
+Cohesion: 0.17
+Nodes (14): deliverUntilEnter(), AUTOMATION_SENDER_PREFIX, INLINE_BODY_MAX_CHARS, ParsedHeader, renderDelivery(), RenderedDelivery, renderHeader(), RenderOptions (+6 more)
+
 ### Community 97 - ".#handle"
-Cohesion: 0.07
-Nodes (8): GuestConnection, hostName(), localAddresses(), publicWorkspace(), Refused, ShareHost, PresenceView, ShareStatus
+Cohesion: 0.06
+Nodes (11): toUiMessage(), GuestConnection, hostName(), publicWorkspace(), Refused, ShareHost, ShareSnapshot, PresenceView (+3 more)
 
-### Community 98 - "share.test.ts"
-Cohesion: 0.27
-Nodes (7): Client, daemons, pair(), ParamsOf, roots, sockets, start()
+### Community 98 - "src/catalog.ts"
+Cohesion: 0.15
+Nodes (12): ANTHROPIC, CATEGORY_LABELS, F2_CATALOG, GENERATED, GeneratedSkill, POCOCK, POPULAR, PT (+4 more)
 
-### Community 100 - "ref_xyflow_react"
-Cohesion: 0.10
-Nodes (15): App(), DARK, initTheme(), LIGHT, listeners, setTheme(), Theme, useTheme() (+7 more)
+### Community 99 - "notes.ts"
+Cohesion: 0.21
+Nodes (7): NoteEvent, NOTE_MAX_CHARS, NoteImage, noteFile(), readNoteText(), removeNoteFile(), writeNoteText()
+
+### Community 100 - "ui-server.test.ts"
+Cohesion: 0.28
+Nodes (7): Client, connected(), ParamsOf, sockets, start(), daemonInfoFile(), runDir()
 
 ### Community 101 - "Configuração TS do renderer"
 Cohesion: 0.20
@@ -557,25 +553,29 @@ Nodes (9): dependencies, @regente/protocol, description, exports, @regente/proto
 Cohesion: 0.20
 Nodes (9): dependencies, zod, description, exports, zod, name, private, type (+1 more)
 
+### Community 104 - "library.ts"
+Cohesion: 0.18
+Nodes (11): GITHUB, Manifest, parseFrontmatter(), RepoHit, SkillDetail, SkillFile, calls, fakeFetch (+3 more)
+
 ### Community 105 - "browser/commands.ts"
-Cohesion: 0.16
-Nodes (15): RunResult, BrowserSession, downloadLine(), netLine(), num(), PASSIVE, Point, problems() (+7 more)
+Cohesion: 0.13
+Nodes (24): RunResult, BrowserSession, downloadLine(), netLine(), PASSIVE, Point, problems(), readPage() (+16 more)
 
 ### Community 107 - "Icon"
-Cohesion: 0.15
-Nodes (25): ChatPanel(), ChatPanelProps, Icon(), PATHS, useSession(), Cursors(), JoinForm(), LiveCursors() (+17 more)
+Cohesion: 0.12
+Nodes (34): ChatPanel(), ChatPanelProps, PairFilter, Icon(), IconName, PATHS, useSession(), Cursors() (+26 more)
 
 ### Community 108 - "Dependências das skills"
 Cohesion: 0.25
 Nodes (7): dependencies, description, exports, name, private, type, version
 
 ### Community 109 - "agent.test.ts"
-Cohesion: 0.20
-Nodes (7): ask(), Call, DEV, LIDER, send(), setup(), WS
+Cohesion: 0.22
+Nodes (6): Call, DEV, LIDER, send(), setup(), WS
 
 ### Community 110 - "emulator.ts"
-Cohesion: 0.23
-Nodes (9): androidVersion(), avdHome(), AvdInfo, consoleCommand(), consoleToken(), listAvds(), parseIni(), readIni() (+1 more)
+Cohesion: 0.10
+Nodes (32): UiDump, AndroidFrame, androidVersion(), AvdEntry, BootKind, Client, AvdInfo, consoleCommand() (+24 more)
 
 ### Community 111 - "Ícone e mascote do Regente"
 Cohesion: 0.40
@@ -589,9 +589,9 @@ Nodes (4): exclude, extends, include, ./tsconfig.base.json
 Cohesion: 0.50
 Nodes (4): Criacao Catalog (Regente Desktop), PhotoCraft App Icon (Nine-Tailed Fox), Kitsune Engraving Illustration Style, PhotoCraft Photo Editor
 
-### Community 114 - "build-android-agent.ts"
-Cohesion: 0.14
-Nodes (12): sdkDir(), androidJar, jdks, OUT, platform, ROOT, sdk, sources (+4 more)
+### Community 114 - "electron"
+Cohesion: 0.18
+Nodes (5): { app, BrowserWindow }, path, electron, DIR, SIZES
 
 ### Community 115 - "Ícone do FilmCraft"
 Cohesion: 0.67
@@ -601,45 +601,33 @@ Nodes (3): Regente Criacao catalog, FilmCraft video editor, FilmCraft App Icon (
 Cohesion: 0.67
 Nodes (3): Splash screen (H17), window.setProgress (H23 download progress), window.setStatus
 
-### Community 117 - "PtyBatcher"
-Cohesion: 0.27
-Nodes (5): PTY_BATCH_DELAY_MS, PTY_BATCH_MAX_BYTES, PtyBatcher, PtyBatchOptions, batcher()
+### Community 117 - "ref_node_url"
+Cohesion: 0.18
+Nodes (9): esbuild, APP, args, CLI, NATIVE, node, OUT, require (+1 more)
 
-### Community 120 - "dependencies"
-Cohesion: 0.20
-Nodes (10): dependencies, node-pty, @regente/adapters, @regente/protocol, @regente/skills, @regente/storage, ws, @xterm/addon-serialize (+2 more)
+### Community 120 - "workspace-index.ts"
+Cohesion: 0.27
+Nodes (7): DaemonInfo, WorkspaceId, readWorkspaceIndex(), serializeWorkspaceIndex(), WorkspaceIndex, workspaceIndexFile(), writeWorkspaceIndex()
+
+### Community 123 - "test.mjs"
+Cohesion: 0.25
+Nodes (4): cases, ELECTRON, out, ZOOMS
 
 ### Community 125 - "build-cli.ts"
 Cohesion: 0.15
 Nodes (12): postject, BLOB, BUNDLE, bundleSha, EXE, KEEP, mb, OUT (+4 more)
 
-### Community 126 - "ApiContext"
-Cohesion: 0.09
-Nodes (7): ApiContext, PortalBroker, PortalEvent, PortalReply, Sink, PortalCommand, PortalDevice
-
-### Community 127 - "build-desktop.ts"
-Cohesion: 0.20
-Nodes (9): esbuild, APP, args, CLI, NATIVE, node, OUT, require (+1 more)
-
 ### Community 128 - "input.ts"
-Cohesion: 0.23
-Nodes (8): AgentOptions, AgentState, SPINNER, InputEvent, InputParser, partialSuffix(), readEscape(), parse()
+Cohesion: 0.21
+Nodes (9): AgentOptions, AgentState, CliResult, SPINNER, InputEvent, InputParser, partialSuffix(), readEscape() (+1 more)
 
 ### Community 129 - ".handle"
-Cohesion: 0.20
-Nodes (8): DownloadHooks, fileIn(), freePath(), listDownloads(), PortalDownloads, safeName(), dirs, DownloadEntry
-
-### Community 132 - "test.mjs"
-Cohesion: 0.25
-Nodes (4): cases, ELECTRON, out, ZOOMS
+Cohesion: 0.21
+Nodes (7): DownloadHooks, fileIn(), freePath(), listDownloads(), PortalDownloads, safeName(), dirs
 
 ### Community 134 - "ref_node_crypto"
-Cohesion: 0.43
-Nodes (5): CliResult, argValue(), commandFor(), main(), runCli()
-
-### Community 136 - "mcp.test.ts"
-Cohesion: 0.14
-Nodes (7): Result, craftParams(), cli(), CLI_MAIN, WS, GPU_CRASH_RULE, ExitCode
+Cohesion: 0.53
+Nodes (4): argValue(), commandFor(), main(), runCli()
 
 ### Community 137 - "fake-craft.ts"
 Cohesion: 0.38
@@ -650,25 +638,25 @@ Nodes (6): app(), FAKE_CRAFT, FAKE_CRAFT_WINDOW, log(), mcp(), TOOLS
   CLAUDE.md · relation: conceptually_related_to
 
 ## Knowledge Gaps
-- **74 isolated node(s):** `@regente/protocol`, `@xterm/addon-fit`, `@xterm/addon-unicode11`, `@xterm/xterm`, `@xyflow/react` (+69 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 1135 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **17 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **75 isolated node(s):** `@regente/adapters`, `@regente/protocol`, `@regente/skills`, `@regente/storage`, `@regente/daemon` (+70 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 1196 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **16 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `vitest` connect `ref_node_fs` to `client.test.ts`, `.handle`, `App.tsx`, `input.ts`, `skills-store.ts`, `mcp.test.ts`, `Screenshot.tsx`, `Comandos do Android`, `delivery.ts`, `rpc.ts`, `agent-md.ts`, `.start`, `Automações (rotinas)`, `self-update.ts`, `Bloco dos editores (CraftNode)`, `Imagens do SDK Android`, `locate.ts`, `Atualização automática`, `model.ts`, `vault.ts`, `desktop.e2e.test.ts`, `newId`, `NdjsonDecoder`, `daemon/src/index.ts`, `page.ts`, `skills/src/index.ts`, `daemon.ts`, `Composer.tsx`, `Pacote raiz`, `runtime.ts`, `ui-server.test.ts`, `FakePty`, `bus.ts`, `shortcuts.ts`, `install.ts`, `cli/src/index.ts`, `arrange.test.ts`, `runtime.test.ts`, `share.test.ts`, `agent.test.ts`, `emulator.ts`, `PtyBatcher`?**
-  _High betweenness centrality (0.088) - this node is a cross-community bridge._
-- **What connects `@regente/protocol`, `@xterm/addon-fit`, `@xterm/addon-unicode11` to the rest of the system?**
-  _74 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **Why does `vitest` connect `vitest` to `client.test.ts`, `.handle`, `App.tsx`, `mcp.ts`, `input.ts`, `daemon/src/index.ts`, `Screenshot.tsx`, `skills/src/index.ts`, `Comandos do Android`, `bus.test.ts`, `ui.ts`, `agent-md.ts`, `Automações (rotinas)`, `src/commands.ts`, `self-update.ts`, `protocol/src/team.ts`, `Bloco dos editores (CraftNode)`, `Imagens do SDK Android`, `locate.ts`, `Atualização automática`, `model.ts`, `vault.ts`, `desktop.e2e.test.ts`, `storage/src/index.ts`, `NdjsonDecoder`, `ui-server.ts`, `TerminalNode.tsx`, `Pacote raiz`, `daemon/src/index.ts`, `rpc.ts`, `bus.ts`, `newId`, `shortcuts.ts`, `share.test.ts`, `ref_node_fs`, `cli.test.ts`, `ref_node_os`, `arrange.test.ts`, `ui-server.test.ts`, `library.ts`, `browser/commands.ts`, `agent.test.ts`, `emulator.ts`?**
+  _High betweenness centrality (0.086) - this node is a cross-community bridge._
+- **What connects `@regente/adapters`, `@regente/protocol`, `@regente/skills` to the rest of the system?**
+  _75 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `client.test.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.12183908045977011 - nodes in this community are weakly interconnected._
-- **Why does `Daemon` connect `Daemon` to `client.test.ts`, `mcp.test.ts`, `StaticDirectory`, `host.ts`, `Envelope e envio do barramento`, `PtySession`, `RemoteLink`, `dispatch.ts`, `Automações (rotinas)`, `src/commands.ts`, `NodeRuntime`, `attachments.ts`, `newId`, `UiWorkspace`, `daemon/src/index.ts`, `ui-server.ts`, `UiConnection`, `Loja de notas`, `skills/src/index.ts`, `daemon.ts`, `.constructor`, `ui-server.test.ts`, `FakePty`, `ref_node_fs`, `CraftStore`, `.#handle`, `share.test.ts`, `.addNode`, `ApiContext`?**
-  _High betweenness centrality (0.042) - this node is a cross-community bridge._
+  _Cohesion score 0.0957983193277311 - nodes in this community are weakly interconnected._
+- **Why does `Daemon` connect `Daemon` to `client.test.ts`, `daemon.ts`, `.connect`, `daemon/src/index.ts`, `host.ts`, `Envelope e envio do barramento`, `skills/src/index.ts`, `bus.test.ts`, `RemoteLink`, `agent-md.ts`, `Automações (rotinas)`, `src/commands.ts`, `NodeRuntime`, `locate.ts`, `.trashItem`, `PortalStore`, `NdjsonDecoder`, `vitest`, `.removeWorkspace`, `RemoteShares`, `ui-server.ts`, `NoteStore`, `SkillLibrary`, `ApiContext`, `CraftStore`, `.constructor`, `rpc.ts`, `bench-daemon-cpu.ts`, `share.test.ts`, `cli.test.ts`, `.addNode`, `.join`, `floors.ts`, `portals.ts`, `daemon/src/main.ts`, `.#handle`, `ui-server.test.ts`?**
+  _High betweenness centrality (0.072) - this node is a cross-community bridge._
 - **Should `App.tsx` be split into smaller, more focused modules?**
-  _Cohesion score 0.05328005328005328 - nodes in this community are weakly interconnected._
-- **Why does `AndroidManager` connect `.exec` to `Imagens do SDK Android`, `Processo principal e bandeja`, `emulator.ts`, `Comandos do Android`, `.start`?**
-  _High betweenness centrality (0.024) - this node is a cross-community bridge._
+  _Cohesion score 0.060041407867494824 - nodes in this community are weakly interconnected._
+- **Why does `FakeAgent` connect `FakeAgent` to `input.ts`, `testkit/src/index.ts`, `agent.test.ts`, `ref_node_crypto`?**
+  _High betweenness centrality (0.025) - this node is a cross-community bridge._
 
 ### Low-confidence Hints
 _AMBIGUOUS edges — the extractor was unsure. Verify before acting on these._

@@ -24,7 +24,7 @@ import {
   type AgentProfile,
 } from '@regente/adapters';
 import { SkillLibrary, type GitHubEndpoints } from './skills/library.ts';
-import { MASTER_SKILL, REGENTE_SYSTEM_PROMPT, SKILL_BODY, androidConnectedNotice, androidGuide, browserConnectedNotice, browserGuide, craftConnectedNotice, linkModeNotice, writeClaudePlugin } from '@regente/skills';
+import { MASTER_SKILL, REGENTE_SYSTEM_PROMPT, SKILL_CORE, androidConnectedNotice, androidGuide, browserConnectedNotice, browserGuide, craftConnectedNotice, linkModeNotice, writeClaudePlugin } from '@regente/skills';
 import {
   DEFAULT_CAPABILITIES,
   MAESTRO_CAPABILITIES,
@@ -148,6 +148,12 @@ export interface DaemonOptions {
   checkLogin?: boolean;
   /** H36: modo seguro: sobe sem reabrir os agentes salvos (eles continuam gravados). */
   skipAgents?: boolean;
+  /**
+   * H47: agente (Claude, Mestre, Codex) ocioso e sem mensagens por este tempo dorme: o processo
+   * sai (memória livre) e ele acorda com a mesma conversa quando chega mensagem ou você clica.
+   * 0 desliga. Padrão: 15 minutos.
+   */
+  hibernateAfterMs?: number;
   /** Codex (H22): padrão `findCodex()`; `null` desliga o preset. */
   codexPath?: CodexCommand | null;
   /**
@@ -394,6 +400,10 @@ export class Daemon {
   #timer: NodeJS.Timeout | null = null;
   #ticking = new Set<string>();
   #lastBusTick = 0;
+  /** H47: agentes dormindo (processo encerrado, ainda "vivos" para os outros) e os acordando. */
+  readonly #hibernated = new Set<string>();
+  readonly #waking = new Map<string, Promise<NodeInfo>>();
+  #lastHibernateTick = 0;
   /** Contexto e tokens de cada agente Claude Code (D3). */
   #usage = new Map<string, SessionUsage>();
   #lastUsageTick = 0;
@@ -776,6 +786,10 @@ export class Daemon {
     // H32: cada resposta vira uma linha no resumo da conversa, no cofre do workspace.
     opened.bus.onEvent((e) => {
       if (e.type === 'message' && e.message.kind === 'reply') this.#conversationLine(e.message);
+      // H47: mensagem para um agente dormindo: ele acorda e recebe quando estiver pronto.
+      if (e.type === 'message' && e.message.to.kind === 'node' && this.#hibernated.has(e.message.to.node)) {
+        void this.wakeNode(e.message.to.node).catch((err: unknown) => console.error('regented: não consegui acordar o agente:', err));
+      }
     });
     this.#server = new RpcServer(this.socketPath, (raw) => dispatch(ctx, raw));
     mkdirSync(runDir(this.root), { recursive: true });
@@ -1545,7 +1559,8 @@ export class Daemon {
     runtime.onTurnEnd((text) => this.automations.turnEnded(ref.node, text));
     this.#scheduleSave();
     void session.whenExited().then(() => {
-      this.directory.setAlive(ref.node, false);
+      // H47: dormindo continua "vivo": quem manda mensagem a ele o acorda (a mensagem espera na fila).
+      if (!this.#hibernated.has(ref.node)) this.directory.setAlive(ref.node, false);
       this.tokens.revoke(ref.node);
     });
     for (const l of this.#nodeListeners) l(info);
@@ -2060,7 +2075,9 @@ export class Daemon {
       console.error(`regented: ${info.ref.name} não saiu; removido mesmo assim:`, e);
     }
     await this.manager.remove(nodeId);
-    this.directory.setAlive(nodeId, false);
+    // H47: acordando (reinício com a mesma conversa): fica "vivo", para mensagens não se perderem.
+    if (!this.#waking.has(nodeId)) this.directory.setAlive(nodeId, false);
+    this.#hibernated.delete(nodeId);
     this.tokens.revoke(nodeId);
     const gone = this.directory.connections().filter(([a, b]) => a === nodeId || b === nodeId);
     for (const [a, b] of gone) this.directory.disconnect(a, b);
@@ -2210,7 +2227,8 @@ export class Daemon {
         // sem papel
       }
       const cofre = this.#vaultDigest(ref);
-      return [REGENTE_SYSTEM_PROMPT, SKILL_BODY, role, cofre].filter(Boolean).join('\n');
+      // H47: só o núcleo do manual fixo (o resto no `regente manual`, sob demanda).
+      return [REGENTE_SYSTEM_PROMPT, SKILL_CORE, role, cofre].filter(Boolean).join('\n');
     };
     return this.addNode({
       ...(input.id && { id: input.id }),
@@ -2711,6 +2729,76 @@ ${input.systemExtra}` : REGENTE_SYSTEM_PROMPT);
       this.#bus.tick();
       this.automations.tick();
     }
+    if (now - this.#lastHibernateTick >= Math.min(5000, this.#hibernateAfterMs() || 5000)) {
+      this.#lastHibernateTick = now;
+      this.#checkHibernate(now);
+    }
+  }
+
+  // ───────────────────────────── H47: agentes ociosos dormem
+
+  #hibernateAfterMs(): number {
+    return this.#opts.hibernateAfterMs ?? 15 * 60_000;
+  }
+
+  /** Está dormindo (processo encerrado, acorda ao receber mensagem ou com um clique). */
+  isHibernated(node: string): boolean {
+    return this.#hibernated.has(node);
+  }
+
+  /** Quantos agentes deste computador estão dormindo e quantos acordados (painel de uso). */
+  hibernation(): { asleep: number; awake: number } {
+    let awake = 0;
+    for (const n of this.#nodes.values()) if (n.runtime && !n.proxy && !this.#hibernated.has(n.ref.node) && n.runtime.status.state !== 'exited') awake++;
+    return { asleep: this.#hibernated.size, awake };
+  }
+
+  #checkHibernate(now: number): void {
+    const after = this.#hibernateAfterMs();
+    if (!after || this.#stopping) return;
+    for (const info of this.#nodes.values()) {
+      const id = info.ref.node;
+      if (!this.#mayHibernate(info)) continue;
+      const s = info.runtime!.status;
+      if (s.state !== 'idle' || s.humanDraft || s.delivering || now - s.since < after) continue;
+      void this.hibernate(id).catch((e: unknown) => console.error(`regented: não consegui pôr ${info.ref.name} para dormir:`, e));
+    }
+  }
+
+  /** Só agentes deste computador que voltam com a mesma conversa, sem nada para fazer agora. */
+  #mayHibernate(info: NodeInfo): boolean {
+    const id = info.ref.node;
+    if (!info.runtime || info.proxy || this.#hibernated.has(id) || this.#waking.has(id) || this.#setup.has(id)) return false;
+    if (!isClaude(info.preset) && info.preset !== 'codex') return false;
+    if (!this.#restoreOf(info)?.sessionId) return false;
+    if (this.isForeign(info.ref.ws)) return false;
+    const bus = this.#bus;
+    return !bus || (!bus.peek(id) && !bus.deliveringOf(id) && !bus.processingOf(id));
+  }
+
+  /** Põe o agente para dormir: o processo sai e a memória volta; ele continua no canvas. */
+  async hibernate(node: string): Promise<void> {
+    const info = this.#nodes.get(node);
+    if (!info || !this.#mayHibernate(info)) return;
+    this.#hibernated.add(node);
+    for (const l of this.#nodeChangedListeners) l(info);
+    try {
+      await this.manager.get(node)?.kill();
+    } catch (e) {
+      this.#hibernated.delete(node);
+      throw e;
+    }
+    this.directory.setAlive(node, true);
+    for (const l of this.#nodeChangedListeners) l(info);
+  }
+
+  /** Acorda (mesma conversa, mesmo lugar e ligações); as mensagens na fila são entregues depois. */
+  wakeNode(node: string): Promise<NodeInfo> {
+    const going = this.#waking.get(node);
+    if (going) return going;
+    const p = this.restartNode(node).finally(() => this.#waking.delete(node));
+    this.#waking.set(node, p);
+    return p;
   }
 }
 

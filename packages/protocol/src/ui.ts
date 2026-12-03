@@ -540,6 +540,8 @@ export const UiNode = z.strictObject({
   /** H34: modelo e esforço pedidos (ausentes: os padrões da CLI). */
   model: z.string().optional(),
   effort: AgentEffort.optional(),
+  /** H47: dormindo para poupar memória (acorda ao receber mensagem ou com um clique). */
+  hibernated: z.boolean().optional(),
 });
 export type UiNode = z.infer<typeof UiNode>;
 

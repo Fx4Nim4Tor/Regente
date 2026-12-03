@@ -41,7 +41,9 @@ const KIND_LABEL: Readonly<Record<UiMessage['kind'], string>> = {
 };
 
 /** Texto do estado de um nó, com motivo e rascunho quando houver. */
-export function describeNode(n: Pick<UiNode, 'state' | 'reason' | 'humanDraft'>): string {
+export function describeNode(n: Pick<UiNode, 'state' | 'reason' | 'humanDraft'> & { hibernated?: boolean | undefined }): string {
+  // H47: dormindo para poupar memória; acorda sozinho com uma mensagem.
+  if (n.hibernated) return 'dormindo (poupa memória) · acorda com uma mensagem ou um clique';
   const parts = [STATE_LOOK[n.state].label];
   if (n.reason) parts.push(n.reason);
   if (n.humanDraft) parts.push('rascunho seu no prompt');
