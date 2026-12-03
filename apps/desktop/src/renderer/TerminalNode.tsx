@@ -366,8 +366,30 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
         openComposer(id);
         return false;
       }
+      // H49: Ctrl+C com texto selecionado copia (como no Terminal do Windows); sem seleção, interrompe.
+      // Ctrl+Shift+C sempre copia a seleção.
+      if (e.type === 'keydown' && e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'c' && term.hasSelection()) {
+        void window.regente.copyText(term.getSelection());
+        term.clearSelection();
+        return false;
+      }
       return true;
     });
+    // H49: botão direito, como no Terminal do Windows: com seleção copia; sem seleção cola.
+    el.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (term.hasSelection()) {
+        void window.regente.copyText(term.getSelection());
+        term.clearSelection();
+        return;
+      }
+      if (!now.current.canType) return;
+      void window.regente
+        .readText()
+        .then((text) => text && term.paste(text))
+        .catch((err: Error) => session.say(`não consegui colar: ${err.message}`));
+    }, true);
     const blinkOn = () => (term.options.cursorBlink = true);
     const blinkOff = () => (term.options.cursorBlink = false);
     el.addEventListener('focusin', blinkOn);

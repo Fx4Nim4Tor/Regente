@@ -2373,6 +2373,46 @@ describe('janela do Regente', () => {
   );
 });
 
+describe('H49: colar no terminal', () => {
+  it('Ctrl+V e Ctrl+Shift+V colam o texto da área de transferência no terminal', async () => {
+    const page = await launch();
+    await addNode(page, 'Sh', 'shell');
+    await expect.poll(() => term(page, 'Sh').locator('.xterm-rows').innerText(), { timeout: 20_000 }).toMatch(/PS .*>/);
+    await app!.evaluate(({ clipboard }) => clipboard.writeText('echo colado-123'));
+    await term(page, 'Sh').click();
+    await page.keyboard.press('Control+V');
+    await page.waitForTimeout(800);
+    const one = await term(page, 'Sh').locator('.xterm-rows').innerText();
+    await app!.evaluate(({ clipboard }) => clipboard.writeText(' segundo-456'));
+    await page.keyboard.press('Control+Shift+V');
+    await page.waitForTimeout(800);
+    const two = await term(page, 'Sh').locator('.xterm-rows').innerText();
+    expect(one).toContain('echo colado-123');
+    expect(two).toContain('segundo-456');
+
+    // Texto copiado do Word/Excel/Teams vem junto com uma imagem dele: cola o TEXTO.
+    await app!.evaluate(async ({ clipboard, ClipboardItem }) => {
+      const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+      await clipboard.write([new ClipboardItem({ 'text/plain': new Blob([' do-word-789'], { type: 'text/plain' }), 'image/png': new Blob([png], { type: 'image/png' }) })]);
+    });
+    await page.keyboard.press('Control+V');
+    const flat = async () => (await term(page, 'Sh').locator('.xterm-rows').innerText()).replace(/\s+/g, '');
+    await expect.poll(flat).toContain('do-word-789');
+
+    // Botão direito sem seleção cola (como no Terminal do Windows).
+    await app!.evaluate(({ clipboard }) => clipboard.writeText(' direito-000'));
+    await term(page, 'Sh').click({ button: 'right' });
+    await expect.poll(flat).toContain('direito-000');
+
+    // Com texto selecionado, o botão direito copia.
+    await app!.evaluate(({ clipboard }) => clipboard.writeText('nada'));
+    const box = (await term(page, 'Sh').locator('.xterm-screen').boundingBox())!;
+    await page.mouse.dblclick(box.x + 30, box.y + 8);
+    await term(page, 'Sh').click({ button: 'right', position: { x: 30, y: 8 } });
+    await expect.poll(() => app!.evaluate(({ clipboard }) => clipboard.readText())).not.toBe('nada');
+  });
+});
+
 describe('H47: uso do workspace', () => {
   it('o painel de uso mostra os agentes do workspace, acordados e dormindo, com tokens e cache', async () => {
     const page = await launch();
