@@ -7,7 +7,6 @@ import {
   codexLoggedIn,
   CLAUDE_CODE_PROFILE,
   CODEX_PROFILE,
-  GENERIC_PROFILE,
   SHELL_PROFILE,
   claudeArgs,
   codexArgs,

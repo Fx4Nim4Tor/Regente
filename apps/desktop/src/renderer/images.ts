@@ -8,9 +8,13 @@ const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|svg)$/i;
 
 export const isImageName = (name: string) => IMAGE_EXT.test(name);
 
-/** Arquivos de imagem num arrasto ou numa colagem. */
+/**
+ * Arquivos de imagem num arrasto ou numa colagem. H49: texto copiado do Word, Excel, Teams ou de
+ * uma página vem junto com uma imagem dele; com texto, a colagem é o texto (não a imagem).
+ */
 export function imageFiles(dt: DataTransfer | null): File[] {
   if (!dt) return [];
+  if (dt.getData('text/plain').trim()) return [];
   return [...dt.files].filter((f) => f.type.startsWith('image/') || isImageName(f.name));
 }
 

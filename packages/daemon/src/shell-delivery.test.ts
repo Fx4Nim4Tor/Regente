@@ -29,7 +29,8 @@ describe.runIf(process.platform === 'win32')('H48: mensagem para um terminal com
     const id = asked.result!.id;
     const waited = (await d.callAsHuman(2, 'wait', { id, timeout_ms: 30_000 })) as { result?: { status: string; reply: { text: string } | null } };
     const screen = d.session(ia.ref.node)!.mirror;
-    const shown = (await screen.serializeNow()).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
+    const esc = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[a-zA-Z]`, 'g');
+    const shown = (await screen.serializeNow()).replace(esc, '');
     expect(shown).not.toContain('[regente msg=');
     expect(shown).not.toContain('ParserError');
     expect(waited.result!.status).toBe('replied');

@@ -1090,6 +1090,11 @@ if (!app.requestSingleInstanceLock()) {
       await clipboard.writeText(text);
       return (await clipboard.readText()) === text;
     });
+    // H49: ler o texto copiado (colar com o botão direito no terminal; a página não tem permissão).
+    ipcMain.handle('regente:read-text', async (e) => {
+      if (!fromApp(e)) return '';
+      return await clipboard.readText();
+    });
     ipcMain.handle('regente:pick-folder', async (e) => {
       if (!fromApp(e) || !win) return null;
       const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Pasta de trabalho do agente' });
