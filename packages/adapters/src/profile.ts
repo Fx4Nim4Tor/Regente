@@ -25,7 +25,24 @@ export interface AgentProfile {
   multilinePaste: boolean;
   /** Espera entre colar e mandar Enter, para o TUI terminar de processar o paste. */
   enterDelayMs: number;
+  /**
+   * H48: terminal comum (PowerShell, bash): a mensagem chega só como o comando, sem o cabeçalho
+   * `[regente msg=...]` (que o shell tentava executar e dava erro). A resposta de um `ask` é a
+   * tela depois do comando (resposta inferida).
+   */
+  plainDelivery?: boolean;
 }
+
+/** H48: o terminal comum do canvas: a mensagem é o comando a rodar. */
+export const SHELL_PROFILE: AgentProfile = {
+  id: 'shell',
+  hooks: false,
+  prompt: /^(?:PS [^>]*> ?|\S*[$#%>] ?)/,
+  dialogs: [],
+  multilinePaste: false,
+  enterDelayMs: 150,
+  plainDelivery: true,
+};
 
 /** Shell ou CLI desconhecida: sem hooks, prompt genérico, linha única. */
 export const GENERIC_PROFILE: AgentProfile = {

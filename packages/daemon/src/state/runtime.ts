@@ -1,5 +1,5 @@
 import type { AgentProfile, DialogRule } from '@regente/adapters';
-import { parseHeader, renderDelivery, renderHeader, type Envelope, type HookEvent, type NodeState, type SelfStatus } from '@regente/protocol';
+import { parseHeader, renderCommand, renderDelivery, renderHeader, type Envelope, type HookEvent, type NodeState, type SelfStatus } from '@regente/protocol';
 import { realClock, type Clock, type MessageBus } from '../bus/bus.ts';
 import { checkScreen } from '../mirror/check.ts';
 import type { PromptMatch } from '../mirror/screen-mirror.ts';
@@ -315,7 +315,8 @@ export class NodeRuntime {
     if (!m) return;
     const multiline = this.profile.multilinePaste && this.#session.mirror.bracketedPaste;
     try {
-      this.#session.paste(renderDelivery(m, { multiline }).text);
+      // H48: terminal comum recebe só o comando (o cabeçalho virava um comando com erro).
+      this.#session.paste(this.profile.plainDelivery ? renderCommand(m, { multiline: false }) : renderDelivery(m, { multiline }).text);
     } catch {
       this.#bus.abortDelivery(m.id, false);
       return;
@@ -368,7 +369,9 @@ export class NodeRuntime {
   #screenShowsSubmitted(m: Envelope): boolean {
     const mirror = this.#session.mirror;
     // O cabeçalho enviado fica logo acima do prompt: basta olhar a tela e um pouco do histórico.
-    const row = mirror.findLastRow(renderHeader(m), mirror.rows + SUBMIT_SCAN_LINES);
+    // H48: no terminal comum não há cabeçalho: procura o começo do comando colado.
+    const needle = this.profile.plainDelivery ? renderCommand(m, { multiline: false }).slice(0, 40) : renderHeader(m);
+    const row = mirror.findLastRow(needle, mirror.rows + SUBMIT_SCAN_LINES);
     return row !== null && row < mirror.logicalStart(mirror.cursorRow);
   }
 
