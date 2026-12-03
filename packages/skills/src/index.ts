@@ -6,10 +6,12 @@ export {
   PLUGIN_MANIFEST,
   REGENTE_SYSTEM_PROMPT,
   SKILL_BODY,
+  SKILL_CORE,
   SKILL_DESCRIPTION,
   SKILL_NAME,
   craftConnectedNotice,
   linkModeNotice,
+  manualText,
   skillMarkdown,
   writeClaudePlugin,
 } from './regente-skill.ts';

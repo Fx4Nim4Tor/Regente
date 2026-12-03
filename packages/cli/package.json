@@ -10,6 +10,7 @@
   "dependencies": {
     "@regente/adapters": "workspace:*",
     "@regente/protocol": "workspace:*",
+    "@regente/skills": "workspace:*",
     "@regente/storage": "workspace:*"
   },
   "devDependencies": {

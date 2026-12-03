@@ -312,6 +312,9 @@ importers:
       '@regente/protocol':
         specifier: workspace:*
         version: link:../protocol
+      '@regente/skills':
+        specifier: workspace:*
+        version: link:../skills
       '@regente/storage':
         specifier: workspace:*
         version: link:../storage

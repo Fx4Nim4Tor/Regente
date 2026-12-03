@@ -72,6 +72,7 @@ export function toUiNode(daemon: Daemon, info: NodeInfo): UiNode {
     ...(daemon.compactedAt(info.ref.node) && { compactedAt: daemon.compactedAt(info.ref.node)! }),
     ...(info.model && { model: info.model }),
     ...(info.effort && { effort: info.effort as UiNode['effort'] }),
+    ...(daemon.isHibernated(info.ref.node) && { hibernated: true }),
   };
 }
 
@@ -649,7 +650,7 @@ class UiConnection {
               d.includeAgentMd(q.node, q.path!);
               return { ok: true };
             case 'node.restart':
-              return toUiNode(d, await d.restartNode(q.node));
+              return toUiNode(d, await (d.isHibernated(q.node) ? d.wakeNode(q.node) : d.restartNode(q.node)));
             default:
               d.setAutoCompact(q.node, q.pct ?? null);
               return { ok: true };

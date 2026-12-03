@@ -4814,3 +4814,142 @@ button.danger-solid:hover:not(:disabled) {
   font-size: 11px;
   color: var(--muted);
 }
+
+/* ───────── H47: agente dormindo (processo encerrado para poupar memória) */
+
+.panel[data-sleeping='1'] {
+  --state: #8b93a7;
+}
+
+.term-sleep {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  border: 0;
+  background: var(--term-bg);
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.term-sleep strong {
+  color: var(--text);
+  font-size: 15px;
+}
+
+.term-sleep span {
+  max-width: 360px;
+  line-height: 1.5;
+}
+
+.term-sleep-cta {
+  margin-top: 4px;
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.term-sleep:hover .term-sleep-cta {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* ───────── H47: uso do workspace */
+
+.popover.usage-panel {
+  position: fixed;
+  top: 52px;
+  left: 12px;
+  transform: none;
+  z-index: 40;
+  width: min(460px, calc(100vw - 24px));
+  max-height: calc(100vh - 80px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+.usage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.usage-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.usage-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.usage-card span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.usage-card b {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.usage-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.usage-table th {
+  text-align: left;
+  color: var(--muted);
+  font-weight: 500;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.usage-table td {
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.usage-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #8b93a7;
+}
+
+.usage-dot.awake {
+  background: #2da44e;
+}
+
+.usage-dot.asleep {
+  background: #7c5cf0;
+}
+
+.usage-hint,
+.usage-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}

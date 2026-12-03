@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { manualText } from '@regente/skills';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -61,6 +62,7 @@ export const USAGE = `regente ${REGENTE_VERSION} — talk to other agents throug
   regente vault read <page> [--json]
   regente vault write|append <page> [text] [--stdin|--file F]
   regente vault search <words> [--limit N] [--json]
+  regente manual [topic]                          the full Regente manual, or only one topic (vault, notes, ...)
   regente team show [--json]                      (Mestre) everything already in the workspace (ids to reuse)
   regente team propose [file.json] [--stdin] [--timeout 30m] [--json]
                                                   (Mestre) propose a team; the human approves it on the canvas
@@ -995,6 +997,11 @@ export async function run(argv: string[], io: CliIO): Promise<ExitCode> {
       return ExitCode.OK;
     }
     if (cmd === 'debug') return await debug(args, io);
+    // H47: o manual do Regente, sem precisar do daemon (o Codex lê só a parte que precisa).
+    if (cmd === 'manual') {
+      io.stdout(manualText(args.join(' ').trim() || undefined));
+      return ExitCode.OK;
+    }
     const command = COMMANDS[cmd];
     if (!command) throw new CliError(ExitCode.USAGE, `unknown command: ${cmd} (see regente help)`);
     const id = resolveIdentity(io.env);

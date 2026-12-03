@@ -84,6 +84,7 @@ export function TerminalNode({ data, selected }: NodeProps<TermFlowNode>) {
       <div
         className={`panel${skillOver ? ' skill-drop' : ''}`}
         data-state={n.state}
+        data-sleeping={n.hibernated ? '1' : undefined}
         data-node={n.id}
         style={{ '--state': look.color } as CSSProperties}
         onDragOver={(e) => {
@@ -488,6 +489,22 @@ function TermView({ flow, x, y, zoom, onFocus, stack }: TermViewProps) {
       }}
     >
       <div ref={host} className="term-host" style={hostStyle} />
+      {/* H47: dormindo para poupar memória; um clique acorda (mesma conversa). */}
+      {node.hibernated && (
+        <button
+          type="button"
+          className="term-sleep nodrag"
+          onClick={(e) => {
+            e.stopPropagation();
+            session.request('node.restart', { node: id }).catch((err: Error) => session.say(`não consegui acordar ${node.name}: ${err.message}`));
+          }}
+        >
+          <Icon name="moon" size={22} />
+          <strong>{node.name} está dormindo</strong>
+          <span>Parado há um tempo, o processo foi encerrado para poupar memória. Acorda sozinho quando receber uma mensagem, com a mesma conversa.</span>
+          <span className="term-sleep-cta">Clique para acordar agora</span>
+        </button>
+      )}
     </div>
   );
 }

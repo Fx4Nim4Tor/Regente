@@ -143,6 +143,32 @@ Exit codes: 0 ok, 2 Regente is not running, 3 timeout (message still alive),
 too many hops), 8 the other agent answered with an error.
 `;
 
+/**
+ * H47: o núcleo do manual (receber, responder e falar com os outros), para quem não tem skills sob
+ * demanda (o Codex). O resto do manual fica no `regente manual`, lido só quando preciso: o que vai
+ * fixo em toda sessão custa tokens em toda mensagem (orientação da Anthropic: contexto mínimo e
+ * informação carregada sob demanda).
+ */
+export const SKILL_CORE = `${SKILL_BODY.slice(0, SKILL_BODY.indexOf('## Leader and follower links')).trimEnd()}
+
+## Everything else, on demand
+
+For leader/follower links, notes, attached files, browser portals, the Android simulator, creative
+apps, the workspace vault and status, read only the part you need with
+\`regente manual <topic>\` (for example \`regente manual vault\`); \`regente manual\` prints it all.
+`;
+
+/** H47: o manual inteiro ou só as seções cujo título tem a palavra pedida (`regente manual vault`). */
+export function manualText(topic?: string): string {
+  if (!topic) return SKILL_BODY;
+  const parts = SKILL_BODY.split(/^(?=## )/m);
+  const want = topic.toLowerCase();
+  const hit = parts.filter((p) => p.startsWith('## ') && p.split('\n', 1)[0]!.toLowerCase().includes(want));
+  if (hit.length) return hit.join('\n').trimEnd() + '\n';
+  const titles = parts.filter((p) => p.startsWith('## ')).map((p) => '  ' + p.split('\n', 1)[0]!.slice(3));
+  return `No section about "${topic}". Sections:\n${titles.join('\n')}\n`;
+}
+
 export const SKILL_DESCRIPTION =
   'Talk to the other AI agents on your Regente canvas and use the notes and files connected to you: ask, delegate, tell another agent to do something, reply, read or write sticky notes, report status. Use when the user mentions another agent (often as @Name) or a note, when a prompt starts with [regente msg=...] or [regente reply ...], or when you need another agent.';
 
