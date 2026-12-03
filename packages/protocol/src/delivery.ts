@@ -65,6 +65,18 @@ export interface RenderedDelivery {
   text: string;
 }
 
+/**
+ * H48: para um terminal comum, o texto é o comando: sem cabeçalho e numa linha só (as linhas viram
+ * comandos separados por `;`, que o PowerShell e o bash entendem).
+ */
+export function renderCommand(m: Envelope, options: SanitizeOptions): string {
+  const lines = m.body.text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  return sanitizeForPty(lines.join('; '), { ...options, multiline: false });
+}
+
 /** Monta o texto completo a colar no terminal do destinatário. */
 export function renderDelivery(m: Envelope, options: RenderOptions): RenderedDelivery {
   const max = options.inlineMaxChars ?? INLINE_BODY_MAX_CHARS;

@@ -54,6 +54,9 @@ send it to the reviewer"): treat it as a request from the human and reply the sa
   resend it. Run \`regente wait <id>\` later, or wait for the \`[regente reply ...]\`.
 - Several agents at once: \`regente ask --batch '{"A":"...","B":"..."}'\` (prints JSON).
 - One-way note, no answer expected: \`regente say <Name> "<text>"\`.
+- A peer shown as \`shell\` in \`regente list\` is a plain terminal (PowerShell or bash), not
+  an AI: send it a COMMAND. \`regente ask <It> "<command>"\` runs it there and returns what the
+  screen shows afterwards; \`regente say <It> "<command>"\` runs it without waiting.
 - Messages you received: \`regente inbox\`, \`regente inbox read <id>\`.
 - Do not edit files another agent is working on; coordinate first.
 

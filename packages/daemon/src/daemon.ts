@@ -8,6 +8,7 @@ import {
   CLAUDE_CODE_PROFILE,
   CODEX_PROFILE,
   GENERIC_PROFILE,
+  SHELL_PROFILE,
   claudeArgs,
   codexArgs,
   codexEnv,
@@ -2035,7 +2036,7 @@ export class Daemon {
         process.platform === 'win32'
           ? { file: 'powershell.exe', args: ['-NoLogo'] }
           : { file: process.env['SHELL'] || '/bin/sh', args: [] as string[] };
-      return this.addNode({ ...id, name: input.name, ws, preset: 'shell', ...(role && { role }), profile: GENERIC_PROFILE, spawn: { ...shell, cwd } });
+      return this.addNode({ ...id, name: input.name, ws, preset: 'shell', ...(role && { role }), profile: SHELL_PROFILE, spawn: { ...shell, cwd } });
     }
     const extra = this.#opts.extraPresets?.find((p) => p.preset.id === input.preset);
     if (!extra) throw new Error(`preset desconhecido: ${input.preset}`);
