@@ -58,10 +58,11 @@ describe('H47: agente ocioso dorme e acorda ao receber mensagem', () => {
     await expect.poll(() => ptys[1]!.pty.written.join(''), { timeout: 5000 }).toContain('bom dia');
   });
 
-  it('com mensagem na fila ou sem tempo configurado, não dorme', async () => {
+  it('H48: por padrão (sem configurar), nenhum agente dorme', async () => {
     root = mkdtempSync(join(tmpdir(), 'regente-sleep-'));
     const spawner: PtySpawner = (_file, _args, opts) => new FakePty(opts);
-    const d = new Daemon({ root, cliPath: join(root, 'regente.ts'), spawner, claudePath: 'claude', workspace: ws, hibernateAfterMs: 0, tickMs: 20 });
+    // H48: sem configurar, ninguém dorme (desligado por padrão).
+    const d = new Daemon({ root, cliPath: join(root, 'regente.ts'), spawner, claudePath: 'claude', workspace: ws, tickMs: 20 });
     await d.start();
     running.push(d);
     const dev = d.addFromPreset({ ws, preset: 'claude-code', name: 'Dev', cwd: root });

@@ -111,7 +111,7 @@ export function UsagePanel({ open, onClose }: { open: boolean; onClose: () => vo
         </table>
       )}
       <p className="usage-hint">
-        Agente parado há 15 minutos dorme para poupar memória e acorda sozinho com uma mensagem. Quanto mais tokens vêm do cache, mais barato: evite trocar papel ou modelo no meio da tarefa.
+        Quanto mais tokens vêm do cache, mais barato: evite trocar papel ou modelo no meio da tarefa.
       </p>
     </div>
   );
